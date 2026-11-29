@@ -1,6 +1,6 @@
 # Cage 插件市场
 
-这里收录 [Cage](https://github.com/Lee-xeo/Claude-Cage) 的插件。插件让环境里的 Claude 在你的电脑上多一项能力，例如运行命令、读取屏幕或操作某个应用。每个插件是一个标准的 MCP 服务，通过标准输入输出通信。
+这里收录 [Cage](https://github.com/HSGhost-stack/Claude-Cage) 的插件。插件让环境里的 Claude 在你的电脑上多一项能力，例如运行命令、读取屏幕或操作某个应用。每个插件是一个标准的 MCP 服务，通过标准输入输出通信。
 
 ## 安装插件
 
@@ -52,7 +52,7 @@
 }
 ```
 
-清单各字段、页面的限制和页面与 Cage 之间的消息协议，见 Cage 仓库的[插件文档](https://github.com/Lee-xeo/Claude-Cage/blob/main/docs/plugins.md)。只有一个 MCP 服务的主机插件也可以用旧格式，像 [`plugins/clock`](plugins/clock) 那样只写 `command`。
+清单各字段、页面的限制和页面与 Cage 之间的消息协议，见 Cage 仓库的[插件文档](https://github.com/HSGhost-stack/Claude-Cage/blob/main/docs/plugins.md)。只有一个 MCP 服务的主机插件也可以用旧格式，像 [`plugins/clock`](plugins/clock) 那样只写 `command`。
 
 `permissions` 必须如实写明，没有就写空列表。可选值：`files`（读写文件）、`commands`（运行命令）、`screen`（查看屏幕）、`input`（控制键盘和鼠标）、`network`（访问网络）。
 
@@ -161,8 +161,8 @@ Cage 客户端会根据当前界面语言自动显示插件名称与说明（若
       "author": { "name": "Lee-xeo", "official": true },
       "i18n": { "zh-CN": { "displayName": "时钟", "description": "获取这台电脑上的当前时间。" } },
       "permissions": [],
-      "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/clock/icon.svg",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/clock-0.1.4.tar.gz",
+      "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/clock/icon.svg",
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/clock-0.1.4.tar.gz",
       "sha256": "…",
       "bytes": 887,
       "source": { "project": "上游项目，可选", "version": "…", "license": "MIT", "url": "https://…" }

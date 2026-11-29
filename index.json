@@ -114,8 +114,8 @@
         ]
       },
       "runtime": "python3",
-      "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/agent-mesh/icon.svg",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/agent-mesh-1.0.1.tar.gz",
+      "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/agent-mesh/icon.svg",
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/agent-mesh-1.0.1.tar.gz",
       "sha256": "637dde0fed441b22eeac480b8a7fa91a1dc8040fc7a446f20acebb1ad42b5be8",
       "bytes": 62711
     },
@@ -238,8 +238,8 @@
           }
         ]
       },
-      "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/antigravity-app/icon.png",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/antigravity-app-0.1.1.tar.gz",
+      "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/antigravity-app/icon.png",
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/antigravity-app-0.1.1.tar.gz",
       "sha256": "ca4841ab4a268b2191b0abca6ede13fad4e191b0bf52505ace5c3c13b9aecb5b",
       "bytes": 23000
     },
@@ -352,8 +352,8 @@
         "license": "MIT",
         "url": "https://github.com/ahujasid/blender-mcp"
       },
-      "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/blender/icon.svg",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/blender-0.1.1.tar.gz",
+      "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/blender/icon.svg",
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/blender-0.1.1.tar.gz",
       "sha256": "bcc35935154ccdd4451cdfc7af112a3e51dc9b34b11d1fd1aded37e1546e308c",
       "bytes": 20666
     },
@@ -466,8 +466,8 @@
         "license": "Apache-2.0",
         "url": "https://github.com/microsoft/playwright-mcp"
       },
-      "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/browser/icon.svg",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/browser-0.1.1.tar.gz",
+      "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/browser/icon.svg",
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/browser-0.1.1.tar.gz",
       "sha256": "dc2b4bc121fb6e59b5ab4b6ac5d1a8dbae02f4043fa803cc1dc73afe22666c2d",
       "bytes": 7899
     },
@@ -570,8 +570,8 @@
         "license": "Apache-2.0",
         "url": "https://github.com/ChromeDevTools/chrome-devtools-mcp"
       },
-      "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/chrome-devtools/icon.svg",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/chrome-devtools-0.1.1.tar.gz",
+      "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/chrome-devtools/icon.svg",
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/chrome-devtools-0.1.1.tar.gz",
       "sha256": "1d2bd3f26ac6417a80014a0ac097a435f8e11488136c574f44ad905ebd48618d",
       "bytes": 21936
     },
@@ -654,8 +654,8 @@
         "example"
       ],
       "runtime": "python3",
-      "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/clock/icon.svg",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/clock-0.1.4.tar.gz",
+      "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/clock/icon.svg",
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/clock-0.1.4.tar.gz",
       "sha256": "263f9ff344ace131a3bcaec45f968e09a7db2bf62562a57f6c4ab4dc3b716ff2",
       "bytes": 2081
     },
@@ -767,8 +767,8 @@
           }
         ]
       },
-      "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/codex-app/icon.png",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/codex-app-0.1.1.tar.gz",
+      "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/codex-app/icon.png",
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/codex-app-0.1.1.tar.gz",
       "sha256": "142a995059cb9f8ab0589f9c54a22ca881cd9bc7dcc31c8c782208440008a5f2",
       "bytes": 31564
     },
@@ -871,8 +871,8 @@
         ]
       },
       "runtime": "node",
-      "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/codex-dispatch/icon.svg",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/codex-dispatch-0.1.2.tar.gz",
+      "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/codex-dispatch/icon.svg",
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/codex-dispatch-0.1.2.tar.gz",
       "sha256": "912668555d9f701206531f8a9124e4cecb671c49af47b143d66784a5af4bd728",
       "bytes": 14604
     },
@@ -972,8 +972,8 @@
         ]
       },
       "runtime": "python3",
-      "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/computer-use/icon.svg",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/computer-use-0.2.7.tar.gz",
+      "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/computer-use/icon.svg",
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/computer-use-0.2.7.tar.gz",
       "sha256": "b39ed6de967031fa50bd53301ef92b779c6a153cb485bd28ddfcd1d981721387",
       "bytes": 185826
     },
@@ -1058,8 +1058,8 @@
         "desktop"
       ],
       "runtime": "python3",
-      "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/desktop-control/icon.svg",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/desktop-control-0.3.2.tar.gz",
+      "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/desktop-control/icon.svg",
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/desktop-control-0.3.2.tar.gz",
       "sha256": "92997ce568ccadfa79097edff8e51026fa7ae193d1b3a887e4651bf83895da69",
       "bytes": 16783
     },
@@ -1163,8 +1163,8 @@
         "license": "MIT",
         "url": "https://github.com/SylphxAI/anymd"
       },
-      "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/documents-to-markdown/icon.svg",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/documents-to-markdown-0.1.2.tar.gz",
+      "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/documents-to-markdown/icon.svg",
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/documents-to-markdown-0.1.2.tar.gz",
       "sha256": "7a527ab11c201603bdbe61067d5efc44a6cab727273a9cc8365483ef5aecd5f5",
       "bytes": 13753
     },
@@ -1268,8 +1268,8 @@
         "license": "MIT",
         "url": "https://github.com/haris-musa/excel-mcp-server"
       },
-      "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/excel-workbooks/icon.svg",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/excel-workbooks-0.2.1.tar.gz",
+      "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/excel-workbooks/icon.svg",
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/excel-workbooks-0.2.1.tar.gz",
       "sha256": "c42527ad3e88453c492a8d8ebed623d08dcf4cc9e2df4c32e015123a7bb76aeb",
       "bytes": 34935
     },
@@ -1370,8 +1370,8 @@
         "license": "MIT",
         "url": "https://github.com/modelcontextprotocol/servers/tree/v2.5.0/src/git"
       },
-      "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/git-repository/icon.svg",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/git-repository-0.1.2.tar.gz",
+      "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/git-repository/icon.svg",
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/git-repository-0.1.2.tar.gz",
       "sha256": "90ee73943ca207b2e5f372662f898339e81566673a4c70b0dad49b252049ab74",
       "bytes": 20520
     },
@@ -1477,8 +1477,8 @@
         ]
       },
       "runtime": "python3",
-      "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/host-latex/icon.svg",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/host-latex-0.1.0.tar.gz",
+      "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/host-latex/icon.svg",
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/host-latex-0.1.0.tar.gz",
       "sha256": "68851e878087a8759b236f270f231f6109ff3e0347eb7100c4cbb22451070c4d",
       "bytes": 25285
     },
@@ -1580,8 +1580,8 @@
         "license": "Apache-2.0 AND MIT",
         "url": "https://github.com/modelcontextprotocol/servers/tree/v2.5.0/src/memory"
       },
-      "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/knowledge-memory/icon.svg",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/knowledge-memory-0.1.2.tar.gz",
+      "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/knowledge-memory/icon.svg",
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/knowledge-memory-0.1.2.tar.gz",
       "sha256": "a5c743093cf1165fbaedace3de50393c3ee2ff66753a5add1f2af52be8a36e6b",
       "bytes": 3254796
     },
@@ -1680,8 +1680,8 @@
         ]
       },
       "runtime": "python3",
-      "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/linux-desktop/icon.svg",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/linux-desktop-0.1.2.tar.gz",
+      "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/linux-desktop/icon.svg",
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/linux-desktop-0.1.2.tar.gz",
       "sha256": "04fc2776be4a62729dd77a44aa1ccac10866407ac667e31973205ed9a766575f",
       "bytes": 19726
     },
@@ -1782,8 +1782,8 @@
         ]
       },
       "runtime": "python3",
-      "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/local-preview/icon.svg",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/local-preview-0.1.1.tar.gz",
+      "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/local-preview/icon.svg",
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/local-preview-0.1.1.tar.gz",
       "sha256": "97a8fa033f6484aa7f647dd14f0410b6d8386c807e0b6ee405a46079bdb1dff4",
       "bytes": 8697
     },
@@ -1885,8 +1885,8 @@
         "license": "MIT",
         "url": "https://github.com/GongRzhe/Office-PowerPoint-MCP-Server"
       },
-      "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/powerpoint-slides/icon.svg",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/powerpoint-slides-0.2.1.tar.gz",
+      "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/powerpoint-slides/icon.svg",
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/powerpoint-slides-0.2.1.tar.gz",
       "sha256": "85ccbad43546f572b914e2d97a7ce4f5ed5672677b3d71810c1693c0a5dd927a",
       "bytes": 27747
     },
@@ -1988,8 +1988,8 @@
         "license": "MIT",
         "url": "https://github.com/modelcontextprotocol/servers-archived"
       },
-      "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/sqlite/icon.svg",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/sqlite-0.1.1.tar.gz",
+      "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/sqlite/icon.svg",
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/sqlite-0.1.1.tar.gz",
       "sha256": "fd7745218945435b30344263990477bdf591a4bef07388e55d70332a3a072cfb",
       "bytes": 19495
     },
@@ -2097,8 +2097,8 @@
         ]
       },
       "runtime": "python3",
-      "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/system-status/icon.svg",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/system-status-0.2.1.tar.gz",
+      "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/system-status/icon.svg",
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/system-status-0.2.1.tar.gz",
       "sha256": "51f3545bdf0101ffe4ae9d3575dbb2ea80d602e5e8ab2fadc5cd035f8fba06ce",
       "bytes": 12916
     },
@@ -2298,8 +2298,8 @@
         ]
       },
       "runtime": "python3",
-      "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/text-to-speech/icon.svg",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/text-to-speech-0.1.0.tar.gz",
+      "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/text-to-speech/icon.svg",
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/text-to-speech-0.1.0.tar.gz",
       "sha256": "91c9575c5a9c3c28cf91ea5e9ad29c68c226f84b56d9aec8a9406d02df7dca57",
       "bytes": 30887
     },
@@ -2403,8 +2403,8 @@
         "license": "MIT",
         "url": "https://github.com/modelcontextprotocol/servers/tree/v2.5.0/src/fetch"
       },
-      "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/web-fetch/icon.svg",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/web-fetch-0.1.2.tar.gz",
+      "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/web-fetch/icon.svg",
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/web-fetch-0.1.2.tar.gz",
       "sha256": "5df5d862f011d2d729c900ca5a777fcd040afaea985f4f4d0e74b0f4fb0f2340",
       "bytes": 21344
     },
@@ -2506,8 +2506,8 @@
         "license": "MIT",
         "url": "https://github.com/GongRzhe/Office-Word-MCP-Server"
       },
-      "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/word-documents/icon.svg",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/word-documents-0.2.1.tar.gz",
+      "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/word-documents/icon.svg",
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/word-documents-0.2.1.tar.gz",
       "sha256": "b3a762933f382dea0f626798a582d1f33b8fbbc1cf7fd6faa0191b1b8281ceaa",
       "bytes": 101136
     },
@@ -2593,8 +2593,8 @@
       ],
       "target": "linux-arm64",
       "runtime": "python3",
-      "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/desktop-control/icon.svg",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/desktop-control-0.3.2-linux-arm64.tar.gz",
+      "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/desktop-control/icon.svg",
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/desktop-control-0.3.2-linux-arm64.tar.gz",
       "sha256": "e26a05522e168c49d24a09c30eda9ee80d73f88204ad1484dc4b577504c8b925",
       "bytes": 21459
     },
@@ -2680,8 +2680,8 @@
       ],
       "target": "linux-x64",
       "runtime": "python3",
-      "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/desktop-control/icon.svg",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/desktop-control-0.3.2-linux-x64.tar.gz",
+      "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/desktop-control/icon.svg",
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/desktop-control-0.3.2-linux-x64.tar.gz",
       "sha256": "e26a05522e168c49d24a09c30eda9ee80d73f88204ad1484dc4b577504c8b925",
       "bytes": 21459
     },
@@ -2764,8 +2764,8 @@
       ],
       "target": "win32-arm64",
       "runtime": "powershell",
-      "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/clock/icon.svg",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/clock-0.1.4-win32-arm64.tar.gz",
+      "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/clock/icon.svg",
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/clock-0.1.4-win32-arm64.tar.gz",
       "sha256": "ba56fba9bff940d533de0c627566a63902da02744487c75f8b51557a3999a38f",
       "bytes": 2362
     },
@@ -2851,8 +2851,8 @@
       ],
       "target": "win32-arm64",
       "runtime": "powershell",
-      "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/desktop-control/icon.svg",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/desktop-control-0.3.2-win32-arm64.tar.gz",
+      "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/desktop-control/icon.svg",
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/desktop-control-0.3.2-win32-arm64.tar.gz",
       "sha256": "02d29bac596070c6192b85296ed564fca7d25b772c061128da3f1f9ca3a2a038",
       "bytes": 16714
     },
@@ -2959,8 +2959,8 @@
       },
       "target": "win32-arm64",
       "runtime": "powershell",
-      "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/local-preview/icon.svg",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/local-preview-0.1.1-win32-arm64.tar.gz",
+      "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/local-preview/icon.svg",
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/local-preview-0.1.1-win32-arm64.tar.gz",
       "sha256": "4e8e8a1e967ddd3ccd269a70a85e103d5ba0e0e6b907fa456c1112b1d2d5436d",
       "bytes": 8775
     },
@@ -3043,8 +3043,8 @@
       ],
       "target": "win32-x64",
       "runtime": "powershell",
-      "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/clock/icon.svg",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/clock-0.1.4-win32-x64.tar.gz",
+      "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/clock/icon.svg",
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/clock-0.1.4-win32-x64.tar.gz",
       "sha256": "ba56fba9bff940d533de0c627566a63902da02744487c75f8b51557a3999a38f",
       "bytes": 2362
     },
@@ -3130,8 +3130,8 @@
       ],
       "target": "win32-x64",
       "runtime": "powershell",
-      "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/desktop-control/icon.svg",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/desktop-control-0.3.2-win32-x64.tar.gz",
+      "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/desktop-control/icon.svg",
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/desktop-control-0.3.2-win32-x64.tar.gz",
       "sha256": "02d29bac596070c6192b85296ed564fca7d25b772c061128da3f1f9ca3a2a038",
       "bytes": 16714
     },
@@ -3238,8 +3238,8 @@
       },
       "target": "win32-x64",
       "runtime": "powershell",
-      "icon": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/local-preview/icon.svg",
-      "archive": "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/local-preview-0.1.1-win32-x64.tar.gz",
+      "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/local-preview/icon.svg",
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/local-preview-0.1.1-win32-x64.tar.gz",
       "sha256": "4e8e8a1e967ddd3ccd269a70a85e103d5ba0e0e6b907fa456c1112b1d2d5436d",
       "bytes": 8775
     }

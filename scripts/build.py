@@ -15,7 +15,7 @@ import sys
 import tarfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-BASE = "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/"
+BASE = "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/"
 FIELDS = {"name", "displayName", "version", "description", "engines", "kind", "platforms", "permissions",
           "categories", "activationEvents", "command", "icon", "contributes"}
 TARGETS = {"darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64", "win32-arm64", "win32-x64"}
@@ -39,7 +39,7 @@ MAX_UNPACKED_BYTES = 100 * 1024 * 1024
 MAX_FILES = 2000
 MAX_ICON_BYTES = 256 * 1024
 MAX_I18N_BYTES = 256 * 1024
-OFFICIAL_AUTHORS = {"Lee-xeo"}
+OFFICIAL_AUTHORS = {"Lee-xeo", "HSGhost-stack"}
 GITHUB_LOGIN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$")
 # The interface languages Cage offers, matching internal/uilocale/languages.json.
 REQUIRED_LOCALES = (
