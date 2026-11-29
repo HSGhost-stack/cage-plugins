@@ -17,7 +17,7 @@ import tarfile
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BASE = "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/"
 FIELDS = {"name", "displayName", "version", "description", "engines", "kind", "platforms", "permissions",
-          "categories", "activationEvents", "command", "icon", "contributes"}
+          "categories", "activationEvents", "command", "icon", "contributes", "roles"}
 TARGETS = {"darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64", "win32-arm64", "win32-x64"}
 ENGINE = re.compile(r"^(>=|\^)\d+\.\d+\.\d+$")
 SCHEME = re.compile(r"^[a-z][a-z0-9+.-]*$")
@@ -48,6 +48,10 @@ REQUIRED_LOCALES = (
 )
 # Desktop applications: the vendor's own source, never a pinned version.
 DESKTOP_APPS_SINCE = (0, 2, 1)
+# Roles: a plugin can fill one of the application's fixed parts. Older
+# applications reject roles, so engines.cage must name one that reads them.
+ROLES_SINCE = (0, 2, 2)
+ROLES = {"search": "host", "accounts": "guest"}
 DEB_PACKAGE = re.compile(r"^[a-z0-9][a-z0-9+.-]{1,62}$")
 APT_WORD = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,62}$")
 FINGERPRINT = re.compile(r"^[0-9A-F]{40}$")
@@ -344,7 +348,7 @@ def valid_setting_value(value):
 def contributes(folder, data):
     """Check the second manifest format: what the plugin adds."""
     name, c = folder.name, data["contributes"]
-    only(f"{name}: contributes", c, {"mcpServers", "views", "uriHandlers", "settings", "desktopApps"})
+    only(f"{name}: contributes", c, {"mcpServers", "views", "uriHandlers", "settings", "desktopApps", "accounts"})
     if "command" in data:
         fail(f"{name}: command belongs in contributes.mcpServers")
     engines = data.get("engines")
@@ -455,6 +459,8 @@ def contributes(folder, data):
         seen_setting_envs.append(env_name)
     if c.get("desktopApps"):
         desktop_apps(folder, data, schemes)
+    if "accounts" in c or "accounts" in data.get("roles", []):
+        accounts(data)
     for event in data.get("activationEvents", []):
         kind, _, target = str(event).partition(":")
         if not (event == "onStartupFinished" or kind == "onView" and target in views or kind == "onUri" and target in schemes):
@@ -543,6 +549,176 @@ def desktop_apps(folder, data, schemes):
         ids.append(app_id)
 
 
+ACCOUNT_FIELDS = {"app", "title", "command", "desktopApp", "cli", "login", "home", "launch", "quota", "extensions",
+                  "searchClient"}
+ACCOUNT_EXTENSIONS = {"handoff", "token_stats"}
+# What an account's home never shares or links: the application's and the
+# assistant's own folders, and the keyring.
+PROTECTED_HOME = (".local/share/cage", ".local/share/desktop-profiles", ".local/share/desktop-apps",
+                  ".local/share/keyrings", ".local/share/mcp-relay", ".local/share/plugins",
+                  ".local/share/plugin-drafts", ".config/mcp-relay", ".config/Claude", ".claude", ".claude.json")
+DEFAULT_PASSTHROUGH = ("~/.gitconfig", "~/.config/git", "~/.ssh")
+CLI_PROGRAM = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$")
+CONFIG_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]{0,63}$")
+CONFIG_TABLE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]{0,63}(\.[A-Za-z_][A-Za-z0-9_-]{0,63}){0,3}$")
+APP_REF = re.compile(r"^(?:([a-z0-9]+(?:-[a-z0-9]+)*)/)?([a-z0-9]+(?:-[a-z0-9]+)*)$")
+# The application's own terminal words (cagecmd.IsCommand), which no app's
+# command may take, and "auto", which picks an account.
+CAGE_WORDS = {"auto", "help", "version", "licenses", "agent", "verify-web-assets", "verify-vm-assets", "guest-os",
+              "interface-language", "container-runtime", "container-configure", "container-install-script",
+              "container-network", "container-tap", "server-entry", "diagnostic-event", "diagnostics", "log-relay",
+              "app-update", "clipboard-files", "upload-files", "browser-file", "desktop-file", "share-project",
+              "serve-desktop", "serve", "desktop", "prepare-update", "init", "stop", "list", "info", "proxy-start",
+              "proxy-stop", "vm-start", "up", "login", "shell", "run", "claude", "doctor", "access", "name", "check",
+              "setup", "update", "update-tools", "hostagent", "start", "restart", "status", "install-cli", "account"}
+
+
+def overlap(a, b):
+    return a == b or a.startswith(b + "/") or b.startswith(a + "/")
+
+
+def home_path(value):
+    """A path inside the home folder, written ~/..., that is not the application's own."""
+    if not isinstance(value, str) or not value.startswith("~/") or len(value) > 200:
+        return False
+    rel = value[2:]
+    path = pathlib.PurePosixPath(rel)
+    if (not rel or rel == "." or path.is_absolute() or ".." in path.parts or "\\" in rel or path.as_posix() != rel
+            or re.search(r"[\x00\r\n]", rel)):
+        return False
+    return not any(overlap(rel, protected) for protected in PROTECTED_HOME)
+
+
+def program_ok(command):
+    if not isinstance(command, list) or not 0 < len(command) <= 16 or not all(plain(part) for part in command):
+        return False
+    first = command[0]
+    if first.startswith("/"):
+        if not first.startswith(("/usr/", "/opt/")) or str(pathlib.PurePosixPath(first)) != first or "/../" in first:
+            return False
+    elif not CLI_PROGRAM.match(first):
+        return False
+    return not any("${" in part for part in command[1:])
+
+
+def accounts(data):
+    """Check an account adapter as the application does: the plugin only
+    describes an application whose accounts the user keeps several of, and
+    one program of its own answers who is signed in and what quota is left."""
+    name, c = data["name"], data["contributes"]
+    apps = c.get("accounts")
+    if "accounts" not in data.get("roles", []) or not apps:
+        fail(f"{name}: contributes.accounts and roles [\"accounts\"] go together")
+    if data["kind"] != "guest":
+        fail(f"{name}: contributes.accounts is for guest plugins")
+    if not isinstance(apps, list) or not 0 < len(apps) <= 4:
+        fail(f"{name}: contributes.accounts must list one to four applications")
+    if len(c.get("mcpServers", [])) != 1:
+        fail(f"{name}: contributes.accounts needs one mcpServers program that answers the accounts tools")
+    local_apps = [app.get("id") for app in c.get("desktopApps", [])]
+    ids, commands = [], []
+    for app in apps:
+        only(f"{name}: accounts", app, ACCOUNT_FIELDS)
+        app_id = str(app.get("app", ""))
+        where = f"{name}: accounts {app_id}"
+        command = app.get("command", app_id)
+        if not NAME.match(app_id) or len(app_id) > 40 or app_id in ids:
+            fail(f"{name}: accounts needs a unique app: lowercase letters, digits and hyphens")
+        if not isinstance(app.get("title"), str) or not 0 < len(app["title"].strip()) <= 80:
+            fail(f"{where}: needs a title")
+        if not isinstance(command, str) or not NAME.match(command) or len(command) > 40 or command in CAGE_WORDS or command in commands:
+            fail(f"{where}: command {command!r} must be lowercase letters, digits and hyphens, unique, and not one of the application's own")
+        if "desktopApp" not in app and "cli" not in app:
+            fail(f"{where}: name a desktopApp, a cli, or both")
+        if "desktopApp" in app:
+            match = APP_REF.match(str(app["desktopApp"]))
+            if not match or len(app["desktopApp"]) > 81 or not match.group(1) and match.group(2) not in local_apps:
+                fail(f"{where}: desktopApp must be one of this plugin's desktopApps, or <plugin>/<id>")
+        if "cli" in app:
+            only(f"{where}: cli", app["cli"], {"command"})
+            if not program_ok(app["cli"].get("command")):
+                fail(f"{where}: cli.command must start with a program name or an absolute path under /usr or /opt")
+        login = app.get("login")
+        only(f"{where}: login", login, {"kind", "command"})
+        if login.get("kind") == "desktop":
+            if "desktopApp" not in app or "command" in login:
+                fail(f"{where}: a desktop sign-in needs a desktopApp and no command")
+        elif login.get("kind") == "cli":
+            if not program_ok(login.get("command")):
+                fail(f"{where}: login.command must start with a program name or an absolute path under /usr or /opt")
+        else:
+            fail(f"{where}: login.kind must be desktop or cli")
+        linked = list(DEFAULT_PASSTHROUGH)
+        home = app.get("home", {})
+        only(f"{where}: home", home, {"shared", "passthrough"})
+        for field in ("shared", "passthrough"):
+            entries = home.get(field, [])
+            if not isinstance(entries, list) or len(entries) > 32:
+                fail(f"{where}: home.{field} must list at most thirty-two paths")
+            for entry in entries:
+                if field == "shared":
+                    only(f"{where}: home.shared", entry, {"path", "kind"})
+                    if entry.get("kind") not in ("file", "dir"):
+                        fail(f"{where}: home.shared {entry.get('path')!r}: kind must be file or dir")
+                    entry = entry.get("path")
+                if not home_path(entry):
+                    fail(f"{where}: home.{field} {entry!r} must be a path in the home folder, written ~/..., and not one the application keeps")
+                if field == "passthrough" and entry in DEFAULT_PASSTHROUGH:
+                    continue
+                if any(overlap(entry, other) for other in linked):
+                    fail(f"{where}: home.{field} {entry!r} overlaps another linked path")
+                linked.append(entry)
+        if "launch" in app:
+            launch = app["launch"]
+            only(f"{where}: launch", launch, {"args", "env"})
+            values = list(launch.get("args", [])) + list(launch.get("env", {}).values())
+            for key in launch.get("env", {}):
+                if not SETTING_ENV.match(key) or key in RESERVED_ENV or key.startswith(("LD_", "XDG_", "CAGE_")):
+                    fail(f"{where}: launch env {key!r} is not valid or is one the application sets")
+            if len(values) > 32 or not all(plain(v) and "${" not in v.replace("${ACCOUNT_HOME}", "") for v in values):
+                fail(f"{where}: launch values are not valid; the only variable is ${{ACCOUNT_HOME}}")
+        if "quota" in app:
+            kinds = (app["quota"] or {}).get("kinds")
+            if not isinstance(kinds, list) or not 0 < len(kinds) <= 2 or len(set(kinds)) != len(kinds) or set(kinds) - {"window", "model"}:
+                fail(f"{where}: quota.kinds lists window, model or both")
+        extensions = app.get("extensions", [])
+        if not isinstance(extensions, list) or len(set(extensions)) != len(extensions) or set(extensions) - ACCOUNT_EXTENSIONS:
+            fail(f"{where}: extensions must be drawn from {sorted(ACCOUNT_EXTENSIONS)}")
+        client = app.get("searchClient")
+        if not isinstance(client, dict):
+            fail(f"{where}: searchClient is required, so that the application uses the project search tools")
+        only(f"{where}: searchClient", client, {"mcpConfig", "route"})
+        config = client.get("mcpConfig")
+        only(f"{where}: searchClient.mcpConfig", config, {"format", "file", "key", "table"})
+        if not home_path(config.get("file")):
+            fail(f"{where}: searchClient.mcpConfig.file must be a path in the home folder, written ~/...")
+        if config.get("format") == "json":
+            keys = config.get("key")
+            if "table" in config or not isinstance(keys, list) or not 0 < len(keys) <= 4 or not all(CONFIG_KEY.match(str(k)) for k in keys):
+                fail(f"{where}: a json mcpConfig names the servers object by key, one to four names")
+        elif config.get("format") == "toml":
+            if "key" in config or not CONFIG_TABLE.match(str(config.get("table", ""))):
+                fail(f"{where}: a toml mcpConfig names the servers table, such as mcp_servers")
+        else:
+            fail(f"{where}: searchClient.mcpConfig.format must be json or toml")
+        route = client.get("route")
+        only(f"{where}: searchClient.route", route, {"instructions", "disableTools"})
+        if not home_path(route.get("instructions")):
+            fail(f"{where}: searchClient.route.instructions must be the application's global instructions file, written ~/...")
+        if "disableTools" in route:
+            switch = route["disableTools"]
+            only(f"{where}: searchClient.route.disableTools", switch, {"format", "file", "key", "value"})
+            keys = switch.get("key")
+            if (switch.get("format") not in ("json", "toml") or not home_path(switch.get("file")) or not isinstance(keys, list)
+                    or not 0 < len(keys) <= 4 or switch.get("format") == "toml" and len(keys) < 2
+                    or not all(CONFIG_KEY.match(str(k)) for k in keys)
+                    or not isinstance(switch.get("value"), (bool, int, float, str))
+                    or isinstance(switch.get("value"), str) and len(switch["value"]) > 200):
+                fail(f"{where}: searchClient.route.disableTools must name one short value of a json or toml file")
+        ids.append(app_id)
+        commands.append(command)
+
+
 def manifest(folder):
     path = folder / "plugin.json"
     if not path.is_file():
@@ -567,6 +743,18 @@ def manifest(folder):
     if (not isinstance(categories, list) or not 0 < len(categories) <= 3 or len(set(categories)) != len(categories)
             or set(categories) - set(CATEGORIES)):
         fail(f"{folder.name}: categories must name one to three of {list(CATEGORIES)}")
+    roles = data.get("roles", [])
+    if not isinstance(roles, list) or len(set(roles)) != len(roles) or set(roles) - set(ROLES):
+        fail(f"{folder.name}: roles must be drawn from {sorted(ROLES)}")
+    if roles:
+        if "contributes" not in data:
+            fail(f"{folder.name}: roles need contributes")
+        floor = tuple(int(part) for part in re.sub(r"^(>=|\^)", "", str(data.get("engines", {}).get("cage", "0.0.0"))).split(".")[:3])
+        if floor < ROLES_SINCE:
+            fail(f"{folder.name}: roles need engines.cage of at least {'.'.join(map(str, ROLES_SINCE))}")
+        for role in roles:
+            if data.get("kind") != ROLES[role]:
+                fail(f"{folder.name}: the {role} role is for {ROLES[role]} plugins")
     if "contributes" in data:
         contributes(folder, data)
     else:
@@ -587,6 +775,7 @@ def manifest(folder):
     for st in data.get("contributes", {}).get("settings", []):
         shown.extend([st.get("title", ""), st.get("description", "")])
     shown += [app["title"] for app in data.get("contributes", {}).get("desktopApps", [])]
+    shown += [app["title"] for app in data.get("contributes", {}).get("accounts", [])]
     check_wording(f"{folder.name}: the manifest", json.dumps(shown, ensure_ascii=False))
     check_tools_file(folder)
     return data

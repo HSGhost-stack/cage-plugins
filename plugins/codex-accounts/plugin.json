@@ -1,0 +1,38 @@
+{
+  "name": "codex-accounts",
+  "displayName": "Codex Accounts",
+  "version": "0.1.0",
+  "description": "Keeps several Codex accounts signed in side by side, each in its own window and terminal, and reports who is signed in and how much of the five-hour and weekly limits is left. Needs the Codex plugin. Reads Codex's own files only.",
+  "icon": "icon.png",
+  "engines": { "cage": ">=0.2.2" },
+  "kind": "guest",
+  "permissions": [],
+  "categories": ["developer", "productivity"],
+  "roles": ["accounts"],
+  "contributes": {
+    "mcpServers": [
+      { "id": "adapter", "command": ["python3", "server.py"] }
+    ],
+    "accounts": [
+      {
+        "app": "codex",
+        "title": "Codex",
+        "desktopApp": "codex-app/codex",
+        "cli": { "command": ["/usr/lib/chatgpt/resources/codex"] },
+        "login": { "kind": "desktop" },
+        "home": {
+          "shared": [
+            { "path": "~/.codex/AGENTS.md", "kind": "file" },
+            { "path": "~/.codex/skills", "kind": "dir" },
+            { "path": "~/.codex/prompts", "kind": "dir" }
+          ]
+        },
+        "quota": { "kinds": ["window"] },
+        "searchClient": {
+          "mcpConfig": { "format": "toml", "file": "~/.codex/config.toml", "table": "mcp_servers" },
+          "route": { "instructions": "~/.codex/AGENTS.md" }
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,62 @@
+{
+  "zh-CN": {
+    "displayName": "Antigravity 多账号",
+    "description": "让多个 Antigravity 账号同时登录、并排使用，每个账号有自己的窗口，并显示登录的是谁、每个模型的额度还剩多少。需要先安装 Antigravity 插件。只读取 Antigravity 自己的文件，并向正在运行的账号窗口在本机查询状态。"
+  },
+  "zh-TW": {
+    "displayName": "Antigravity 多帳號",
+    "description": "讓多個 Antigravity 帳號同時登入、並排使用，每個帳號有自己的視窗，並顯示登入的是誰、每個模型的額度還剩多少。需要先安裝 Antigravity 外掛。只讀取 Antigravity 自己的檔案，並向正在執行的帳號視窗在本機查詢狀態。"
+  },
+  "ru": {
+    "displayName": "Аккаунты Antigravity",
+    "description": "Позволяет держать несколько аккаунтов Antigravity одновременно, у каждого своё окно, и показывает, кто вошёл и сколько квоты осталось у каждой модели. Нужен плагин Antigravity. Читает только файлы Antigravity и запрашивает состояние у запущенного окна аккаунта локально."
+  },
+  "ar": {
+    "displayName": "حسابات Antigravity",
+    "description": "يتيح إبقاء عدة حسابات Antigravity مسجلة الدخول جنبًا إلى جنب، لكل حساب نافذته، ويعرض من سجّل الدخول وكم تبقى من حصة كل نموذج. يتطلب إضافة Antigravity. يقرأ ملفات Antigravity فقط ويسأل نافذة الحساب العاملة عن حالتها محليًا."
+  },
+  "fa": {
+    "displayName": "حساب‌های Antigravity",
+    "description": "چند حساب Antigravity را هم‌زمان و کنار هم واردشده نگه می‌دارد؛ هر حساب پنجرهٔ خودش را دارد و نشان می‌دهد چه کسی وارد شده و سهمیهٔ هر مدل چقدر مانده است. به افزونهٔ Antigravity نیاز دارد. فقط فایل‌های خود Antigravity را می‌خواند و وضعیت را به‌صورت محلی از پنجرهٔ در حال اجرای حساب می‌پرسد."
+  },
+  "ko": {
+    "displayName": "Antigravity 계정",
+    "description": "여러 Antigravity 계정을 동시에 로그인해 나란히 쓰고, 계정마다 창을 따로 두며, 누가 로그인했는지와 모델별 할당량이 얼마나 남았는지 보여 줍니다. Antigravity 플러그인이 필요합니다. Antigravity 자체 파일만 읽고, 실행 중인 계정 창에 상태를 로컬로 묻습니다."
+  },
+  "es": {
+    "displayName": "Cuentas de Antigravity",
+    "description": "Mantiene varias cuentas de Antigravity con la sesión iniciada a la vez, cada una con su propia ventana, y muestra quién ha iniciado sesión y cuánta cuota le queda a cada modelo. Necesita el complemento Antigravity. Solo lee los archivos de Antigravity y consulta localmente el estado a la ventana de la cuenta en ejecución."
+  },
+  "my": {
+    "displayName": "Antigravity အကောင့်များ",
+    "description": "Antigravity အကောင့်များစွာကို တစ်ပြိုင်နက် ဝင်ထားပြီး ဘေးချင်းယှဉ် သုံးနိုင်သည်။ အကောင့်တစ်ခုစီတွင် ကိုယ်ပိုင် ဝင်းဒိုး ရှိပြီး မည်သူ ဝင်ထားသည်၊ မော်ဒယ်တစ်ခုစီ၏ ခွဲတမ်း မည်မျှ ကျန်သည်ကို ပြသည်။ Antigravity ပလပ်ဂင် လိုအပ်သည်။ Antigravity ၏ ဖိုင်များကိုသာ ဖတ်ပြီး ဖွင့်ထားသော အကောင့်ဝင်းဒိုးထံ အခြေအနေကို စက်တွင်းမှ မေးသည်။"
+  },
+  "be": {
+    "displayName": "Акаўнты Antigravity",
+    "description": "Дазваляе трымаць некалькі акаўнтаў Antigravity адначасова, у кожнага сваё акно, і паказвае, хто ўвайшоў і колькі квоты засталося ў кожнай мадэлі. Патрэбны плагін Antigravity. Чытае толькі файлы Antigravity і лакальна пытае стан у запушчанага акна акаўнта."
+  },
+  "ps": {
+    "displayName": "د Antigravity حسابونه",
+    "description": "څو Antigravity حسابونه په یو وخت او څنګ په څنګ ننوتي ساتي، هر حساب خپله کړکۍ لري، او ښيي چې څوک ننوتی او د هر ماډل څومره ونډه پاتې ده. د Antigravity پلگ‌ان ته اړتیا لري. یوازې د Antigravity دوتنې لولي او د روانې حساب کړکۍ څخه یې حالت په محلي توګه پوښتي."
+  },
+  "prs": {
+    "displayName": "حساب‌های Antigravity",
+    "description": "چند حساب Antigravity را هم‌زمان و پهلوی هم واردشده نگه می‌دارد؛ هر حساب کلکین خود را دارد و نشان می‌دهد کی وارد شده و سهمیهٔ هر مدل چقدر باقی مانده است. به افزونهٔ Antigravity ضرورت دارد. تنها فایل‌های خود Antigravity را می‌خواند و حالت را به‌گونهٔ محلی از کلکین در حال اجرای حساب می‌پرسد."
+  },
+  "am": {
+    "displayName": "የAntigravity መለያዎች",
+    "description": "ብዙ የAntigravity መለያዎችን በአንድ ጊዜ ገብተው ጎን ለጎን እንዲሠሩ ያደርጋል፤ እያንዳንዱ መለያ የራሱ መስኮት አለው፣ ማን እንደገባና የእያንዳንዱ ሞዴል ኮታ ምን ያህል እንደቀረ ያሳያል። የAntigravity ተሰኪ ያስፈልጋል። የAntigravityን ፋይሎች ብቻ ያነባል፣ የሚሠራውን የመለያ መስኮት ሁኔታ በአካባቢው ይጠይቃል።"
+  },
+  "so": {
+    "displayName": "Akoonnada Antigravity",
+    "description": "Waxay kuu oggolaanaysaa in dhowr akoon oo Antigravity ah ay hal mar galaan oo dhinac dhinac u shaqeeyaan, akoon kastaana leeyahay daaqad u gaar ah, waxayna muujisaa cidda gashay iyo inta ka hartay qoondada model kasta. Waxay u baahan tahay plugin-ka Antigravity. Waxay akhrisaa oo keliya faylasha Antigravity, waxayna xaaladda si maxalli ah uga weydiisaa daaqadda akoonka socota."
+  },
+  "ti": {
+    "displayName": "ናይ Antigravity ሕሳባት",
+    "description": "ብዙሕ ናይ Antigravity ሕሳባት ብሓንሳብ ኣቲዮም ጎኒ ንጎኒ ክሰርሑ ይገብር፤ ነፍሲ ወከፍ ሕሳብ ናቱ መስኮት ኣለዎ፣ መን ከም ዝኣተወን ናይ ነፍሲ ወከፍ ሞዴል ኮታ ክንደይ ከም ዝተረፈን የርኢ። ናይ Antigravity ተሰካዒ የድሊ። ናይ Antigravity ፋይላት ጥራይ ይንበብ፣ ኩነታት ካብቲ ዝሰርሕ መስኮት ሕሳብ ብከባቢ ይሓትት።"
+  },
+  "fr": {
+    "displayName": "Comptes Antigravity",
+    "description": "Garde plusieurs comptes Antigravity connectés côte à côte, chacun avec sa propre fenêtre, et indique qui est connecté et ce qu'il reste du quota de chaque modèle. Nécessite le plugin Antigravity. Lit uniquement les fichiers d'Antigravity et demande localement son état à la fenêtre du compte en cours d'exécution."
+  }
+}

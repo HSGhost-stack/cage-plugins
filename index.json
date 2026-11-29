@@ -120,6 +120,154 @@
       "bytes": 62711
     },
     {
+      "name": "antigravity-accounts",
+      "version": "0.1.0",
+      "description": "Keeps several Antigravity accounts signed in side by side, each in its own window, and reports who is signed in and how much quota each model has left. Needs the Antigravity plugin. Reads Antigravity's own files and asks a running account's app for its status on 127.0.0.1.",
+      "permissions": [],
+      "author": {
+        "name": "HSGhost-stack",
+        "official": true
+      },
+      "i18n": {
+        "zh-CN": {
+          "displayName": "Antigravity 多账号",
+          "description": "让多个 Antigravity 账号同时登录、并排使用，每个账号有自己的窗口，并显示登录的是谁、每个模型的额度还剩多少。需要先安装 Antigravity 插件。只读取 Antigravity 自己的文件，并向正在运行的账号窗口在本机查询状态。"
+        },
+        "zh-TW": {
+          "displayName": "Antigravity 多帳號",
+          "description": "讓多個 Antigravity 帳號同時登入、並排使用，每個帳號有自己的視窗，並顯示登入的是誰、每個模型的額度還剩多少。需要先安裝 Antigravity 外掛。只讀取 Antigravity 自己的檔案，並向正在執行的帳號視窗在本機查詢狀態。"
+        },
+        "ru": {
+          "displayName": "Аккаунты Antigravity",
+          "description": "Позволяет держать несколько аккаунтов Antigravity одновременно, у каждого своё окно, и показывает, кто вошёл и сколько квоты осталось у каждой модели. Нужен плагин Antigravity. Читает только файлы Antigravity и запрашивает состояние у запущенного окна аккаунта локально."
+        },
+        "ar": {
+          "displayName": "حسابات Antigravity",
+          "description": "يتيح إبقاء عدة حسابات Antigravity مسجلة الدخول جنبًا إلى جنب، لكل حساب نافذته، ويعرض من سجّل الدخول وكم تبقى من حصة كل نموذج. يتطلب إضافة Antigravity. يقرأ ملفات Antigravity فقط ويسأل نافذة الحساب العاملة عن حالتها محليًا."
+        },
+        "fa": {
+          "displayName": "حساب‌های Antigravity",
+          "description": "چند حساب Antigravity را هم‌زمان و کنار هم واردشده نگه می‌دارد؛ هر حساب پنجرهٔ خودش را دارد و نشان می‌دهد چه کسی وارد شده و سهمیهٔ هر مدل چقدر مانده است. به افزونهٔ Antigravity نیاز دارد. فقط فایل‌های خود Antigravity را می‌خواند و وضعیت را به‌صورت محلی از پنجرهٔ در حال اجرای حساب می‌پرسد."
+        },
+        "ko": {
+          "displayName": "Antigravity 계정",
+          "description": "여러 Antigravity 계정을 동시에 로그인해 나란히 쓰고, 계정마다 창을 따로 두며, 누가 로그인했는지와 모델별 할당량이 얼마나 남았는지 보여 줍니다. Antigravity 플러그인이 필요합니다. Antigravity 자체 파일만 읽고, 실행 중인 계정 창에 상태를 로컬로 묻습니다."
+        },
+        "es": {
+          "displayName": "Cuentas de Antigravity",
+          "description": "Mantiene varias cuentas de Antigravity con la sesión iniciada a la vez, cada una con su propia ventana, y muestra quién ha iniciado sesión y cuánta cuota le queda a cada modelo. Necesita el complemento Antigravity. Solo lee los archivos de Antigravity y consulta localmente el estado a la ventana de la cuenta en ejecución."
+        },
+        "my": {
+          "displayName": "Antigravity အကောင့်များ",
+          "description": "Antigravity အကောင့်များစွာကို တစ်ပြိုင်နက် ဝင်ထားပြီး ဘေးချင်းယှဉ် သုံးနိုင်သည်။ အကောင့်တစ်ခုစီတွင် ကိုယ်ပိုင် ဝင်းဒိုး ရှိပြီး မည်သူ ဝင်ထားသည်၊ မော်ဒယ်တစ်ခုစီ၏ ခွဲတမ်း မည်မျှ ကျန်သည်ကို ပြသည်။ Antigravity ပလပ်ဂင် လိုအပ်သည်။ Antigravity ၏ ဖိုင်များကိုသာ ဖတ်ပြီး ဖွင့်ထားသော အကောင့်ဝင်းဒိုးထံ အခြေအနေကို စက်တွင်းမှ မေးသည်။"
+        },
+        "be": {
+          "displayName": "Акаўнты Antigravity",
+          "description": "Дазваляе трымаць некалькі акаўнтаў Antigravity адначасова, у кожнага сваё акно, і паказвае, хто ўвайшоў і колькі квоты засталося ў кожнай мадэлі. Патрэбны плагін Antigravity. Чытае толькі файлы Antigravity і лакальна пытае стан у запушчанага акна акаўнта."
+        },
+        "ps": {
+          "displayName": "د Antigravity حسابونه",
+          "description": "څو Antigravity حسابونه په یو وخت او څنګ په څنګ ننوتي ساتي، هر حساب خپله کړکۍ لري، او ښيي چې څوک ننوتی او د هر ماډل څومره ونډه پاتې ده. د Antigravity پلگ‌ان ته اړتیا لري. یوازې د Antigravity دوتنې لولي او د روانې حساب کړکۍ څخه یې حالت په محلي توګه پوښتي."
+        },
+        "prs": {
+          "displayName": "حساب‌های Antigravity",
+          "description": "چند حساب Antigravity را هم‌زمان و پهلوی هم واردشده نگه می‌دارد؛ هر حساب کلکین خود را دارد و نشان می‌دهد کی وارد شده و سهمیهٔ هر مدل چقدر باقی مانده است. به افزونهٔ Antigravity ضرورت دارد. تنها فایل‌های خود Antigravity را می‌خواند و حالت را به‌گونهٔ محلی از کلکین در حال اجرای حساب می‌پرسد."
+        },
+        "am": {
+          "displayName": "የAntigravity መለያዎች",
+          "description": "ብዙ የAntigravity መለያዎችን በአንድ ጊዜ ገብተው ጎን ለጎን እንዲሠሩ ያደርጋል፤ እያንዳንዱ መለያ የራሱ መስኮት አለው፣ ማን እንደገባና የእያንዳንዱ ሞዴል ኮታ ምን ያህል እንደቀረ ያሳያል። የAntigravity ተሰኪ ያስፈልጋል። የAntigravityን ፋይሎች ብቻ ያነባል፣ የሚሠራውን የመለያ መስኮት ሁኔታ በአካባቢው ይጠይቃል።"
+        },
+        "so": {
+          "displayName": "Akoonnada Antigravity",
+          "description": "Waxay kuu oggolaanaysaa in dhowr akoon oo Antigravity ah ay hal mar galaan oo dhinac dhinac u shaqeeyaan, akoon kastaana leeyahay daaqad u gaar ah, waxayna muujisaa cidda gashay iyo inta ka hartay qoondada model kasta. Waxay u baahan tahay plugin-ka Antigravity. Waxay akhrisaa oo keliya faylasha Antigravity, waxayna xaaladda si maxalli ah uga weydiisaa daaqadda akoonka socota."
+        },
+        "ti": {
+          "displayName": "ናይ Antigravity ሕሳባት",
+          "description": "ብዙሕ ናይ Antigravity ሕሳባት ብሓንሳብ ኣቲዮም ጎኒ ንጎኒ ክሰርሑ ይገብር፤ ነፍሲ ወከፍ ሕሳብ ናቱ መስኮት ኣለዎ፣ መን ከም ዝኣተወን ናይ ነፍሲ ወከፍ ሞዴል ኮታ ክንደይ ከም ዝተረፈን የርኢ። ናይ Antigravity ተሰካዒ የድሊ። ናይ Antigravity ፋይላት ጥራይ ይንበብ፣ ኩነታት ካብቲ ዝሰርሕ መስኮት ሕሳብ ብከባቢ ይሓትት።"
+        },
+        "fr": {
+          "displayName": "Comptes Antigravity",
+          "description": "Garde plusieurs comptes Antigravity connectés côte à côte, chacun avec sa propre fenêtre, et indique qui est connecté et ce qu'il reste du quota de chaque modèle. Nécessite le plugin Antigravity. Lit uniquement les fichiers d'Antigravity et demande localement son état à la fenêtre du compte en cours d'exécution."
+        }
+      },
+      "displayName": "Antigravity Accounts",
+      "categories": [
+        "developer",
+        "productivity"
+      ],
+      "kind": "guest",
+      "engines": {
+        "cage": ">=0.2.2"
+      },
+      "contributes": {
+        "mcpServers": [
+          {
+            "id": "adapter",
+            "command": [
+              "python3",
+              "server.py"
+            ]
+          }
+        ],
+        "accounts": [
+          {
+            "app": "antigravity",
+            "title": "Antigravity",
+            "desktopApp": "antigravity-app/antigravity",
+            "login": {
+              "kind": "desktop"
+            },
+            "home": {
+              "shared": [
+                {
+                  "path": "~/.gemini/GEMINI.md",
+                  "kind": "file"
+                },
+                {
+                  "path": "~/.gemini/config/skills",
+                  "kind": "dir"
+                },
+                {
+                  "path": "~/.gemini/config/global_workflows",
+                  "kind": "dir"
+                },
+                {
+                  "path": "~/.gemini/config/workflows",
+                  "kind": "dir"
+                },
+                {
+                  "path": "~/.gemini/config/plugins",
+                  "kind": "dir"
+                }
+              ]
+            },
+            "quota": {
+              "kinds": [
+                "model"
+              ]
+            },
+            "searchClient": {
+              "mcpConfig": {
+                "format": "json",
+                "file": "~/.gemini/config/mcp_config.json",
+                "key": [
+                  "mcpServers"
+                ]
+              },
+              "route": {
+                "instructions": "~/.gemini/GEMINI.md"
+              }
+            }
+          }
+        ]
+      },
+      "runtime": "python3",
+      "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/antigravity-accounts/icon.png",
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/antigravity-accounts-0.1.0.tar.gz",
+      "sha256": "31034e677cfa4f154fba0b2db5a7e0da650499e725c4b87e46df686936d4d0c2",
+      "bytes": 28068
+    },
+    {
       "name": "antigravity-app",
       "version": "0.1.1",
       "description": "Runs Google's official Antigravity desktop app in the environment. Each update fetches Google's latest Linux release, because the app cannot update itself there.",
@@ -658,6 +806,149 @@
       "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/clock-0.1.4.tar.gz",
       "sha256": "263f9ff344ace131a3bcaec45f968e09a7db2bf62562a57f6c4ab4dc3b716ff2",
       "bytes": 2081
+    },
+    {
+      "name": "codex-accounts",
+      "version": "0.1.0",
+      "description": "Keeps several Codex accounts signed in side by side, each in its own window and terminal, and reports who is signed in and how much of the five-hour and weekly limits is left. Needs the Codex plugin. Reads Codex's own files only.",
+      "permissions": [],
+      "author": {
+        "name": "HSGhost-stack",
+        "official": true
+      },
+      "i18n": {
+        "zh-CN": {
+          "displayName": "Codex 多账号",
+          "description": "让多个 Codex 账号同时登录、并排使用，每个账号有自己的窗口和终端，并显示登录的是谁、5 小时和每周额度还剩多少。需要先安装 Codex 插件。只读取 Codex 自己的文件。"
+        },
+        "zh-TW": {
+          "displayName": "Codex 多帳號",
+          "description": "讓多個 Codex 帳號同時登入、並排使用，每個帳號有自己的視窗和終端機，並顯示登入的是誰、5 小時和每週額度還剩多少。需要先安裝 Codex 外掛。只讀取 Codex 自己的檔案。"
+        },
+        "ru": {
+          "displayName": "Аккаунты Codex",
+          "description": "Позволяет держать несколько аккаунтов Codex одновременно, у каждого своё окно и терминал, и показывает, кто вошёл и сколько осталось от пятичасового и недельного лимитов. Нужен плагин Codex. Читает только собственные файлы Codex."
+        },
+        "ar": {
+          "displayName": "حسابات Codex",
+          "description": "يتيح إبقاء عدة حسابات Codex مسجلة الدخول جنبًا إلى جنب، لكل حساب نافذته وطرفيته، ويعرض من سجّل الدخول وكم تبقى من حد الساعات الخمس والحد الأسبوعي. يتطلب إضافة Codex. يقرأ ملفات Codex فقط."
+        },
+        "fa": {
+          "displayName": "حساب‌های Codex",
+          "description": "چند حساب Codex را هم‌زمان و کنار هم واردشده نگه می‌دارد؛ هر حساب پنجره و ترمینال خودش را دارد و نشان می‌دهد چه کسی وارد شده و چقدر از سهمیهٔ پنج‌ساعته و هفتگی مانده است. به افزونهٔ Codex نیاز دارد. فقط فایل‌های خود Codex را می‌خواند."
+        },
+        "ko": {
+          "displayName": "Codex 계정",
+          "description": "여러 Codex 계정을 동시에 로그인해 나란히 쓰고, 계정마다 창과 터미널을 따로 두며, 누가 로그인했는지와 5시간·주간 한도가 얼마나 남았는지 보여 줍니다. Codex 플러그인이 필요합니다. Codex 자체 파일만 읽습니다."
+        },
+        "es": {
+          "displayName": "Cuentas de Codex",
+          "description": "Mantiene varias cuentas de Codex con la sesión iniciada a la vez, cada una con su propia ventana y terminal, y muestra quién ha iniciado sesión y cuánto queda de los límites de cinco horas y semanal. Necesita el complemento Codex. Solo lee los archivos de Codex."
+        },
+        "my": {
+          "displayName": "Codex အကောင့်များ",
+          "description": "Codex အကောင့်များစွာကို တစ်ပြိုင်နက် ဝင်ထားပြီး ဘေးချင်းယှဉ် သုံးနိုင်သည်။ အကောင့်တစ်ခုစီတွင် ကိုယ်ပိုင် ဝင်းဒိုးနှင့် တာမီနယ် ရှိပြီး မည်သူ ဝင်ထားသည်၊ ၅ နာရီနှင့် အပတ်စဉ် ကန့်သတ်ချက် မည်မျှ ကျန်သည်ကို ပြသည်။ Codex ပလပ်ဂင် လိုအပ်သည်။ Codex ၏ ဖိုင်များကိုသာ ဖတ်သည်။"
+        },
+        "be": {
+          "displayName": "Акаўнты Codex",
+          "description": "Дазваляе трымаць некалькі акаўнтаў Codex адначасова, у кожнага сваё акно і тэрмінал, і паказвае, хто ўвайшоў і колькі засталося ад пяцігадзіннага і тыднёвага лімітаў. Патрэбны плагін Codex. Чытае толькі ўласныя файлы Codex."
+        },
+        "ps": {
+          "displayName": "د Codex حسابونه",
+          "description": "څو Codex حسابونه په یو وخت او څنګ په څنګ ننوتي ساتي، هر حساب خپله کړکۍ او ټرمینل لري، او ښيي چې څوک ننوتی او د پنځه ساعته او اوونیز حد څومره پاتې دی. د Codex پلگ‌ان ته اړتیا لري. یوازې د Codex خپلې دوتنې لولي."
+        },
+        "prs": {
+          "displayName": "حساب‌های Codex",
+          "description": "چند حساب Codex را هم‌زمان و پهلوی هم واردشده نگه می‌دارد؛ هر حساب کلکین و ترمینل خود را دارد و نشان می‌دهد کی وارد شده و چقدر از سهمیهٔ پنج‌ساعته و هفته‌وار باقی مانده است. به افزونهٔ Codex ضرورت دارد. تنها فایل‌های خود Codex را می‌خواند."
+        },
+        "am": {
+          "displayName": "የCodex መለያዎች",
+          "description": "ብዙ የCodex መለያዎችን በአንድ ጊዜ ገብተው ጎን ለጎን እንዲሠሩ ያደርጋል፤ እያንዳንዱ መለያ የራሱ መስኮትና ተርሚናል አለው፣ ማን እንደገባና የ5 ሰዓትና የሳምንት ገደብ ምን ያህል እንደቀረ ያሳያል። የCodex ተሰኪ ያስፈልጋል። የCodexን ፋይሎች ብቻ ያነባል።"
+        },
+        "so": {
+          "displayName": "Akoonnada Codex",
+          "description": "Waxay kuu oggolaanaysaa in dhowr akoon oo Codex ah ay hal mar galaan oo dhinac dhinac u shaqeeyaan, akoon kastaana leeyahay daaqad iyo terminal u gaar ah, waxayna muujisaa cidda gashay iyo inta ka hartay xadka shanta saacadood iyo kan toddobaadka. Waxay u baahan tahay plugin-ka Codex. Waxay akhrisaa oo keliya faylasha Codex."
+        },
+        "ti": {
+          "displayName": "ናይ Codex ሕሳባት",
+          "description": "ብዙሕ ናይ Codex ሕሳባት ብሓንሳብ ኣቲዮም ጎኒ ንጎኒ ክሰርሑ ይገብር፤ ነፍሲ ወከፍ ሕሳብ ናቱ መስኮትን ተርሚናልን ኣለዎ፣ መን ከም ዝኣተወን ናይ 5 ሰዓትን ናይ ሰሙንን ገደብ ክንደይ ከም ዝተረፈን የርኢ። ናይ Codex ተሰካዒ የድሊ። ናይ Codex ፋይላት ጥራይ ይንበብ።"
+        },
+        "fr": {
+          "displayName": "Comptes Codex",
+          "description": "Garde plusieurs comptes Codex connectés côte à côte, chacun avec sa propre fenêtre et son terminal, et indique qui est connecté et ce qu'il reste des limites de cinq heures et hebdomadaire. Nécessite le plugin Codex. Lit uniquement les fichiers de Codex."
+        }
+      },
+      "displayName": "Codex Accounts",
+      "categories": [
+        "developer",
+        "productivity"
+      ],
+      "kind": "guest",
+      "engines": {
+        "cage": ">=0.2.2"
+      },
+      "contributes": {
+        "mcpServers": [
+          {
+            "id": "adapter",
+            "command": [
+              "python3",
+              "server.py"
+            ]
+          }
+        ],
+        "accounts": [
+          {
+            "app": "codex",
+            "title": "Codex",
+            "desktopApp": "codex-app/codex",
+            "cli": {
+              "command": [
+                "/usr/lib/chatgpt/resources/codex"
+              ]
+            },
+            "login": {
+              "kind": "desktop"
+            },
+            "home": {
+              "shared": [
+                {
+                  "path": "~/.codex/AGENTS.md",
+                  "kind": "file"
+                },
+                {
+                  "path": "~/.codex/skills",
+                  "kind": "dir"
+                },
+                {
+                  "path": "~/.codex/prompts",
+                  "kind": "dir"
+                }
+              ]
+            },
+            "quota": {
+              "kinds": [
+                "window"
+              ]
+            },
+            "searchClient": {
+              "mcpConfig": {
+                "format": "toml",
+                "file": "~/.codex/config.toml",
+                "table": "mcp_servers"
+              },
+              "route": {
+                "instructions": "~/.codex/AGENTS.md"
+              }
+            }
+          }
+        ]
+      },
+      "runtime": "python3",
+      "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/codex-accounts/icon.png",
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/codex-accounts-0.1.0.tar.gz",
+      "sha256": "9475a54572ea5ddc5880c8948f48f86d6800cd88e7bc62b109ac5ce225799a54",
+      "bytes": 37166
     },
     {
       "name": "codex-app",

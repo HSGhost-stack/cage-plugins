@@ -128,6 +128,7 @@ Cage 客户端会根据当前界面语言自动显示插件名称与说明（若
 - [`plugins/linux-desktop`](plugins/linux-desktop)：环境内插件，用 `desktop-control` 的 Linux 版操作环境自己的桌面，工具名称前加 `desktop_`。
 - [`plugins/local-preview`](plugins/local-preview)：主机插件，在本机浏览器打开回环地址页面并读回标签页。
 - [`plugins/system-status`](plugins/system-status)：环境内插件，一个页面加一个工具。
+- [`plugins/codex-accounts`](plugins/codex-accounts)、[`plugins/antigravity-accounts`](plugins/antigravity-accounts)：账号适配器（`"roles": ["accounts"]`，需要 Cage 0.2.2 起），让 Codex、Antigravity 像 Claude 一样支持多账号。插件只读出谁登录了、额度还剩多少，桌面应用引用 `codex-app`、`antigravity-app`；用假数据的测试在 [`tests/`](tests)。
 
 基于开源 MCP 服务的插件：
 
