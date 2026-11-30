@@ -22,8 +22,10 @@ from pathlib import Path
 from typing import Any
 
 from .credentials import Credential
-from .errors import QuotaExceeded
-from .util import JsonStore
+import math
+
+from .errors import InvalidRequest, QuotaExceeded
+from .util import JsonStore, finite_usd
 
 DAY = 24 * 3600.0
 MONTH = 30 * DAY
@@ -54,7 +56,8 @@ class QuotaTracker:
 
         def _upd(d: dict[str, Any]) -> None:
             r = self._rec(d, cid)
-            ev = [ts, float(cost_usd or 0.0), capability, adapter, cost_usd is None, bool(estimated)]
+            c = float(cost_usd or 0.0)
+            ev = [ts, c if finite_usd(c) else 0.0, capability, adapter, cost_usd is None, bool(estimated)]
             r["events"] = [e for e in r["events"] if ts - e[0] < KEEP] + [ev]
             r["last_used"] = ts
 
@@ -80,6 +83,8 @@ class QuotaTracker:
     # ---- reading ----
     # ---- reservations: an estimate is held from submit until the job settles ----
     def reserve(self, job_id: str, usd: float) -> None:
+        if not finite_usd(usd or 0.0):
+            raise InvalidRequest("a reservation must be a finite amount, not negative")
         self._store.update(lambda d: d.setdefault("pending", {}).__setitem__(job_id, {"usd": float(usd or 0.0), "at": time.time()}))
 
     def guarded_reserve(self, job_id: str, usd: float, per_day: float, tz: str | None) -> str | None:
@@ -88,10 +93,16 @@ class QuotaTracker:
         or None after reserving."""
         start = self.midnight(tz)
 
+        if not finite_usd(usd or 0.0) or not finite_usd(per_day):
+            return "the spend estimate is not a finite amount; refused"
+
         def _upd(d: dict[str, Any]) -> str | None:
             spent = sum(e[1] for r in (d.get("credentials") or {}).values() for e in r.get("events") or [] if e[0] >= start)
             pending = sum(float(v.get("usd") or 0) for k, v in (d.get("pending") or {}).items() if k != job_id)
-            if spent + pending + float(usd or 0) > float(per_day):
+            total = spent + pending + float(usd or 0)
+            if not math.isfinite(total):  # a poisoned ledger entry: fail closed
+                return "the spend ledger holds a value that is not a finite amount; refused until it is repaired"
+            if total > float(per_day):
                 return (f"today's spend ${spent:.2f} plus ${pending:.2f} reserved by running jobs plus this job would pass "
                         f"the daily limit ${float(per_day):.2f}")
             d.setdefault("pending", {})[job_id] = {"usd": float(usd or 0.0), "at": time.time()}

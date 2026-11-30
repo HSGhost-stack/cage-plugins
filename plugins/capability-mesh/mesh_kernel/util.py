@@ -404,3 +404,35 @@ def deep_merge(base: dict[str, Any], extra: dict[str, Any]) -> dict[str, Any]:
         else:
             out[k] = v
     return out
+
+
+#: upper bounds for numbers that drive a cost estimate (larger values are clamped to these)
+MAX_OUT_TOKENS = 2_000_000.0
+MAX_SECONDS = 24 * 3600.0
+MAX_COUNT = 1000.0
+
+
+def cost_number(v: Any, name: str, maximum: float) -> float:
+    """The one check for every number a spend estimate uses (contract options, vendor
+    params, gateway request bodies): finite and not negative, else InvalidRequest;
+    values above ``maximum`` are clamped to it."""
+    import math
+
+    from .errors import InvalidRequest
+
+    if isinstance(v, bool):
+        raise InvalidRequest(f"{name} must be a number")
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        raise InvalidRequest(f"{name} must be a number") from None
+    if not math.isfinite(f) or f < 0:
+        raise InvalidRequest(f"{name} must be a finite number, not negative")
+    return min(f, float(maximum))
+
+
+def finite_usd(v: Any) -> bool:
+    """A money amount the spend guard can compare: a finite number, not negative."""
+    import math
+
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v >= 0

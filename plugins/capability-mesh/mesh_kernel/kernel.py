@@ -97,24 +97,29 @@ COST_SECONDS = ("duration", "duration_seconds", "seconds", "seconds_total", "len
 def effective_cost_options(options: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
     """The values that drive cost after pass-through: the highest of the contract option and
     any vendor param that sets the same thing, so a param cannot slip under the estimate."""
-    from .util import norm_key
+    from .util import MAX_COUNT, MAX_OUT_TOKENS, MAX_SECONDS, cost_number, norm_key
 
     eff = dict(options)
     p = {norm_key(k): v for k, v in (params or {}).items()}
+    limits = {"max_tokens": MAX_OUT_TOKENS, "count": MAX_COUNT, "num_frames": MAX_SECONDS * 120, "fps": 1000.0,
+              "frames_per_second": 1000.0, **{k: MAX_OUT_TOKENS for k in COST_OUT_TOKENS}, **{k: MAX_SECONDS for k in COST_SECONDS}}
 
-    def num(v: Any) -> float | None:
-        try:
-            return float(v)
-        except (TypeError, ValueError):
+    def num(v: Any, name: str = "") -> float | None:
+        # NaN, infinity and negative values are refused (they would poison the guard's sums)
+        if v is None:
             return None
+        return cost_number(v, name or "value", limits.get(name, MAX_OUT_TOKENS))
 
-    outs = [num(eff.get("max_tokens"))] + [num(p.get(k)) for k in COST_OUT_TOKENS]
+    if eff.get("count") is not None:
+        eff["count"] = int(num(eff["count"], "count") or 0)
+
+    outs = [num(eff.get("max_tokens"), "max_tokens")] + [num(p.get(k), k) for k in COST_OUT_TOKENS]
     outs = [x for x in outs if x is not None]
     if outs:
         eff["max_tokens"] = max(outs)
-    secs = [num(eff.get("duration_seconds"))] + [num(p.get(k)) for k in COST_SECONDS]
-    frames = num(p.get("num_frames"))
-    fps = num(p.get("fps")) or num(p.get("frames_per_second")) or 24.0
+    secs = [num(eff.get("duration_seconds"), "duration_seconds")] + [num(p.get(k), k) for k in COST_SECONDS]
+    frames = num(p.get("num_frames"), "num_frames")
+    fps = num(p.get("fps"), "fps") or num(p.get("frames_per_second"), "frames_per_second") or 24.0
     if frames:
         secs.append(frames / max(fps, 1.0))
     secs = [x for x in secs if x is not None]
@@ -361,7 +366,11 @@ class MeshKernel:
         job has settled plus what is reserved for requests in flight (this one included).
         The job's reservation grows to ``total`` through the cross-process day check, so
         other jobs and processes see it; nothing is reserved when the check refuses."""
+        from .util import finite_usd
+
         g = self.settings()["spend_guard"]
+        if not finite_usd(total):
+            return "the spend estimate is not a finite amount; refused"
         cur = self.quota.reserved(job_id)
         if not g.get("enabled"):
             if total > cur:
@@ -378,9 +387,13 @@ class MeshKernel:
     def hold_or_reserve(self, job_id: str, capability: str, group: RoutingGroup, request: dict[str, Any]) -> tuple[str | None, float | None]:
         """Spend guard for one job: a hold reason, or None after its estimate was reserved
         (cross-process, under the usage file's lock)."""
+        from .util import finite_usd
+
         hold, est = self._guard(capability, group, request)
         if hold:
             return hold, est
+        if est is not None and not finite_usd(est):
+            return "the spend estimate is not a finite amount; refused", None
         g = self.settings()["spend_guard"]
         if g.get("enabled"):
             return self.quota.guarded_reserve(job_id, est or 0.0, float(g.get("per_day_usd") or 0), g.get("timezone")), est

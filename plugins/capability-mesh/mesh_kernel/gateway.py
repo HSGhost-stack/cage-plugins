@@ -37,6 +37,7 @@ from urllib.parse import parse_qsl, unquote, urlencode, urlsplit
 from .credentials import Credential
 from .errors import MeshError
 from .transport.base import AuthSpec, HttpRequest, Transport
+from .util import MAX_OUT_TOKENS, cost_number, finite_usd
 
 HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailers", "transfer-encoding", "upgrade", "content-length", "host"}
 CLIENT_AUTH = {"authorization", "x-api-key", "x-goog-api-key", "api-key"}
@@ -252,7 +253,14 @@ class LocalGateway:
         # reserve this request's estimate before forwarding, so parallel requests cannot all pass the guard
         est = 0.0
         if model is not None and sess.pricer is not None:
-            est = request_estimate(sess.pricer, model, body)
+            try:
+                est = request_estimate(sess.pricer, model, body)
+            except _BadBody as exc:
+                self._err(h, exc.status, "invalid_request_error", str(exc))
+                return
+        if not finite_usd(est):  # fail closed: never add a value the guard cannot compare
+            self._err(h, 402, "spend_limit", "this request's spend estimate is not a finite amount")
+            return
         with sess.lock:
             if sess.guard is not None:
                 reason = sess.guard(sess.cost + sess.reserved + est)
@@ -282,6 +290,9 @@ class LocalGateway:
             sess.output_tokens += tout
             if model and sess.pricer is not None:
                 c = sess.pricer(model, tin, tout) if (tin or tout) else 0.0  # each request priced by its own model
+                if c is not None and not finite_usd(c):
+                    c = None
+                    sess.stopped = "a request's price is not a finite amount; the job is stopped"
                 if c is None:
                     sess.unpriced += 1
                 else:
@@ -407,18 +418,31 @@ def request_estimate(pricer: Any, model: str, body: bytes | None) -> float:
     """Upper estimate for one request before it is sent: its input size plus its own
     output limit (or 8192 tokens when it names none)."""
     out_tokens = 8192.0
+
+    def bad_constant(name: str) -> Any:
+        raise _BadBody(400, f"{name} is not a valid JSON number")
+
+    def check(v: Any, name: str) -> float:
+        try:
+            return cost_number(v, name, MAX_OUT_TOKENS)
+        except MeshError as exc:
+            raise _BadBody(400, str(exc)) from None
+
     try:
-        doc = json.loads(body) if body else {}
+        doc = json.loads(body, parse_constant=bad_constant) if body else {}
+    except ValueError:
+        doc = {}
+    if isinstance(doc, dict):
         for k in ("max_tokens", "max_output_tokens", "max_completion_tokens"):
-            if isinstance(doc.get(k), (int, float)):
-                out_tokens = float(doc[k])
-        gen = doc.get("generationConfig") or {}
-        if isinstance(gen.get("maxOutputTokens"), (int, float)):
-            out_tokens = float(gen["maxOutputTokens"])
-    except (ValueError, AttributeError):
-        pass
+            if doc.get(k) is not None:
+                out_tokens = check(doc[k], k)
+        gen = doc.get("generationConfig")
+        if isinstance(gen, dict) and gen.get("maxOutputTokens") is not None:
+            out_tokens = check(gen["maxOutputTokens"], "maxOutputTokens")
     c = pricer(model, len(body or b"") / 3.0, out_tokens)
-    return float(c) if isinstance(c, (int, float)) else 0.0
+    if c is None:
+        return 0.0
+    return float(c) if finite_usd(c) else float("nan")  # the caller refuses a non-finite estimate
 
 
 def usage_of(body: bytes) -> tuple[int, int]:
