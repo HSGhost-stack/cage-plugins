@@ -729,7 +729,8 @@
               "https://chatgpt.com/*",
               "https://claude.ai/*",
               "https://console.anthropic.com/*",
-              "https://accounts.google.com/*"
+              "https://accounts.google.com/*",
+              "https://platform.claude.com/*"
             ]
           }
         ],
@@ -794,8 +795,8 @@
       "runtime": "python3",
       "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/capability-mesh/icon.svg",
       "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/capability-mesh-0.1.0.tar.gz",
-      "sha256": "c602077b3a67d96db4a86e08470a972c0cb489e76e2226c89b8cf965221ee991",
-      "bytes": 137758
+      "sha256": "4f415c98496b585c224570014e0f3dfdf65de8c002939ffd9034a6296cdb20d2",
+      "bytes": 138129
     },
     {
       "name": "chrome-devtools",

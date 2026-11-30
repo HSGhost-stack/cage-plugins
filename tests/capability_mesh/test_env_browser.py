@@ -72,5 +72,53 @@ class HelperTests(unittest.TestCase):
             k.open_signin_url("cl", "http://claude.ai/")
 
 
+class PlatformBrowserTests(unittest.TestCase):
+    def kernel(self, features):
+        from fake_platform import FakePlatform
+        from helpers import seed_models_dev
+        from mesh_kernel.kernel import MeshKernel
+        from mesh_kernel.transport import PlatformClient, PlatformTransport, ReplaySender
+
+        plat = FakePlatform(ReplaySender([]), features=features)
+        self.addCleanup(plat.close)
+        tmp = Path(tempfile.mkdtemp())
+        k = MeshKernel(tmp / "state", transport=PlatformTransport(PlatformClient.from_env(plat.env())), real_home=tmp / "home")
+        seed_models_dev(k)
+        return k, plat, tmp
+
+    def test_cli_browser_call_reaches_the_environment_browser(self) -> None:
+        k, plat, tmp = self.kernel(("secrets", "inject", "release", "nodes", "egress", "netns", "events", "browser"))
+        fake = script(tmp / "bin/codex", FAKE_LOGIN)
+        k.put_credential({"id": "cx", "adapter": "codex_cli", "kind": "subscription", "mode": "official_client", "extra": {"bin": str(fake)}})
+        self.assertEqual(plat.vault["cx"]["kind"], "network", "official-client credentials are network-only on the platform")
+        self.assertTrue(k.status()["env_browser"])
+        v = k.cli_login("cx")
+        v = wait_for(lambda: (lambda x: x if x["done"] and len(x["opened"]) == 2 else None)(k.clis.login_view(v["session"])))
+        self.assertEqual(v["opened"][0], {"url": "https://auth.openai.com/oauth/authorize?client_id=x", "opened": True, "where": "environment browser"})
+        self.assertIn("error", v["opened"][1])
+        self.assertEqual([e["url"] for e in plat.log if e["op"] == "browser"], ["https://auth.openai.com/oauth/authorize?client_id=x"],
+                         "only the vendor's sign-in page reached the browser")
+        self.assertIn("args=login", "\n".join(v["lines"]))
+        self.assertNotIn("--device-auth", "\n".join(v["lines"]), "with the environment browser the callback login is used")
+        env = json.loads((k.state_dir / "homes/cx/login-env.json").read_text())
+        self.assertFalse(any(k2.startswith("PLUGIN_PLATFORM") for k2 in env))
+        self.assertEqual(k.open_signin_url("cx", "http://localhost:1455/auth/callback?code=x")["opened"], True, "localhost callbacks are allowed")
+        r = k.open_signin_url_async("cx", "https://chatgpt.com/auth", v["session"])
+        self.assertTrue(r["pending"])
+        wait_for(lambda: len(k.clis.login_view(v["session"])["opened"]) == 3)
+        self.assertTrue(k.clis.login_view(v["session"])["opened"][2]["opened"])
+
+    def test_without_browser_feature_node_bound_credentials_are_warned(self) -> None:
+        k, plat, tmp = self.kernel(("secrets", "inject", "release", "nodes", "egress", "netns", "events"))
+        fake = script(tmp / "bin/codex", FAKE_LOGIN)
+        k.put_credential({"id": "cx", "adapter": "codex_cli", "kind": "subscription", "mode": "official_client",
+                          "egress": {"mode": "node", "node": "node-tokyo"}, "extra": {"bin": str(fake)}})
+        v = k.cli_login("cx")
+        self.assertIn("will not go through", v["warning"])
+        v = wait_for(lambda: (lambda x: x if x["done"] and len(x["opened"]) == 2 else None)(k.clis.login_view(v["session"])))
+        self.assertEqual(v["opened"][0]["where"], "panel")
+        self.assertEqual([e for e in plat.log if e["op"] == "browser"], [])
+
+
 if __name__ == "__main__":
     unittest.main()

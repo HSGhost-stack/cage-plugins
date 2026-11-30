@@ -427,6 +427,14 @@ class PlatformTransport(Transport):
         res = self.client.call("POST", "/v1/oauth/login", body, timeout=13 * 60)
         return {"ok": True, **(res or {})}
 
+    def open_browser(self, credential: Credential, url: str) -> dict[str, Any]:
+        """Contract §4.11: open the URL in the credential's own environment browser
+        profile, in its namespace. May wait for the user to allow an undeclared host."""
+        if not self.has("browser"):
+            raise NotSupported("this host app has no environment browser")
+        res = self.client.call("POST", f"/v1/credentials/{credential.id}/browser", {"url": url}, timeout=150) or {}
+        return {"opened": bool(res.get("opened"))}
+
     def secret_delete(self, credential: Credential) -> None:
         try:
             self.client.call("DELETE", f"/v1/credentials/{credential.id}")

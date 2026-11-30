@@ -208,6 +208,20 @@ class FakePlatform:
                         return self._err(404, "not_found")
                     rec["released"] = True
                     return self._json(200, {"handle": rec["handle"], "value": rec["value"]})
+                if p.startswith("/v1/credentials/") and p.endswith("/browser"):
+                    if "browser" not in plat.features:
+                        return self._err(404, "not_supported")
+                    cid = p.split("/")[3]
+                    if cid not in plat.vault:
+                        return self._err(404, "not_found")
+                    url = json.loads(body or b"{}").get("url", "")
+                    from urllib.parse import urlparse as _up
+
+                    u = _up(url)
+                    if not (u.scheme == "https" or (u.scheme == "http" and u.hostname in ("localhost", "127.0.0.1") and u.port)):
+                        return self._err(403, "url_not_allowed")
+                    plat.log.append({"op": "browser", "id": cid, "url": url})
+                    return self._json(200, {"opened": True})
                 if p.startswith("/v1/credentials/") and p.endswith("/netns"):
                     cid = p.split("/")[3]
                     rec = plat.vault.get(cid) or {}

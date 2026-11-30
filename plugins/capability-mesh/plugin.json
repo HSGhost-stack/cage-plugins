@@ -43,7 +43,8 @@
           "https://chatgpt.com/*",
           "https://claude.ai/*",
           "https://console.anthropic.com/*",
-          "https://accounts.google.com/*"
+          "https://accounts.google.com/*",
+          "https://platform.claude.com/*"
         ]
       }
     ],

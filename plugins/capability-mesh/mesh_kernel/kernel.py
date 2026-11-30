@@ -762,12 +762,30 @@ class MeshKernel:
         spec = self.clis.spec(self._cli_of(cred))
         hosts = list((spec.get("login") or {}).get("open_hosts") or [])
         p = urlparse(url)
-        if p.scheme != "https" or not host_matches(p.hostname or "", hosts):
+        local_callback = p.scheme == "http" and (p.hostname or "") in ("localhost", "127.0.0.1") and p.port is not None
+        if not local_callback and (p.scheme != "https" or not host_matches(p.hostname or "", hosts)):
             raise InvalidRequest(f"{p.hostname!r} is not one of {spec.get('title')}'s sign-in hosts {hosts}")
         if not self.env_browser():
             return {"opened": False, "where": "panel"}
-        self.transport.open_browser(cred, url)
-        return {"opened": True, "where": "environment browser"}
+        res = self.transport.open_browser(cred, url)
+        return {"opened": bool(res.get("opened", True)), "where": "environment browser"}
+
+    def open_signin_url_async(self, cred_id: str, url: str, session: str = "") -> dict[str, Any]:
+        """The panel's button: the host may first ask the user to allow the host, which can
+        take longer than a page's tool call may wait. The outcome shows in the login session."""
+        sess = self.clis.session_of(session) if session else None
+
+        def run() -> None:
+            try:
+                res = {"url": url, **self.open_signin_url(cred_id, url)}
+            except MeshError as exc:
+                res = {"url": url, "opened": False, "where": "panel", "error": str(exc)}
+            if sess is not None:
+                with sess._lock:
+                    sess.opened.append(res)
+
+        threading.Thread(target=run, daemon=True).start()
+        return {"ok": True, "pending": True}
 
     def cli_login_status(self, cred_id: str) -> dict[str, Any]:
         cred = self.credentials.get(cred_id)
