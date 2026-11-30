@@ -23,6 +23,9 @@ from .routing import MODES, PREFERENCES
 from .util import guess_mime
 
 PREVIEW_MAX_BYTES = 25 * 1024 * 1024
+#: media played in the page is fetched in chunks (each tool result stays small)
+MEDIA_MAX_BYTES = 512 * 1024 * 1024
+MEDIA_CHUNK_BYTES = 2 * 1024 * 1024
 
 _CAPS = sorted(CONTRACTS)
 
@@ -165,7 +168,8 @@ def _overview(k: MeshKernel, p: dict[str, Any]) -> Any:
     return caps
 
 
-def _preview(k: MeshKernel, p: dict[str, Any]) -> Any:
+def _job_file(k: MeshKernel, p: dict[str, Any]) -> tuple[dict[str, Any], Path]:
+    """A file this job produced (never any other path)."""
     rec = k.jobs.get(str(p["job_id"]))
     want = str(p.get("path") or "")
     entry = next((f for f in rec.get("files") or [] if f["path"] == want), None)
@@ -173,7 +177,27 @@ def _preview(k: MeshKernel, p: dict[str, Any]) -> Any:
         raise InvalidRequest("only files produced by this job can be previewed")
     req = k.jobs._load(rec["job_id"]).rec["request"]
     project = Path(req["project_dir"]) if req.get("project_dir") else None
-    path = Path(want) if Path(want).is_absolute() or project is None else project / want
+    return entry, (Path(want) if Path(want).is_absolute() or project is None else project / want)
+
+
+def _preview_chunk(k: MeshKernel, p: dict[str, Any]) -> Any:
+    """One piece of a job's media file for in-page playback: {mime, bytes, offset, length, b64, done}."""
+    entry, path = _job_file(k, p)
+    size = path.stat().st_size
+    if size > MEDIA_MAX_BYTES:
+        return {"path": entry["path"], "too_large": True, "bytes": size}
+    offset = max(0, int(p.get("offset") or 0))
+    length = min(MEDIA_CHUNK_BYTES, max(1, int(p.get("length") or MEDIA_CHUNK_BYTES)))
+    with path.open("rb") as f:
+        f.seek(offset)
+        data = f.read(length)
+    return {"path": entry["path"], "mime": entry.get("mime") or guess_mime(path.name), "bytes": size, "offset": offset,
+            "length": len(data), "b64": base64.b64encode(data).decode("ascii"), "done": offset + len(data) >= size}
+
+
+def _preview(k: MeshKernel, p: dict[str, Any]) -> Any:
+    entry, path = _job_file(k, p)
+    want = entry["path"]
     size = path.stat().st_size
     if size > PREVIEW_MAX_BYTES:
         return {"path": want, "too_large": True, "bytes": size}
@@ -237,6 +261,7 @@ PANEL: dict[str, Callable[[MeshKernel, dict[str, Any]], Any]] = {
     "jobs.confirm": lambda k, p: k.jobs.confirm(str(p["job_id"])),
     "jobs.cancel": lambda k, p: k.jobs.cancel(str(p["job_id"])),
     "jobs.preview": _preview,
+    "jobs.preview_chunk": _preview_chunk,
     # review
     "catalog.status": lambda k, p: k.catalog.status(),
     "catalog.draft": lambda k, p: k.catalog.get_draft(str(p["draft_id"])),

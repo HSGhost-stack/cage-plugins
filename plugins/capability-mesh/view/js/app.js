@@ -5,7 +5,7 @@ import { dataUrlToBytes, mountViewer } from "./viewer3d.js";
 const PAGES = ["caps", "creds", "routes", "spend", "jobs", "review"];
 const CAPS = ["chat", "code", "image.generate", "image.edit", "vision", "audio.speech", "audio.transcribe", "audio.music", "video.generate", "3d.generate"];
 const VIEWABLE_3D = ["glb", "gltf", "obj"];
-const S = { page: "jobs", status: null, jobFilter: "all", selectedJob: null, timer: null };
+const S = { page: "jobs", status: null, jobFilter: "all", selectedJob: null, timer: null, media: false };
 
 // ---------- tiny DOM helpers ----------
 function h(tag, props, ...kids) {
@@ -587,6 +587,32 @@ function fileCard(job, f) {
       } catch (e) { slot.append(h("p", { class: "err" }, e.message)); }
     } }, t("jobs.preview"));
     box.append(btn, slot);
+  } else if (["audio", "video"].includes(f.kind) && S.media) {
+    const slot = h("div", { class: "pslot" });
+    const btn = h("button", { onclick: async () => {
+      btn.remove();
+      const status = h("p", { class: "muted small" }, t("jobs.loadingMedia", { p: 0 }));
+      slot.append(status);
+      const parts = [];
+      let offset = 0, mime = f.mime || "", done = false;
+      while (!done) {
+        const c = await guard(() => panel("jobs.preview_chunk", { job_id: job.job_id, path: f.path, offset }));
+        if (!c) { status.remove(); return; }
+        if (c.too_large) { status.textContent = t("jobs.tooLarge"); return; }
+        const bin = atob(c.b64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        parts.push(bytes);
+        offset += c.length;
+        mime = mime || c.mime;
+        done = c.done || c.length === 0;
+        status.textContent = t("jobs.loadingMedia", { p: Math.round((offset / Math.max(c.bytes, 1)) * 100) });
+      }
+      status.remove();
+      const url = URL.createObjectURL(new Blob(parts, { type: mime || (f.kind === "audio" ? "audio/mpeg" : "video/mp4") }));
+      slot.append(h(f.kind, { src: url, controls: true, class: f.kind === "video" ? "pvideo" : "paudio" }));
+    } }, t("jobs.play"));
+    box.append(btn, slot);
   } else if (["audio", "video"].includes(f.kind) || f.kind === "model") {
     box.append(h("p", { class: "muted small" }, t("jobs.noViewer")));
   }
@@ -656,6 +682,7 @@ try {
   const info = await request("ui/initialize", { protocolVersion: 1 });
   applyTheme(info.theme);
   setLocale(info.locale);
+  S.media = !!(info.capabilities && info.capabilities.media);  // the host allows media-src data:/blob: for this page
   if (info.state && PAGES.includes(info.state.page)) S.page = info.state.page;
 } catch (_e) {
   setLocale(navigator.language);
