@@ -48,6 +48,9 @@ class RouteMember:
     model: str = ""
     adapter: str = ""  # default: the credential's adapter
     params: dict[str, Any] = field(default_factory=dict)
+    #: models a code agent may also call through the gateway (its background/small model),
+    #: limited to the same credential's models
+    aux_models: list[str] = field(default_factory=list)
 
     @property
     def key(self) -> str:

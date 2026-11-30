@@ -61,6 +61,7 @@ input:focus, select:focus { outline: 2px solid var(--focus); outline-offset: -1p
 .secret { border-top: 1px dashed var(--line); padding-top: 8px; display: flex; flex-direction: column; gap: 6px; }
 .members { display: flex; flex-direction: column; gap: 6px; }
 .member { display: grid; grid-template-columns: 1fr 1fr auto; gap: 6px; }
+.member > input:last-child { grid-column: 1 / -1; }
 .member.warn select { border-color: var(--danger); }
 .segs { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
 .seg { border: 0; border-radius: 0; background: var(--paper); }

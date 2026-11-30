@@ -26,7 +26,7 @@ import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.parse import parse_qs, parse_qsl, urlencode, urlsplit, urlunsplit
 
 from .credentials import Credential
 from .errors import AuthFailed, MeshError, NotFound, TransportError
@@ -137,7 +137,9 @@ class OAuthManager:
         }
         if r.get("pkce", True):
             params.update(code_challenge=challenge, code_challenge_method="S256")
-        flow["authorize_url"] = r["authorizeUrl"] + "?" + urlencode(params)
+        base = urlsplit(r["authorizeUrl"])
+        query = [(k, v) for k, v in parse_qsl(base.query, keep_blank_values=True) if k.lower() not in PROTOCOL_PARAMS] + list(params.items())
+        flow["authorize_url"] = urlunsplit((base.scheme, base.netloc, base.path, urlencode(query), ""))
 
         def wait() -> None:
             server.timeout = 1.0
@@ -250,14 +252,15 @@ def check_recipes(recipes: list[dict[str, Any]]) -> list[str]:
         for k in ("authorizeUrl", "tokenUrl"):
             if r.get(k) and not str(r[k]).startswith("https://"):
                 errs.append(f"{r.get('id')}: {k} must be https")
+            v = str(r.get(k) or "")
+            if "\\" in v or "@" in urlsplit(v).netloc or any(c.isspace() or ord(c) < 32 for c in v):
+                errs.append(f"{r.get('id')}: {k} may not carry a user name, backslashes or spaces")
         red = r.get("redirect") or {}
         if red and red.get("host") not in ("localhost", "127.0.0.1"):
             errs.append(f"{r.get('id')}: redirect host must be localhost or 127.0.0.1")
         bad = {str(k).strip().lower() for k in (r.get("authorizeParams") or {})} & PROTOCOL_PARAMS
         if bad:
             errs.append(f"{r.get('id')}: authorizeParams may not set {sorted(bad)}")
-        from urllib.parse import parse_qsl, urlsplit
-
         q = {k.strip().lower() for k, _ in parse_qsl(urlsplit(str(r.get("authorizeUrl") or "")).query, keep_blank_values=True)}
         if q & PROTOCOL_PARAMS:
             errs.append(f"{r.get('id')}: authorizeUrl may not carry {sorted(q & PROTOCOL_PARAMS)} in its query")

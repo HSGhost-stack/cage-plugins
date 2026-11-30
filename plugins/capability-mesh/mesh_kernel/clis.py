@@ -111,8 +111,10 @@ class LoginSession:
         self.codes: list[str] = []
         self.opened: list[dict[str, Any]] = []
         self.warning = warning
-        #: local callbacks this login really uses: port -> path prefix ("" = the CLI's own output named only the port)
+        #: the local callback this login really uses (port -> exact path), learned once, from the
+        #: redirect_uri of the CLI's own first accepted authorize URL
         self.callbacks: dict[int, str] = {}
+        self.callback_learned = False
         self.spooled = 0
         self.started = time.time()
         self.cleanup = cleanup
@@ -170,8 +172,6 @@ class LoginSession:
             line = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", raw.decode("utf-8", "replace")).rstrip()
             with self._lock:
                 self.lines = (self.lines + [line])[-200:]
-                for port, path in LOCAL_URL_RE.findall(line):
-                    self.callbacks.setdefault(int(port), path or "")
                 for u in URL_RE.findall(line):
                     self._offer(u)
                 for c in CODE_RE.findall(line):
@@ -199,6 +199,48 @@ class LoginSession:
             return
         if ok not in self.urls:
             self.urls.append(ok)
+
+    def process_tree(self) -> list[int]:
+        """The login process and its descendants (the CLI may run under a prefix that forks)."""
+        pids, seen = [self.proc.pid], set()
+        children: dict[int, list[int]] = {}
+        for d in Path("/proc").glob("[0-9]*") if Path("/proc").is_dir() else []:
+            try:
+                ppid = int((d / "stat").read_text().rsplit(")", 1)[1].split()[1])
+                children.setdefault(ppid, []).append(int(d.name))
+            except (OSError, ValueError, IndexError):
+                continue
+        out = []
+        while pids:
+            p = pids.pop()
+            if p in seen:
+                continue
+            seen.add(p)
+            out.append(p)
+            pids += children.get(p, [])
+        return out
+
+    def listening(self, port: int) -> bool | None:
+        """Is something in this login's process tree listening on loopback ``port``? Read from
+        /proc/<pid>/net/tcp*, which shows each process's own network namespace. None when
+        /proc is not available (the check is then skipped)."""
+        if not Path("/proc/self/net/tcp").exists():
+            return None
+        want = f"{port:04X}"
+        loop4 = ("0100007F", "00000000")
+        for pid in self.process_tree():
+            for name in ("tcp", "tcp6"):
+                try:
+                    rows = Path(f"/proc/{pid}/net/{name}").read_text().splitlines()[1:]
+                except OSError:
+                    continue
+                for row in rows:
+                    cols = row.split()
+                    if len(cols) > 3 and cols[3] == "0A":  # LISTEN
+                        addr, _, p = cols[1].partition(":")
+                        if p == want and (name == "tcp6" or addr in loop4):
+                            return True
+        return False
 
     def view(self) -> dict[str, Any]:
         with self._lock:
@@ -434,6 +476,25 @@ class CliManager:
         if register_search and s.get("search_client"):
             self.register_search(home, s["search_client"])
         return env
+
+    def apply_settings(self, name: str, cred: Credential, spec: dict[str, Any], model: str) -> None:
+        """Merge catalog-declared settings into the CLI's own settings file in the
+        credential's HOME, e.g. Gemini's model so its background calls use the member's model.
+        ``spec``: {"file": "~/.gemini/settings.json", "set": {"model.name": "{model}"}}."""
+        if not spec or not spec.get("file"):
+            return
+        path = self._home_file(self.home_of(cred), spec["file"])
+        path.parent.mkdir(parents=True, exist_ok=True)
+        data = read_json(path, {}) or {}
+        for dotted, value in (spec.get("set") or {}).items():
+            node = data
+            keys = str(dotted).split(".")
+            for k in keys[:-1]:
+                if not isinstance(node.get(k), dict):
+                    node[k] = {}
+                node = node[k]
+            node[keys[-1]] = value.replace("{model}", model) if isinstance(value, str) else value
+        write_json(path, data, private=True)
 
     def _home_file(self, home: Path, rel: str) -> Path:
         if not rel.startswith("~/"):

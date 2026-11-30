@@ -112,7 +112,8 @@
         "route": {
           "instructions": "~/.codex/AGENTS.md"
         }
-      }
+      },
+      "model_aliases": {}
     },
     "claude": {
       "title": "Claude Code",
@@ -192,6 +193,14 @@
         "env": {
           "ANTHROPIC_BASE_URL": "{base}",
           "ANTHROPIC_API_KEY": "{key}"
+        },
+        "model_env": {
+          "ANTHROPIC_MODEL": "{model}",
+          "ANTHROPIC_SMALL_FAST_MODEL": "{model}",
+          "ANTHROPIC_DEFAULT_HAIKU_MODEL": "{model}",
+          "ANTHROPIC_DEFAULT_SONNET_MODEL": "{model}",
+          "ANTHROPIC_DEFAULT_OPUS_MODEL": "{model}",
+          "CLAUDE_CODE_SUBAGENT_MODEL": "{model}"
         }
       },
       "search_client": {
@@ -205,7 +214,8 @@
         "route": {
           "instructions": "~/.claude/CLAUDE.md"
         }
-      }
+      },
+      "model_aliases": {}
     },
     "gemini": {
       "title": "Gemini CLI",
@@ -271,6 +281,12 @@
         "env": {
           "GOOGLE_GEMINI_BASE_URL": "{base}",
           "GEMINI_API_KEY": "{key}"
+        },
+        "model_settings": {
+          "file": "~/.gemini/settings.json",
+          "set": {
+            "model.name": "{model}"
+          }
         }
       },
       "search_client": {
@@ -284,7 +300,8 @@
         "route": {
           "instructions": "~/.gemini/GEMINI.md"
         }
-      }
+      },
+      "model_aliases": {}
     },
     "antigravity": {
       "title": "Antigravity",
@@ -331,5 +348,6 @@
       },
       "note": "No headless agent interface is known; Mesh only detects it and keeps a separate HOME. Jobs cannot run on it yet."
     }
-  }
+  },
+  "note_aux_models": "model_env / model_settings point a CLI's background model at the routing member's model; model_aliases maps a short name the user may type to the full ids the CLI sends (filled by catalog updates)."
 }

@@ -175,9 +175,14 @@ class CliAgentAdapter(Adapter):
                 raise NotSupported(f"{spec.get('title')} cannot be pointed at the local gateway")
             up, base, auth, headers = self._upstream(ctx, g["protocol"])
             allowed = {ctx.model} if ctx.model else set(up.models or [])
+            allowed |= set(ctx.aux_models or [])
+            aliases = spec.get("model_aliases") or {}
+            for m in list(allowed):  # the CLI may expand an alias the user typed into the full model id
+                allowed |= set(aliases.get(m) or [])
             billed = up.kind not in ("subscription", "local")
             session_kw = dict(
-                extra_headers=headers, allowed_models=allowed,
+                extra_headers=headers, allowed_models=allowed, protocol=g["protocol"],
+                deny_hint=f"add it to the auxiliary models of member {ctx.credential.id}/{ctx.model or '(no model)'} on the routing-group page",
                 pricer=(lambda m, i, o, _a=up.adapter: self.kernel.token_cost(_a, m, i, o)) if billed else None,
                 guard=(lambda cost, _j=ctx.job_id: self.kernel.job_cost_guard(_j, cost)) if billed else None,
             )
@@ -195,9 +200,14 @@ class CliAgentAdapter(Adapter):
                 url = f"http://127.0.0.1:{port}{prefix_path}"
             else:
                 url, gw_key = self.gateway.open(up, base, auth, **session_kw)
-            subst = lambda v: v.replace("{base}", url).replace("{key}", gw_key)  # noqa: E731
+            model = ctx.model or ""
+            subst = lambda v: v.replace("{base}", url).replace("{key}", gw_key).replace("{model}", model)  # noqa: E731
             argv = argv[:1] + [subst(a) for a in g.get("args") or []] + argv[1:]
             env.update({k: subst(v) for k, v in (g.get("env") or {}).items()})
+            if model:
+                # the CLI's background/small model is the member's model too (catalog data per CLI)
+                env.update({k: subst(v) for k, v in (g.get("model_env") or {}).items()})
+                self.clis.apply_settings(self.cli_name, ctx.credential, {k: v for k, v in (g.get("model_settings") or {}).items()}, model)
             if node_bound:
                 launch = ctx.transport.prepare_cli(ctx.credential, argv, env, workspace or None)
                 launch_argv, launch_env, cwd, cleanup = launch.argv, launch.env, launch.cwd, launch.cleanup

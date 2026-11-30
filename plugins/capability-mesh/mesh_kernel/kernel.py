@@ -123,6 +123,14 @@ def effective_cost_options(options: dict[str, Any], params: dict[str, Any]) -> d
     return eff
 
 
+def safe_callback_path(path: str) -> bool:
+    """A callback path that means the same to every parser: no dot segments, no doubled or
+    encoded separators, no backslashes."""
+    low = (path or "").lower()
+    return (bool(path) and path.startswith("/") and "//" not in path and "\\" not in path and "%2f" not in low
+            and "%5c" not in low and "%2e" not in low and not any(seg in (".", "..") for seg in path.split("/")))
+
+
 def load_manifest_platform(plugin_root: Path) -> dict[str, Any]:
     try:
         return (json.loads((plugin_root / "plugin.json").read_text(encoding="utf-8")).get("contributes") or {}).get("platform") or {}
@@ -348,21 +356,23 @@ class MeshKernel:
             return f"estimated ${est:.2f} for this job is above the per-call limit ${float(g['per_call_usd']):.2f}", est
         return None, est
 
-    def job_cost_guard(self, job_id: str, cost: float) -> str | None:
-        """Per-request spend check for gateway traffic of a running job. The job's reservation
-        grows with its actual cost so other jobs see it."""
+    def job_cost_guard(self, job_id: str, total: float) -> str | None:
+        """Per-request spend check for gateway traffic of a running job. ``total`` is what the
+        job has settled plus what is reserved for requests in flight (this one included).
+        The job's reservation grows to ``total`` through the cross-process day check, so
+        other jobs and processes see it; nothing is reserved when the check refuses."""
         g = self.settings()["spend_guard"]
-        if cost > 0:
-            cur = self.quota.reserved(job_id)
-            if cost > cur:
-                self.quota.reserve(job_id, cost)
+        cur = self.quota.reserved(job_id)
         if not g.get("enabled"):
+            if total > cur:
+                self.quota.reserve(job_id, total)
             return None
-        if cost > float(g.get("per_call_usd") or 0):
-            return f"this job has spent ${cost:.2f}, above the per-call limit ${float(g['per_call_usd']):.2f}"
-        today = self.quota.spend_today(g.get("timezone"), include_pending=True)
-        if today > float(g.get("per_day_usd") or 0):
-            return f"today's spend including running jobs is ${today:.2f}, above the daily limit ${float(g['per_day_usd']):.2f}"
+        if total > float(g.get("per_call_usd") or 0):
+            return f"this job would reach ${total:.2f} (spent plus requests in flight), above the per-call limit ${float(g['per_call_usd']):.2f}"
+        if total > cur:
+            reason = self.quota.guarded_reserve(job_id, total, float(g.get("per_day_usd") or 0), g.get("timezone"))
+            if reason:
+                return reason
         return None
 
     def hold_or_reserve(self, job_id: str, capability: str, group: RoutingGroup, request: dict[str, Any]) -> tuple[str | None, float | None]:
@@ -619,6 +629,7 @@ class MeshKernel:
             notes=notes,
             route_hints=hints,
             job_id=str(rec.get("id") or ""),
+            aux_models=list(member.aux_models or []),
         )
         if preflight:
             from .adapters.base import reserved_violations
@@ -843,14 +854,18 @@ class MeshKernel:
         ok = checked_url(url, hosts, set(callbacks))
         p = urlsplit(ok)
         if p.scheme == "http":
-            want = callbacks.get(p.port or 0, "")
-            if want and not (p.path or "/").startswith(want):
+            # exactly this login's callback: same port, same normalised path (a query may follow)
+            if not safe_callback_path(p.path) or p.path != callbacks.get(p.port or 0):
                 raise InvalidRequest("this local address is not the sign-in's callback")
-        elif session is not None:
-            # the sign-in page names the CLI's callback: remember it so the browser may return there
+            listening = session.listening(p.port) if hasattr(session, "listening") else None
+            if listening is False:
+                raise InvalidRequest("nothing of this sign-in listens on that local port")
+        elif session is not None and not getattr(session, "callback_learned", True):
+            # only the CLI's own first authorize URL may name the callback the browser returns to
+            session.callback_learned = True
             red = dict(parse_qsl(p.query)).get("redirect_uri", "")
             r = urlsplit(red)
-            if r.scheme == "http" and r.hostname in ("localhost", "127.0.0.1") and r.port:
+            if r.scheme == "http" and r.hostname in ("localhost", "127.0.0.1") and r.port and safe_callback_path(r.path or "/"):
                 session.callbacks[r.port] = r.path or "/"
         return ok
 
@@ -978,8 +993,20 @@ class MeshKernel:
                 raise InvalidRequest(f"{a.id} does not offer {g.capability}")
             if not m.model and a.tier != "code":
                 raise InvalidRequest("each member needs a model")
-            if c.models and m.model not in c.models:
-                raise InvalidRequest(f"credential {c.id!r} only serves {c.models}")
+            # a CLI in inject mode is billed to its upstream credential: that one's models apply
+            served = c
+            if (c.extra or {}).get("upstream"):
+                served = self.credentials.get(str(c.extra["upstream"]))
+            for who in {c.id: c, served.id: served}.values():
+                if who.models and m.model and m.model not in who.models:
+                    raise InvalidRequest(f"credential {who.id!r} only serves {who.models}")
+            for aux in m.aux_models or []:
+                if not isinstance(aux, str) or not aux.strip() or len(aux) > 128:
+                    raise InvalidRequest("auxiliary models must be model names")
+                if served.models and aux not in served.models:
+                    raise InvalidRequest(f"auxiliary model {aux!r} is not one of credential {served.id!r}'s models {served.models}")
+            if m.aux_models and a.tier != "code":
+                raise InvalidRequest("auxiliary models are for code agents that call a second model through the gateway")
         self.routes.put(g, make_default)
         return g.to_dict()
 

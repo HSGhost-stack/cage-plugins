@@ -425,8 +425,9 @@ function editRoute(g, routes, creds, adapters) {
       const models = (await guard(() => panel("credentials.models", { id: credSel.value }))) || [];
       for (const x of models) dl.append(h("option", { value: x }));
     };
-    const row = h("div", { class: "member" }, credSel, modelIn, dl, h("button", { onclick: () => { row.remove(); rows.splice(rows.indexOf(entry), 1); } }, "×"));
-    const entry = { row, credSel, modelIn, params: m.params || {} };
+    const auxIn = h("input", { value: (m.aux_models || []).join(", "), placeholder: t("routes.aux"), title: t("routes.aux") });
+    const row = h("div", { class: "member" }, credSel, modelIn, dl, h("button", { onclick: () => { row.remove(); rows.splice(rows.indexOf(entry), 1); } }, "×"), auxIn);
+    const entry = { row, credSel, modelIn, auxIn, params: m.params || {} };
     rows.push(entry);
     membersBox.append(row);
     loadModels();
@@ -454,7 +455,8 @@ function editRoute(g, routes, creds, adapters) {
         id: idIn.value.trim(), title: titleIn.value.trim(), capability: capSel.value, mode: modeSel.value,
         tags: tagBoxes.filter(([, b]) => b.checked).map(([p]) => p), failover_on: foBoxes.filter(([, b]) => b.checked).map(([f]) => f),
         failover_after_submit: afterIn.checked, allow_write: writeIn.checked,
-        members: rows.filter((r) => r.credSel.value).map((r) => ({ credential: r.credSel.value, model: r.modelIn.value.trim(), params: r.params })),
+        members: rows.filter((r) => r.credSel.value).map((r) => ({ credential: r.credSel.value, model: r.modelIn.value.trim(), params: r.params,
+          aux_models: r.auxIn.value.split(",").map((x) => x.trim()).filter(Boolean) })),
       };
       const res = await guard(() => panel("routes.put", { group, default: defIn.checked }));
       if (res) { close(); go("routes"); }
@@ -541,6 +543,7 @@ async function renderJobs(main) {
     const facts = [];
     if (j.route) facts.push(`${t("jobs.route")}: ${j.route.adapter}:${j.route.model} @ ${j.route.credential}`);
     if (j.cost_usd !== undefined) facts.push(`${t("jobs.cost")}: $${usd(j.cost_usd)}`);
+    else if (j.cost_unknown) facts.push(`${t("jobs.cost")}: ${t("common.unknown")}`);
     else facts.push(`${t("jobs.estimate")}: ${j.estimate_usd !== undefined ? "$" + usd(j.estimate_usd) : t("common.unknown")}`);
     if (facts.length) detail.append(h("p", { class: "muted small" }, facts.join(" · ")));
     if (j.error) detail.append(h("p", { class: "err" }, `${t("jobs.error")}: ${j.error.message}`));

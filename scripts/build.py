@@ -153,8 +153,8 @@ def check_view_files(folder, data):
         base = folder / root
         if not base.is_dir():
             continue
-        # a page at the plugin root: its own folder level only (the server's code lives below)
-        files = sorted(base.glob("*")) if root in ("", ".") else sorted(base.rglob("*"))
+        # every file under the page's folder, a page at the plugin root included
+        files = sorted(base.rglob("*"))
         for path in files:
             if root in ("", ".") and path.name in ("plugin.json", "i18n.json", "tools.json", "extension.json"):
                 continue  # the manifest and its translations are checked on their own

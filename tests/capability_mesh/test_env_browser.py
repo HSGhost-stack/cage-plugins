@@ -32,6 +32,21 @@ def wait_for(fn, timeout=10.0):
 
 AUTH_URL = "https://auth.openai.com/oauth/authorize?client_id=x&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback"
 
+LISTENING_AUTH = "https://auth.openai.com/oauth/authorize?client_id=x&redirect_uri=http%3A%2F%2Flocalhost%3A{port}%2Fauth%2Fcallback"
+
+LISTENING_LOGIN = """
+import json, os, socket, subprocess, sys, time
+s = socket.socket(); s.bind(("127.0.0.1", 0)); s.listen(1)
+port = s.getsockname()[1]
+open(os.environ["HOME"] + "/port", "w").write(str(port))
+json.dump({k: v for k, v in os.environ.items()}, open(os.environ["HOME"] + "/login-env.json", "w"))
+subprocess.run([os.environ["BROWSER"], "https://auth.openai.com/oauth/authorize?client_id=x&redirect_uri=http%3A%2F%2Flocalhost%3A" + str(port) + "%2Fauth%2Fcallback"])
+subprocess.run(["xdg-open", "https://evil.example/steal"])
+print("args=" + " ".join(sys.argv[1:]), flush=True)
+while not os.path.exists(os.environ["HOME"] + "/finish"):
+    time.sleep(0.05)
+"""
+
 FAKE_LOGIN = """
 import json, os, subprocess, sys
 json.dump({k: v for k, v in os.environ.items()}, open(os.environ["HOME"] + "/login-env.json", "w"))
@@ -90,26 +105,36 @@ class PlatformBrowserTests(unittest.TestCase):
 
     def test_cli_browser_call_reaches_the_environment_browser(self) -> None:
         k, plat, tmp = self.kernel(("secrets", "inject", "release", "nodes", "egress", "netns", "events", "browser"))
-        fake = script(tmp / "bin/codex", FAKE_LOGIN)
+        fake = script(tmp / "bin/codex", LISTENING_LOGIN)
         k.put_credential({"id": "cx", "adapter": "codex_cli", "kind": "subscription", "mode": "official_client", "extra": {"bin": str(fake)}})
         self.assertEqual(plat.vault["cx"]["kind"], "network", "official-client credentials are network-only on the platform")
         self.assertTrue(k.status()["env_browser"])
         v = k.cli_login("cx")
-        v = wait_for(lambda: (lambda x: x if x["done"] and len(x["opened"]) == 2 else None)(k.clis.login_view(v["session"])))
-        self.assertEqual(v["opened"][0], {"url": AUTH_URL, "opened": True, "where": "environment browser"})
+        v = wait_for(lambda: (lambda x: x if len(x["opened"]) == 2 else None)(k.clis.login_view(v["session"])))
+        port = int((k.state_dir / "homes/cx/port").read_text())
+        auth_url = LISTENING_AUTH.format(port=port)
+        self.assertEqual(v["opened"][0], {"url": auth_url, "opened": True, "where": "environment browser"})
         self.assertIn("error", v["opened"][1])
-        self.assertEqual([e["url"] for e in plat.log if e["op"] == "browser"], [AUTH_URL],
+        self.assertEqual([e["url"] for e in plat.log if e["op"] == "browser"], [auth_url],
                          "only the vendor's sign-in page reached the browser")
-        self.assertIn("args=login", "\n".join(v["lines"]))
-        self.assertNotIn("--device-auth", "\n".join(v["lines"]), "with the environment browser the callback login is used")
         env = json.loads((k.state_dir / "homes/cx/login-env.json").read_text())
         self.assertFalse(any(k2.startswith("PLUGIN_PLATFORM") for k2 in env))
         sess = k.clis.session_of(v["session"])
-        self.assertEqual(sess.callbacks, {1455: "/auth/callback"}, "learned from the sign-in page's redirect_uri")
-        self.assertEqual(k.open_signin_url("cx", "http://localhost:1455/auth/callback?code=x", sess)["opened"], True, "this login's callback")
-        for bad in ("http://localhost:1455/auth/callback", "http://localhost:9999/auth/callback", "http://localhost:1455/admin"):
+        self.assertEqual(sess.callbacks, {port: "/auth/callback"}, "learned from the sign-in page's redirect_uri")
+        self.assertEqual(k.open_signin_url("cx", f"http://localhost:{port}/auth/callback?code=x", sess)["opened"], True, "this login's callback")
+        for bad in (f"http://localhost:{port}/auth/callback/../../admin", f"http://localhost:{port}/auth/callback/x",
+                    f"http://localhost:{port}/auth%2fcallback", "http://localhost:9999/auth/callback", f"http://localhost:{port}/admin"):
             with self.assertRaises(Exception, msg=bad):
-                k.open_signin_url("cx", bad, None if bad.endswith("/auth/callback") and ":1455" in bad else sess)
+                k.open_signin_url("cx", bad, sess)
+        with self.assertRaises(Exception):
+            k.open_signin_url("cx", f"http://localhost:{port}/auth/callback", None)
+        # a later sign-in URL cannot register another callback (e.g. port 22)
+        k.check_signin_url("cx", "https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A22%2F", sess)
+        self.assertEqual(sess.callbacks, {port: "/auth/callback"})
+        (k.state_dir / "homes/cx/finish").write_text("1")
+        v = wait_for(lambda: (lambda x: x if x["done"] else None)(k.clis.login_view(v["session"])))
+        self.assertIn("args=login", "\n".join(v["lines"]))
+        self.assertNotIn("--device-auth", "\n".join(v["lines"]), "with the environment browser the callback login is used")
         r = k.open_signin_url_async("cx", "https://chatgpt.com/auth", v["session"])
         self.assertTrue(r["pending"])
         wait_for(lambda: len(k.clis.login_view(v["session"])["opened"]) == 3)

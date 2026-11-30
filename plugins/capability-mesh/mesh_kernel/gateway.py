@@ -71,6 +71,13 @@ class GatewaySession:
     #: served only on its own Unix socket (CLIs inside a credential's namespace), never on TCP
     unix_server: Any = None
     unix_dir: Any = None
+    #: openai | anthropic | gemini: where the request names its model
+    protocol: str = ""
+    #: estimates of requests in flight (reserved before forwarding, settled after)
+    reserved: float = 0.0
+    #: shown in the 403 for a model outside the allow-list
+    deny_hint: str = ""
+    lock: Any = field(default_factory=threading.Lock)
 
 
 class LocalGateway:
@@ -124,14 +131,14 @@ class LocalGateway:
     # ---- sessions ----
     def open(self, credential: Credential, upstream: str, auth: AuthSpec | None, ttl: float = 6 * 3600,
              extra_headers: dict[str, str] | None = None, allowed_models: "set[str] | frozenset[str] | None" = None,
-             pricer: Any = None, guard: Any = None) -> tuple[str, str]:
+             pricer: Any = None, guard: Any = None, protocol: str = "", deny_hint: str = "") -> tuple[str, str]:
         """Return (base_url, key) for one job."""
         self._ensure()
         key = "mesh-" + pysecrets.token_urlsafe(32)
         sid = pysecrets.token_hex(8)
         sess = GatewaySession(hashlib.sha256(key.encode()).hexdigest(), f"/s/{sid}", credential, upstream.rstrip("/"), auth,
                               dict(extra_headers or {}), time.time() + ttl, allowed_models=frozenset(allowed_models or ()),
-                              pricer=pricer, guard=guard)
+                              pricer=pricer, guard=guard, protocol=protocol, deny_hint=deny_hint)
         with self._lock:
             self._sessions[sess.key_hash] = sess
         return f"http://127.0.0.1:{self.port}/s/{sid}", key
@@ -170,7 +177,7 @@ class LocalGateway:
             s.unix_server.server_close()
             shutil.rmtree(s.unix_dir, ignore_errors=True)
         return {"credential": s.credential.id, "model": s.model, "requests": s.requests, "input_tokens": s.input_tokens,
-                "output_tokens": s.output_tokens, "cost_usd": round(s.cost, 6) if s.pricer else None, "unpriced": s.unpriced,
+                "output_tokens": s.output_tokens, "cost_usd": round(s.cost, 6) if s.pricer and not s.unpriced else None, "unpriced": s.unpriced,
                 "stopped": s.stopped}
 
     def stopped(self, key: str) -> str:
@@ -229,45 +236,60 @@ class LocalGateway:
             self._err(h, exc.status, "invalid_request_error", str(exc))
             return
         rest = parts.path[len(sess.prefix):]
-        model = request_model(rest, body)
+        try:
+            model = request_model(rest, body, sess.protocol)
+        except _BadBody as exc:
+            self._err(h, exc.status, "invalid_request_error", str(exc))
+            return
         if model is None and not (h.command == "GET" and not body):
             self._err(h, 403, "permission_error", "requests through Mesh must name a model")
             return
-        if model is not None and model not in sess.allowed_models:
-            allowed = sorted(sess.allowed_models) or ["(none: set a model on the routing member)"]
-            self._err(h, 403, "permission_error", f"model {model!r} is not allowed for this job; allowed: {allowed}")
+        if model is not None and not model_allowed(model, sess.allowed_models):
+            allowed = sorted(sess.allowed_models) or ["(none)"]
+            hint = sess.deny_hint or "add it to the routing member's auxiliary models on the routing-group page"
+            self._err(h, 403, "permission_error", f"model {model!r} was refused for this job (allowed: {allowed}); to allow it, {hint}")
             return
-        if sess.guard is not None:
-            reason = sess.guard(sess.cost)
-            if reason:
-                sess.stopped = reason
-                self._err(h, 402, "spend_limit", reason)
-                return
+        # reserve this request's estimate before forwarding, so parallel requests cannot all pass the guard
+        est = 0.0
+        if model is not None and sess.pricer is not None:
+            est = request_estimate(sess.pricer, model, body)
+        with sess.lock:
+            if sess.guard is not None:
+                reason = sess.guard(sess.cost + sess.reserved + est)
+                if reason:
+                    sess.stopped = reason
+                    self._err(h, 402, "spend_limit", reason)
+                    return
+            sess.reserved += est
         q = [(k, v) for k, v in query if k != "key"]
         url = sess.upstream + rest + (("?" + urlencode(q)) if q else "")
         headers = {k: v for k, v in h.headers.items() if k.lower() not in HOP and k.lower() not in CLIENT_AUTH}
         headers.update(sess.extra_headers)
-        sess.requests += 1
         try:
             resp = self.transport.request(HttpRequest(h.command, url, headers, body, 900.0, auth=sess.auth), sess.credential)
         except MeshError as exc:
+            with sess.lock:
+                sess.reserved -= est
             self._reply(h, 502, ('{"error":{"type":"gateway_error","code":"%s","message":%s}}' % (exc.code, _json_str(str(exc)))).encode())
             return
-        if model and not sess.model:
-            sess.model = model
         tin, tout = usage_of(resp.body)
-        sess.input_tokens += tin
-        sess.output_tokens += tout
-        if model and (tin or tout) and sess.pricer is not None:
-            c = sess.pricer(model, tin, tout)  # each request priced by its own model
-            if c is None:
-                sess.unpriced += 1
-            else:
-                sess.cost += c
-        if sess.guard is not None:
-            reason = sess.guard(sess.cost)
-            if reason:
-                sess.stopped = reason  # the next request is refused; the job is stopped
+        with sess.lock:
+            sess.requests += 1
+            sess.reserved -= est
+            if model and not sess.model:
+                sess.model = model
+            sess.input_tokens += tin
+            sess.output_tokens += tout
+            if model and sess.pricer is not None:
+                c = sess.pricer(model, tin, tout) if (tin or tout) else 0.0  # each request priced by its own model
+                if c is None:
+                    sess.unpriced += 1
+                else:
+                    sess.cost += c
+            if sess.guard is not None:
+                reason = sess.guard(sess.cost + sess.reserved)
+                if reason:
+                    sess.stopped = reason  # the next request is refused; the job is stopped
         out = {k: v for k, v in resp.headers.items() if k.lower() not in HOP and k.lower() != "set-cookie"}
         self._reply(h, resp.status, resp.body, out)
 
@@ -279,6 +301,7 @@ def _json_str(s: str) -> str:
 MAX_BODY = 64 * 1024 * 1024
 MAX_CHUNK = 16 * 1024 * 1024
 HEX_RE = re.compile(r"^[0-9A-Fa-f]{1,8}$")
+CL_RE = re.compile(r"^[0-9]{1,12}$", re.ASCII)
 
 
 class _BadBody(Exception):
@@ -319,7 +342,7 @@ def _read_body(h: BaseHTTPRequestHandler) -> bytes | None:
         return bytes(out)
     if cl is None:
         return None
-    if not cl.strip().isdigit():
+    if not CL_RE.fullmatch(cl.strip()):
         raise _BadBody(400, "bad Content-Length")
     length = int(cl)
     if length > MAX_BODY:
@@ -330,19 +353,72 @@ def _read_body(h: BaseHTTPRequestHandler) -> bytes | None:
     return data or None
 
 
-def request_model(path: str, body: bytes | None) -> str | None:
-    """The model a request asks for: Gemini puts it in the path (``/models/<m>:verb``),
-    OpenAI and Anthropic in the JSON body's ``model``."""
-    m = re.search(r"/models/([^/:?]+)(?::[A-Za-z]+)?$", path)
-    if m:
-        return unquote(m.group(1))
+def _no_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for k, v in pairs:
+        if k in out:
+            raise _BadBody(400, f"duplicate JSON key {k!r}")
+        out[k] = v
+    return out
+
+
+def request_model(path: str, body: bytes | None, protocol: str = "") -> str | None:
+    """The model a request asks for, by the vendor's shape: Gemini names it in the path
+    (``/models/<m>:verb``), OpenAI and Anthropic in the JSON body. Paths with parameters
+    (``;``) or encoded separators, bodies with duplicate keys, and requests whose path and
+    body name different models are refused."""
+    low = path.lower()
+    if ";" in path or "%2f" in low or "%5c" in low or "\\" in path or "/../" in path + "/" or "/./" in path + "/":
+        raise _BadBody(400, "request path with parameters or encoded separators")
+    doc: Any = None
     if body:
         try:
-            v = (json.loads(body) or {}).get("model")
-        except (ValueError, AttributeError):
-            return None
-        return str(v) if isinstance(v, str) and v else None
-    return None
+            doc = json.loads(body, object_pairs_hook=_no_duplicates)
+        except _BadBody:
+            raise
+        except ValueError:
+            doc = None
+    body_model = doc.get("model") if isinstance(doc, dict) else None
+    if body_model is not None and not isinstance(body_model, str):
+        raise _BadBody(400, "model must be a string")
+    m = re.search(r"/models/([^/:?]+)(?::[A-Za-z]+)?$", path)
+    path_model = unquote(m.group(1)) if m else None
+    if path_model is not None and body_model is not None and path_model != body_model:
+        raise _BadBody(400, "the path and the body name different models")
+    if protocol == "gemini":
+        return path_model or body_model
+    if protocol in ("openai", "anthropic") and path_model is not None and body_model is None and body:
+        raise _BadBody(400, "this vendor names the model in the body")
+    return body_model or path_model
+
+
+DATE_SUFFIX = re.compile(r"-(?:20\d{6}|\d{4}-\d{2}-\d{2}|latest)$")
+
+
+def model_allowed(model: str, allowed: "frozenset[str] | set[str]") -> bool:
+    """Exact, or the same model with a release-date suffix the CLI adds (claude-x-20250929)."""
+    if model in allowed:
+        return True
+    base = DATE_SUFFIX.sub("", model)
+    return base != model and base in allowed
+
+
+def request_estimate(pricer: Any, model: str, body: bytes | None) -> float:
+    """Upper estimate for one request before it is sent: its input size plus its own
+    output limit (or 8192 tokens when it names none)."""
+    out_tokens = 8192.0
+    try:
+        doc = json.loads(body) if body else {}
+        for k in ("max_tokens", "max_output_tokens", "max_completion_tokens"):
+            if isinstance(doc.get(k), (int, float)):
+                out_tokens = float(doc[k])
+        gen = doc.get("generationConfig") or {}
+        if isinstance(gen.get("maxOutputTokens"), (int, float)):
+            out_tokens = float(gen["maxOutputTokens"])
+    except (ValueError, AttributeError):
+        pass
+    c = pricer(model, len(body or b"") / 3.0, out_tokens)
+    return float(c) if isinstance(c, (int, float)) else 0.0
 
 
 def usage_of(body: bytes) -> tuple[int, int]:

@@ -195,7 +195,7 @@ class Item3And4Gateway(unittest.TestCase):
         for _ in range(3):
             r = raw_request(port, f"POST /{path}/v1/messages HTTP/1.1\r\nHost: x\r\nx-api-key: {key}\r\nContent-Length: {len(body)}\r\n\r\n".encode(), body)
             codes.append(int(r.split(b" ")[1]))
-        self.assertEqual(codes, [200, 200, 402], "0.6 + 0.6 passes the limit: the next request is refused")
+        self.assertEqual(codes, [200, 402, 402], "spent 0.6 plus this request's 0.6 estimate passes $1: refused before sending")
         self.assertIn("per-call", self.gw.stopped(key))
 
     def test_kernel_guard_and_job_stop(self) -> None:
