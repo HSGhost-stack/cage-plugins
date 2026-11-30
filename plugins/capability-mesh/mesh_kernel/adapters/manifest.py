@@ -87,15 +87,9 @@ def validate_manifest(m: dict[str, Any]) -> list[str]:
 
 
 def host_allowed(host: str, patterns: list[str]) -> bool:
-    h = (host or "").lower()
-    for p in patterns:
-        p = p.lower()
-        if p.startswith("*."):
-            if h.endswith(p[1:]) and h != p[2:]:
-                return True
-        elif h == p:
-            return True
-    return False
+    from ..transport.standalone import host_matches
+
+    return host_matches(host, patterns)
 
 
 class ManifestAdapter(Adapter):

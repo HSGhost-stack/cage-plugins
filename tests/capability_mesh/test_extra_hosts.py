@@ -95,6 +95,7 @@ class ExtraHostsTests(unittest.TestCase):
         self.assertEqual(wait_done(k, k.oauth_start("sub-c")["flow"])["state"], "done")
         inline = [e for e in plat.log if e["op"] == "inline_recipe"]
         self.assertEqual(inline[-1]["recipe"]["scopes"][-1], "extra.scope")
+        self.assertTrue(inline[-1]["recipe"]["id"].startswith("openai-codex-"), "a declared id cannot be reused inline (conflict)")
 
     def test_inline_recipe_needs_extra_hosts(self) -> None:
         k, plat = self.kernel(extra=False)
@@ -105,6 +106,16 @@ class ExtraHostsTests(unittest.TestCase):
         with self.assertRaises(NotSupported):
             k.oauth_start("sub-d")
         self.assertEqual([e for e in plat.log if e["op"] in ("oauth_login", "inline_recipe")], [])
+
+    def test_wildcards_cover_one_label(self) -> None:
+        from mesh_kernel.kernel import host_covered
+        from mesh_kernel.transport.standalone import host_matches
+
+        self.assertTrue(host_matches("queue.fal.run", ["*.fal.run"]))
+        self.assertFalse(host_matches("a.b.fal.run", ["*.fal.run"]))
+        self.assertFalse(host_matches("fal.run", ["*.fal.run"]))
+        self.assertTrue(host_covered("*.fal.run", ["*.fal.run"]))
+        self.assertFalse(host_covered("x.y.fal.run", ["*.fal.run"]))
 
     def test_standalone_ignores_the_ceiling(self) -> None:
         from helpers import standalone_kernel

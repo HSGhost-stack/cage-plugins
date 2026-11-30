@@ -27,16 +27,18 @@ from .sender import Outgoing, Sender, urllib_send
 from .secretstore import SecretBackend, describe_backend, select_backend
 
 
+def wildcard_match(host: str, pattern: str) -> bool:
+    """``*.example.com`` matches exactly one label (``a.example.com``, not ``a.b.example.com``
+    or ``example.com``), as the platform contract defines."""
+    h, p = host.lower().split(":")[0], pattern.lower().split(":")[0]
+    if p.startswith("*."):
+        rest = p[2:]
+        return h.endswith("." + rest) and "." not in h[: -len(rest) - 1] and len(h) > len(rest) + 1
+    return h == p
+
+
 def host_matches(host: str, patterns: list[str]) -> bool:
-    h = (host or "").lower()
-    for p in patterns or []:
-        p = str(p).lower().split(":")[0]
-        if p.startswith("*."):
-            if h.endswith(p[1:]) and h != p[2:]:
-                return True
-        elif h == p:
-            return True
-    return False
+    return any(wildcard_match(host or "", str(p)) for p in patterns or [])
 
 
 def apply_auth(req: HttpRequest, secret: str) -> tuple[str, dict[str, str], bytes | None]:

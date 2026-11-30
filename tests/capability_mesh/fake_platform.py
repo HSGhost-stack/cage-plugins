@@ -36,7 +36,8 @@ class FakePlatform:
         self.pending_values: dict[str, str] = {}  # what "the user" types into the window
         self.nodes = {"node-tokyo": {"id": "node-tokyo", "name": "Tokyo 2", "region": "JP", "online": True, "environment": False}}
         self.approved_nodes: set[str] = set()
-        self.oauth_recipes = {"openai-codex", "test-vendor"}
+        self.oauth_recipes = {"openai-codex", "test-vendor"}  # the manifest's declared recipes
+        self.declared_recipes = set(self.oauth_recipes)
         self.log: list[dict[str, Any]] = []
         self.dir = Path(tempfile.mkdtemp(prefix="fakeplat-"))
         self.socket = str(self.dir / "p.sock")
@@ -147,6 +148,10 @@ class FakePlatform:
                     if inline is not None:
                         if "extra_hosts" not in plat.features:
                             return self._err(400, "bad_request")
+                        if inline.get("id") in plat.declared_recipes:
+                            return self._err(409, "conflict")
+                        if req.get("recipe") not in (None, inline.get("id")):
+                            return self._err(400, "bad_request")
                         plat.log.append({"op": "inline_recipe", "recipe": inline})
                         plat.oauth_recipes.add(inline["id"])
                     if token is None or req.get("recipe") not in plat.oauth_recipes:
@@ -218,7 +223,9 @@ class FakePlatform:
     def check_ceiling(self, hosts: list[str]) -> bool:
         if self.ceiling is None:
             return True
-        outside = [h for h in hosts if not any(h == c or (c.startswith("*.") and h.endswith(c[1:]) and h != c[2:]) for c in self.ceiling)]
+        from mesh_kernel.transport.standalone import host_matches
+
+        outside = [h for h in hosts if not (h in self.ceiling or host_matches(h, self.ceiling))]
         if outside and "extra_hosts" not in self.features:
             return False
         self.outside_approved += outside  # the user approved them in the host's window ("不在插件声明范围内")

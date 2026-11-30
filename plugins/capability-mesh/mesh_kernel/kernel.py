@@ -64,13 +64,14 @@ TEXT_CAPABILITIES = ("chat", "vision", "code", "audio.transcribe")
 
 
 def host_covered(host: str, ceiling: list[str]) -> bool:
-    """Whether a host pattern (exact or *.domain) lies inside the manifest's host ceiling."""
+    """Whether a host or host pattern lies inside the manifest's host ceiling
+    (``*.`` covers exactly one label, as the platform contract defines)."""
+    from .transport.standalone import wildcard_match
+
     h = host.lower().split(":")[0]
     for p in ceiling:
         p = str(p).lower().split(":")[0]
-        if p == h:
-            return True
-        if p.startswith("*.") and h.endswith(p[1:]) and h != p[2:]:
+        if p == h or wildcard_match(h, p):
             return True
     return False
 
@@ -756,7 +757,14 @@ class MeshKernel:
             api_hosts = list(recipe.get("api_hosts") or [])
             plan = self.host_plan(api_hosts)
             wanted = manifest_recipes([recipe])[0]
-            inline = None if self.manifest_recipes.get(recipe["id"]) == wanted else wanted
+            inline = None if self.manifest_recipes.get(recipe["id"]) == wanted else dict(wanted)
+            if inline is not None and recipe["id"] in self.manifest_recipes:
+                # a changed catalog version of a shipped recipe: the manifest's id is taken (conflict),
+                # so it goes inline under an id derived from its content
+                import hashlib
+
+                digest = hashlib.sha256(json.dumps(wanted, sort_keys=True).encode()).hexdigest()[:8]
+                inline["id"] = f"{recipe['id']}-{digest}"
             if inline is not None and not self.platform_extra_hosts():
                 raise NotSupported(
                     f"sign-in recipe {recipe['id']!r} is not the one this plugin version ships, and the host app cannot take "

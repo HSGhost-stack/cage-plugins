@@ -52,7 +52,7 @@ from ..util import child_env
 
 PLATFORM_HOST = "platform.invalid"
 #: request field for a recipe sent inline to /v1/oauth/login (extra_hosts feature)
-INLINE_RECIPE_FIELD = "recipe_inline"
+INLINE_RECIPE_FIELD = "inline_recipe"  # contract §4.10
 
 
 class PlatformError(MeshError):
@@ -381,6 +381,7 @@ class PlatformTransport(Transport):
             "hosts": rec.get("hosts") or [],
             "node_state": rec.get("node_state", ""),
             "released": bool(rec.get("released")),
+            "extra_hosts": rec.get("extra_hosts") or [],
         }
 
     def secret_put(self, credential: Credential, value: str) -> dict[str, Any]:
@@ -414,6 +415,7 @@ class PlatformTransport(Transport):
         body: dict[str, Any] = {"recipe": recipe, "id": credential.id, "label": (credential.label or credential.id)[:80]}
         if inline_recipe is not None:
             body[INLINE_RECIPE_FIELD] = inline_recipe
+            body["recipe"] = inline_recipe["id"]  # must equal inline_recipe.id
         existing = self._remote(credential)
         if not existing:
             body["hosts"] = hosts[:16]
