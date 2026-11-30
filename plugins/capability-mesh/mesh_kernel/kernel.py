@@ -20,6 +20,7 @@ Rules enforced here:
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 from pathlib import Path
@@ -55,8 +56,11 @@ FAST_CAPABILITIES = ("chat", "vision")
 FAST_WAIT_SECONDS = 20.0
 
 DEFAULT_SETTINGS = {
-    "spend_guard": {"enabled": True, "per_call_usd": 1.0, "per_day_usd": 10.0},
+    "spend_guard": {"enabled": True, "per_call_usd": 1.0, "per_day_usd": 10.0, "timezone": None},
 }
+#: capabilities whose price cannot be bounded from tokens: unknown price → hold when the guard is on
+MEDIA_CAPABILITIES = ("image.generate", "image.edit", "video.generate", "3d.generate", "audio.music", "audio.speech")
+TEXT_CAPABILITIES = ("chat", "vision", "code", "audio.transcribe")
 
 
 class RouteUnsuitable(FailoverError):
@@ -132,7 +136,19 @@ class MeshKernel:
         self._signins: dict[str, dict[str, Any]] = {}
         self.jobs = JobStore(self, self.state_dir, poll_scale=poll_scale)
         self._lock = threading.RLock()
+        for c in self.credentials.list():  # fill host lists of credentials saved before they existed
+            if not c.hosts:
+                try:
+                    hs = self.hosts_for(c)
+                except MeshError:
+                    hs = []
+                if hs:
+                    c.hosts = hs
+                    self.credentials.put(c)
         if resume:
+            from .adapters.cli import reap_orphans
+
+            reap_orphans(self.state_dir)
             self.jobs.resume_incomplete()
 
     # ------------------------------------------------------------------
@@ -160,11 +176,20 @@ class MeshKernel:
             s.setdefault(k, dict(v))
         return s
 
-    def set_spend_guard(self, enabled: bool | None = None, per_call_usd: float | None = None, per_day_usd: float | None = None) -> dict[str, Any]:
+    def set_spend_guard(self, enabled: bool | None = None, per_call_usd: float | None = None, per_day_usd: float | None = None,
+                        timezone: str | None = None) -> dict[str, Any]:
         def _upd(d: dict[str, Any]) -> dict[str, Any]:
             g = d.setdefault("spend_guard", dict(DEFAULT_SETTINGS["spend_guard"]))
             if enabled is not None:
                 g["enabled"] = bool(enabled)
+            if timezone is not None:
+                from zoneinfo import ZoneInfo
+
+                try:
+                    ZoneInfo(timezone)
+                except Exception:
+                    raise InvalidRequest(f"unknown timezone {timezone!r}") from None
+                g["timezone"] = timezone
             for key, val in (("per_call_usd", per_call_usd), ("per_day_usd", per_day_usd)):
                 if val is not None:
                     if float(val) < 0:
@@ -174,28 +199,82 @@ class MeshKernel:
 
         return self.settings_store.update(_upd)
 
-    def _estimate(self, capability: str, group: RoutingGroup) -> float | None:
-        prices = []
-        for m in group.members:
-            c = self.credentials.find(m.credential)
-            if c is None:
-                continue
-            hint = self.catalog.model_hints(m.adapter or c.adapter, m.model, capability)
-            p = (m.params or {}).get("_price_usd", hint.get("price_usd"))
-            if isinstance(p, (int, float)):
-                prices.append(float(p))
-        return max(prices) if prices else None
+    def token_price(self, adapter_id: str, model: str) -> tuple[float, float] | None:
+        """USD per 1M (input, output) tokens: catalog hint, else models.dev."""
+        for m in self.catalog.models:
+            if m.get("adapter") == adapter_id and m.get("model") == model and m.get("price_in_mtok") is not None:
+                return float(m["price_in_mtok"]), float(m.get("price_out_mtok") or m["price_in_mtok"])
+        try:
+            doc = self.schemas.models_dev()
+        except MeshError:
+            return None
+        provider = {"openai": "openai", "anthropic": "anthropic", "claude_cli": "anthropic", "codex_cli": "openai", "gemini_cli": "google"}.get(adapter_id)
+        providers = [provider] if provider in doc else []
+        providers += [p for p in doc if p not in providers]
+        for p in providers:
+            info = ((doc.get(p) or {}).get("models") or {}).get(model)
+            cost = (info or {}).get("cost") or {}
+            if isinstance(cost.get("input"), (int, float)):
+                return float(cost["input"]), float(cost.get("output") or cost["input"])
+        return None
 
-    def _guard(self, capability: str, group: RoutingGroup) -> tuple[str | None, float | None]:
+    def token_cost(self, adapter_id: str, model: str, tokens_in: float, tokens_out: float) -> float | None:
+        price = self.token_price(adapter_id, model)
+        if price is None:
+            return None
+        return (tokens_in * price[0] + tokens_out * price[1]) / 1e6
+
+    def member_estimate(self, capability: str, member: RouteMember, request: dict[str, Any] | None) -> float | None:
+        """Best estimate of one member's cost for this request (None = unknown)."""
+        c = self.credentials.find(member.credential)
+        if c is None:
+            return None
+        if c.kind in ("subscription", "local") and not (c.extra or {}).get("upstream"):
+            return 0.0  # paid by a subscription or free: no money per call
+        aid = member.adapter or c.adapter
+        hint = self.catalog.model_hints(aid, member.model, capability)
+        opts = (request or {}).get("options") or {}
+        p = (member.params or {}).get("_price_usd", hint.get("price_usd"))
+        if isinstance(p, (int, float)):
+            unit = hint.get("price_unit") or "call"
+            if unit == "image":
+                return float(p) * max(1, int(opts.get("count") or 1))
+            if unit == "second":
+                return float(p) * max(1.0, float(opts.get("duration_seconds") or hint.get("default_seconds") or 5))
+            return float(p) * (max(1, int(opts.get("count") or 1)) if capability in ("image.generate", "image.edit") else 1)
+        if capability in TEXT_CAPABILITIES:
+            up_aid, up_model = aid, member.model
+            if (c.extra or {}).get("upstream"):
+                up = self.credentials.find(str(c.extra["upstream"]))
+                up_aid = up.adapter if up else aid
+            size = len(json.dumps((request or {}).get("inputs") or {}, ensure_ascii=False))
+            out = float(opts.get("max_tokens") or (16000 if capability == "code" else 4096))
+            return self.token_cost(up_aid, up_model, size / 3.0, out)
+        return None
+
+    def _estimate(self, capability: str, group: RoutingGroup, request: dict[str, Any] | None = None) -> tuple[float | None, bool]:
+        """(highest known member estimate, whether any member's price is unknown)."""
+        known, unknown = [], False
+        for m in group.members:
+            e = self.member_estimate(capability, m, request)
+            if e is None:
+                unknown = True
+            else:
+                known.append(e)
+        return (max(known) if known else None), unknown
+
+    def _guard(self, capability: str, group: RoutingGroup, request: dict[str, Any] | None = None) -> tuple[str | None, float | None]:
         g = self.settings()["spend_guard"]
-        est = self._estimate(capability, group)
+        est, unknown = self._estimate(capability, group, request)
         if not g.get("enabled"):
             return None, est
-        today = self.quota.spend_today()
+        if unknown and capability in MEDIA_CAPABILITIES:
+            return "price unknown (价格未知): a model in this group has no price, so the job waits for your confirmation", est
+        today = self.quota.spend_today(g.get("timezone"), include_pending=True)
         if est is not None and est > float(g.get("per_call_usd") or 0):
             return f"estimated ${est:.2f} for this job is above the per-call limit ${float(g['per_call_usd']):.2f}", est
         if today + (est or 0.0) > float(g.get("per_day_usd") or 0):
-            return f"today's spend ${today:.2f} plus this job would pass the daily limit ${float(g['per_day_usd']):.2f}", est
+            return f"today's spend ${today:.2f} (including running jobs) plus this job would pass the daily limit ${float(g['per_day_usd']):.2f}", est
         return None, est
 
     # ------------------------------------------------------------------
@@ -283,7 +362,8 @@ class MeshKernel:
         return {
             "capabilities": out,
             "preferences": list(PREFERENCES) + ["<routing group name>"],
-            "spend_guard": {**g, "spent_today_usd": round(self.quota.spend_today(), 4)},
+            "spend_guard": {**g, "timezone": g.get("timezone") or "Asia/Shanghai", "spent_today_usd": round(self.quota.spend_today(g.get("timezone")), 4),
+                            "running_jobs_usd": round(self.quota.pending(), 4)},
             "conversions": self.converters.targets(),
         }
 
@@ -323,8 +403,6 @@ class MeshKernel:
         wait_seconds: float | None = None,
     ) -> dict[str, Any]:
         contract = get_contract(capability)
-        if isinstance(params, dict) and "model" in params:
-            raise InvalidRequest("choose models through preference (a routing group or quality|cost|speed), not params.model")
         raw_in = dict(inputs or {})
         raw_params = dict(params or {})
         options = {k: raw_in.pop(k) for k in list(raw_in) if k in contract.options}
@@ -335,7 +413,10 @@ class MeshKernel:
             self.sessions.get(session_id)  # must exist
         ins, opts, extra, notes = contract.normalize(raw_in, options, raw_params)
         group = self.resolve_group(capability, preference)
-        hold, estimate = self._guard(capability, group)
+        self._check_reserved(extra, group)
+        if capability == "code" and opts.get("sandbox") == "workspace-write" and not group.allow_write:
+            raise InvalidRequest("this routing group does not allow code agents to write; enable it for the group in the panel")
+        hold, estimate = self._guard(capability, group, {"inputs": ins, "options": opts})
         if capability in ("chat", "code") and not session_id:
             session_id = self.sessions.create(capability)
         pdir = project_dir or (str(self.project_dir) if self.project_dir else "")
@@ -349,13 +430,36 @@ class MeshKernel:
             "estimate_usd": estimate,
             "notes": notes,
         }
-        job = self.jobs.create(capability, request, group, hold=hold)
+        with self._lock:  # check and reserve together, so concurrent submits cannot all pass
+            if not hold:
+                hold, estimate = self._guard(capability, group, {"inputs": ins, "options": opts})
+                request["estimate_usd"] = estimate
+            job = self.jobs.create(capability, request, group, hold=hold, reserve=estimate)
         if hold:
             return self.jobs.get(job.id)
         wait = FAST_WAIT_SECONDS if wait_seconds is None and capability in FAST_CAPABILITIES else float(wait_seconds or 0)
         if wait > 0:
             return self.jobs.wait(job.id, wait)
         return self.jobs.get(job.id)
+
+    def _check_reserved(self, extra: dict[str, Any], group: RoutingGroup) -> None:
+        """Refuse pass-through keys any member's adapter owns (model, stream, count, auth, flags ...)."""
+        from .adapters.base import reserved_violations
+
+        bad = set(reserved_violations(extra.keys()))
+        for m in group.members:
+            c = self.credentials.find(m.credential)
+            if c is None:
+                continue
+            try:
+                bad |= set(reserved_violations(extra.keys(), self.adapter(m.adapter or c.adapter)))
+            except NotFound:
+                continue
+        if bad:
+            raise InvalidRequest(
+                f"{sorted(bad)} cannot be set by a call: models come from your routing groups, and vendor fields that "
+                "set the model, cost, endpoint, auth or agent flags are chosen by Mesh"
+            )
 
     def job_status(self, job_id: str, wait_seconds: float = 0, detail: bool = False) -> dict[str, Any]:
         if wait_seconds and wait_seconds > 0:
@@ -419,8 +523,17 @@ class MeshKernel:
             route_hints=hints,
         )
         if preflight:
+            from .adapters.base import reserved_violations
+
+            bad = reserved_violations((req.get("params") or {}).keys(), adapter)
+            if bad:
+                raise InvalidRequest(f"{bad} cannot be set by a call for {adapter.id}")
+            if ctx.options.get("sandbox") == "workspace-write" and not (rec.get("group") or {}).get("allow_write"):
+                raise InvalidRequest("this routing group does not allow code agents to write; enable it for the group in the panel")
             if not cred.enabled:
                 raise RouteUnsuitable(f"credential {cred.id!r} is disabled")
+            if cred.models and member.model not in cred.models:
+                raise RouteUnsuitable(f"credential {cred.id!r} does not serve {member.model!r}")
             sup = adapter.supports(cap, member.model, ctx.options, cred, self.schemas)
             if not sup.get("ok"):
                 raise RouteUnsuitable(f"{adapter.id}:{member.model} cannot serve {cap}: {sup.get('reason')}")
@@ -473,9 +586,19 @@ class MeshKernel:
                 raise InvalidRequest(f"{spec.get('title')} supports {spec.get('modes')} modes")
             if cred.mode == "release" and not (cred.cli or {}).get("env") and not (cred.cli or {}).get("file"):
                 raise InvalidRequest("release mode needs cli.env or cli.file (where the token goes)")
+        cred.hosts = self.hosts_for(cred, a)
         self.credentials.put(cred)
         sync = self.transport.sync_credential(cred)
         return {"credential": cred.public(), "egress": sync}
+
+    def hosts_for(self, cred: Credential, adapter: Adapter | None = None) -> list[str]:
+        """Where this credential's secret may go: its adapter's hosts, plus a sign-in recipe's API hosts."""
+        a = adapter or self.adapter(cred.adapter)
+        hosts = [h for h in a.hosts(cred) if h]
+        if cred.kind == "subscription" and isinstance(a, CliAgentAdapter):
+            recipe = self.oauth_recipe_for(a.cli_name) or {}
+            hosts += list(recipe.get("api_hosts") or [])
+        return sorted(set(hosts))
 
     def set_secret(self, cred_id: str, value: str) -> dict[str, Any]:
         cred = self.credentials.get(cred_id)
@@ -624,6 +747,8 @@ class MeshKernel:
                 raise InvalidRequest(f"{a.id} does not offer {g.capability}")
             if not m.model and a.tier != "code":
                 raise InvalidRequest("each member needs a model")
+            if c.models and m.model not in c.models:
+                raise InvalidRequest(f"credential {c.id!r} only serves {c.models}")
         self.routes.put(g, make_default)
         return g.to_dict()
 

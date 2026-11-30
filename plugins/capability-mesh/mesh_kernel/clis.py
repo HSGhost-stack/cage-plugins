@@ -38,7 +38,7 @@ from typing import Any
 from .credentials import Credential
 from .errors import IntegrityError, InvalidRequest, NotFound, NotSupported
 from .transport.base import HttpRequest, Transport
-from .util import new_id, read_json, write_json
+from .util import child_env, new_id, read_json, write_json
 
 VERSION_RE = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 URL_RE = re.compile(r"https://[^\s\"'<>]+")
@@ -168,7 +168,7 @@ class CliManager:
             return self._versions[key]
         v = None
         try:
-            env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(self.state / "probe-home"), "NO_COLOR": "1"}
+            env = child_env({"HOME": str(self.state / "probe-home"), "NO_COLOR": "1"})
             (self.state / "probe-home").mkdir(parents=True, exist_ok=True)
             r = subprocess.run(argv, capture_output=True, timeout=20, env=env, stdin=subprocess.DEVNULL)
             m = VERSION_RE.search((r.stdout or b"").decode("utf-8", "replace") + (r.stderr or b"").decode("utf-8", "replace"))
@@ -337,11 +337,18 @@ class CliManager:
     def prepare_home(self, name: str, cred: Credential, register_search: bool) -> dict[str, str]:
         s = self.spec(name)
         home = self.home_of(cred)
+        real = self.real_home.resolve()
+        for prot in PROTECTED:
+            pr = (real / prot).resolve()
+            if home.resolve() == pr or pr in home.resolve().parents:
+                raise InvalidRequest(f"credential HOMEs may not live under ~/{prot}")
         home.mkdir(parents=True, exist_ok=True)
         os.chmod(home, 0o700)
         for d in (s.get("home") or {}).get("dirs") or []:
             (home / d).mkdir(parents=True, exist_ok=True)
         for rel in PASSTHROUGH:
+            if any(rel == p or rel.startswith(p + "/") or p.startswith(rel + "/") for p in PROTECTED):
+                continue  # never link the host's or the clients' own folders
             src, dst = self.real_home / rel, home / rel
             if src.exists() and not dst.exists() and not dst.is_symlink():
                 dst.parent.mkdir(parents=True, exist_ok=True)
@@ -416,8 +423,7 @@ class CliManager:
         login = s.get("login") or {}
         if not login.get("argv"):
             raise NotSupported(f"{s.get('title', name)}: {login.get('interactive_note') or 'no login command'}")
-        env = dict(os.environ)
-        env.update(self.prepare_home(name, cred, register_search))
+        env = child_env(self.prepare_home(name, cred, register_search))
         env["NO_COLOR"] = "1"
         argv = self.argv_for(name, cred) + list(login["argv"])
         launch = self.transport.prepare_cli(cred, argv, env, str(self.home_of(cred)))
@@ -451,8 +457,7 @@ class CliManager:
         status = (s.get("login") or {}).get("status")
         if not status:
             return {"known": False}
-        env = dict(os.environ)
-        env.update(self.prepare_home(name, cred, False))
+        env = child_env(self.prepare_home(name, cred, False))
         launch = self.transport.prepare_cli(cred, self.argv_for(name, cred) + list(status), env, str(self.home_of(cred)))
         try:
             r = subprocess.run(launch.argv, env=launch.env, cwd=launch.cwd, capture_output=True, timeout=30, stdin=subprocess.DEVNULL)

@@ -103,6 +103,11 @@ def build_vendor_input(
     props: dict[str, Any] = dict(getattr(schema, "properties", {}) or {})
     body: dict[str, Any] = dict(defaults or {})
     info: dict[str, Any] = {"unmapped": []}
+    # pass-through first: the fields mapped from the contract below always win
+    for k, v in (ctx.params or {}).items():
+        body[k] = v
+        if props and k not in props:
+            ctx.notes.append(f"param {k!r} is not in the vendor schema; sent anyway")
 
     def target_for(key: str, aliases: tuple[str, ...], is_option: bool) -> str | None:
         explicit = field_map.get(f"options.{key}" if is_option else key) or (field_map.get(key) if is_option else None)
@@ -168,10 +173,6 @@ def build_vendor_input(
         if fmt_key and fmt_key in props:
             info["format_sent"] = (props[fmt_key] or {}).get("default") or ""
 
-    for k, v in (ctx.params or {}).items():
-        body[k] = v
-        if props and k not in props:
-            ctx.notes.append(f"param {k!r} is not in the vendor schema; sent anyway")
     if info["unmapped"]:
         ctx.notes.append("not supported by this model and left out: " + ", ".join(info["unmapped"]))
     if schema is None:

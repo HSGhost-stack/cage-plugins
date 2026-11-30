@@ -98,7 +98,7 @@ async function renderCaps(main) {
         card.append(h("div", { class: "group" },
           h("div", { class: "gtitle" }, g.title || g.group, g.default ? h("span", { class: "tag" }, t("routes.isDefault")) : null, h("span", { class: "muted" }, " · " + t("mode." + g.mode))),
           h("ul", {}, g.models.map((m) => h("li", { class: m.available ? "" : "off" }, `${m.model} `, h("span", { class: "muted" }, `${m.vendor} / ${m.credential}`),
-            m.price_usd !== undefined ? h("span", { class: "muted" }, ` · $${m.price_usd}`) : null,
+            h("span", { class: "muted" }, m.price_usd !== undefined ? ` · $${m.price_usd}` : ` · ${t("price.unknown")}`),
             m.available ? null : h("span", { class: "badge quota_exhausted" }, m.reason || t("caps.unavailable")))))));
       }
     }
@@ -382,6 +382,7 @@ function editRoute(g, routes, creds, adapters) {
   const tagBoxes = routes.preferences.map((p) => [p, h("input", { type: "checkbox", checked: grp.tags.includes(p) })]);
   const foBoxes = ["quota", "error", "egress"].map((f) => [f, h("input", { type: "checkbox", checked: grp.failover_on.includes(f) })]);
   const afterIn = h("input", { type: "checkbox", checked: grp.failover_after_submit !== false });
+  const writeIn = h("input", { type: "checkbox", checked: !!grp.allow_write });
   const defIn = h("input", { type: "checkbox", checked: routes.defaults[grp.capability] === grp.id && !!g });
   const membersBox = h("div", { class: "members" });
   const rows = [];
@@ -415,6 +416,7 @@ function editRoute(g, routes, creds, adapters) {
     h("div", { class: "inline" }, h("span", { class: "lbl" }, t("routes.tags")), tagBoxes.map(([p, b]) => h("label", { class: "check" }, b, t("pref." + p)))),
     h("div", { class: "inline" }, h("span", { class: "lbl" }, t("routes.failover")), foBoxes.map(([f, b]) => h("label", { class: "check" }, b, t("fo." + f)))),
     h("label", { class: "check" }, afterIn, t("routes.afterSubmit")),
+    h("label", { class: "check" }, writeIn, t("routes.allowWrite")),
     h("div", { class: "lbl" }, t("routes.members")), membersBox, h("button", { onclick: () => addRow({}) }, t("routes.addMember")),
     h("label", { class: "check" }, defIn, t("routes.makeDefault")));
   modal(g ? (g.title || g.id) : t("routes.add"), body, (close) => [
@@ -423,7 +425,7 @@ function editRoute(g, routes, creds, adapters) {
       const group = {
         id: idIn.value.trim(), title: titleIn.value.trim(), capability: capSel.value, mode: modeSel.value,
         tags: tagBoxes.filter(([, b]) => b.checked).map(([p]) => p), failover_on: foBoxes.filter(([, b]) => b.checked).map(([f]) => f),
-        failover_after_submit: afterIn.checked,
+        failover_after_submit: afterIn.checked, allow_write: writeIn.checked,
         members: rows.filter((r) => r.credSel.value).map((r) => ({ credential: r.credSel.value, model: r.modelIn.value.trim(), params: r.params })),
       };
       const res = await guard(() => panel("routes.put", { group, default: defIn.checked }));
@@ -442,15 +444,22 @@ async function renderSpend(main) {
   const draw = () => { onBtn.className = g.enabled ? "seg active" : "seg"; offBtn.className = !g.enabled ? "seg active" : "seg"; };
   const callIn = h("input", { type: "number", step: "0.01", min: "0", value: g.per_call_usd });
   const dayIn = h("input", { type: "number", step: "0.01", min: "0", value: g.per_day_usd });
+  let pageTz = "";
+  try { pageTz = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (_e) { pageTz = ""; }
+  if (!g.timezone_set && pageTz) {
+    const r = await guard(() => panel("spend.set", { timezone: pageTz }));
+    if (r) g.timezone = pageTz;
+  }
+  const tzIn = h("input", { value: g.timezone || "Asia/Shanghai", placeholder: "Asia/Shanghai" });
   main.append(h("h2", {}, t("nav.spend")),
     h("div", { class: "card wide" }, h("div", { class: "inline" }, h("span", { class: "lbl" }, t("spend.guard")), h("div", { class: "segs" }, onBtn, offBtn)),
-      h("div", { class: "inline" }, field(t("spend.perCall"), callIn), field(t("spend.perDay"), dayIn)),
+      h("div", { class: "inline" }, field(t("spend.perCall"), callIn), field(t("spend.perDay"), dayIn), field(t("spend.timezone"), tzIn)),
       h("p", { class: "muted small" }, t("spend.guardHint")),
       h("button", { class: "primary", onclick: async () => {
-        const r = await guard(() => panel("spend.set", { enabled: g.enabled, per_call_usd: Number(callIn.value), per_day_usd: Number(dayIn.value) }));
+        const r = await guard(() => panel("spend.set", { enabled: g.enabled, per_call_usd: Number(callIn.value), per_day_usd: Number(dayIn.value), timezone: tzIn.value.trim() || "Asia/Shanghai" }));
         if (r) notify(t("common.saved"));
       } }, t("common.save"))),
-    h("p", {}, h("b", {}, `${t("spend.today")}: $${usd(data.stats.today_usd)}`)));
+    h("p", {}, h("b", {}, `${t("spend.today")}: $${usd(data.stats.today_usd)}`), h("span", { class: "muted" }, ` · ${t("spend.timezone")} ${data.stats.timezone} · ${t("spend.pending")} $${usd(data.stats.pending_usd)}`)));
   const table = (title, rows, label) => h("div", { class: "card wide" }, h("h3", {}, title), h("table", {},
     h("tr", {}, h("th", {}, ""), h("th", {}, t("spend.calls")), h("th", {}, t("spend.usd"))),
     Object.entries(rows).sort((a, b) => b[1].usd - a[1].usd).map(([k, v]) => h("tr", {}, h("td", {}, label(k)), h("td", {}, v.calls), h("td", {}, usd(v.usd))))));
@@ -504,7 +513,7 @@ async function renderJobs(main) {
     const facts = [];
     if (j.route) facts.push(`${t("jobs.route")}: ${j.route.adapter}:${j.route.model} @ ${j.route.credential}`);
     if (j.cost_usd !== undefined) facts.push(`${t("jobs.cost")}: $${usd(j.cost_usd)}`);
-    else if (j.estimate_usd !== undefined) facts.push(`${t("jobs.estimate")}: $${usd(j.estimate_usd)}`);
+    else facts.push(`${t("jobs.estimate")}: ${j.estimate_usd !== undefined ? "$" + usd(j.estimate_usd) : t("common.unknown")}`);
     if (facts.length) detail.append(h("p", { class: "muted small" }, facts.join(" · ")));
     if (j.error) detail.append(h("p", { class: "err" }, `${t("jobs.error")}: ${j.error.message}`));
     if (j.text) detail.append(h("pre", { class: "text" }, j.text));

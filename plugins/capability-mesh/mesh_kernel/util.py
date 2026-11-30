@@ -17,6 +17,15 @@ import uuid
 from pathlib import Path
 from typing import Any, Iterable
 
+try:  # POSIX
+    import fcntl
+except ImportError:  # pragma: no cover - Windows
+    fcntl = None  # type: ignore[assignment]
+try:  # pragma: no cover - Windows only
+    import msvcrt
+except ImportError:
+    msvcrt = None  # type: ignore[assignment]
+
 _FILE_LOCKS: dict[str, threading.RLock] = {}
 _FILE_LOCKS_GUARD = threading.Lock()
 
@@ -101,14 +110,62 @@ def write_bytes_atomic(path: Path, raw: bytes, private: bool = False, tmp: Path 
             pass
 
 
+class CrossProcessLock:
+    """Exclusive lock on ``<path>.lock`` shared by every process using the state folder
+    (flock on POSIX, a locked byte on Windows). Re-entrant within a thread."""
+
+    _held = threading.local()
+
+    def __init__(self, path: Path) -> None:
+        self.path = Path(str(path) + ".lock")
+        self.key = str(self.path.resolve()) if self.path.parent.exists() else str(self.path)
+
+    def __enter__(self) -> "CrossProcessLock":
+        depth = getattr(self._held, self.key, 0)
+        if depth == 0:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self._f = open(self.path, "a+b")
+            if fcntl is not None:
+                fcntl.flock(self._f.fileno(), fcntl.LOCK_EX)
+            elif msvcrt is not None:  # pragma: no cover
+                self._f.seek(0)
+                while True:
+                    try:
+                        msvcrt.locking(self._f.fileno(), msvcrt.LK_LOCK, 1)
+                        break
+                    except OSError:
+                        time.sleep(0.05)
+            CrossProcessLock._files = getattr(CrossProcessLock, "_files", {})
+            CrossProcessLock._files[(threading.get_ident(), self.key)] = self._f
+        setattr(self._held, self.key, depth + 1)
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        depth = getattr(self._held, self.key, 1) - 1
+        setattr(self._held, self.key, depth)
+        if depth == 0:
+            f = CrossProcessLock._files.pop((threading.get_ident(), self.key))
+            try:
+                if fcntl is not None:
+                    fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+                elif msvcrt is not None:  # pragma: no cover
+                    f.seek(0)
+                    msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+            finally:
+                f.close()
+
+
 class JsonStore:
-    """A JSON document on disk guarded by an in-process lock. Read-modify-write via ``update``."""
+    """A JSON document on disk. ``update`` is a read-modify-write under an in-process
+    lock plus a cross-process file lock, finished by an atomic write-and-rename, so
+    two plugin processes sharing the state folder never lose each other's writes."""
 
     def __init__(self, path: Path, default: Any, private: bool = False) -> None:
         self.path = Path(path)
         self._default = default
         self.private = private
         self.lock = file_lock(self.path)
+        self.xlock = CrossProcessLock(self.path)
 
     def load(self) -> Any:
         with self.lock:
@@ -118,14 +175,14 @@ class JsonStore:
             return data
 
     def save(self, data: Any) -> None:
-        with self.lock:
+        with self.lock, self.xlock:
             write_json(self.path, data, private=self.private)
 
     def update(self, fn) -> Any:
-        with self.lock:
+        with self.lock, self.xlock:
             data = self.load()
             result = fn(data)
-            self.save(data)
+            write_json(self.path, data, private=self.private)
             return result
 
 
@@ -215,6 +272,20 @@ def _lookup(expr: str, ctx: dict[str, Any]) -> Any:
 
 
 # ---- misc ----
+CHILD_ENV_ALLOW = ("PATH", "LANG", "LANGUAGE", "TERM", "TZ", "USER", "LOGNAME", "TMPDIR",
+                   "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy")
+
+
+def child_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    """Environment for any child process, built from an allow-list (never os.environ
+    minus a few names): PATH, locale, terminal, timezone, the environment's proxy
+    settings, plus what the caller sets (HOME and per-credential variables)."""
+    env = {k: v for k, v in os.environ.items() if k in CHILD_ENV_ALLOW or k.startswith("LC_")}
+    env.setdefault("PATH", "/usr/local/bin:/usr/bin:/bin")
+    env.update(extra or {})
+    return env
+
+
 def guess_mime(name: str, fallback: str = "application/octet-stream") -> str:
     ext = Path(name).suffix.lower()
     special = {

@@ -66,6 +66,8 @@ class RoutingGroup:
     title: str = ""
     #: optional preference tags this group answers to: quality | cost | speed
     tags: list[str] = field(default_factory=list)
+    #: code agents in this group may write to the workspace (sandbox=workspace-write); off by default
+    allow_write: bool = False
 
     def validate(self) -> "RoutingGroup":
         if self.mode not in MODES:
@@ -92,6 +94,7 @@ class RoutingGroup:
             failover_after_submit=bool(d.get("failover_after_submit", True)),
             title=str(d.get("title") or ""),
             tags=[str(t) for t in d.get("tags") or [] if str(t) in PREFERENCES],
+            allow_write=bool(d.get("allow_write", False)),
         )
 
 

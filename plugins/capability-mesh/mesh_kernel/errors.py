@@ -61,6 +61,19 @@ class Cancelled(MeshError):
     code = "cancelled"
 
 
+class AgentFailed(MeshError):
+    """A code agent started and then failed or was lost. Never retried on another
+    member: it may already have changed files or spent quota."""
+
+    code = "agent_failed"
+
+
+class Interrupted(MeshError):
+    """The process stopped while a job may already have reached the vendor."""
+
+    code = "interrupted"
+
+
 # ---- failover class ----
 class FailoverError(MeshError):
     """Base for failures that make the router try the next route member."""

@@ -48,6 +48,7 @@ from ..errors import (
 )
 from .base import AuthSpec, CliLaunch, EgressStatus, HttpRequest, HttpResponse, Transport
 from .sender import Outgoing, Sender, urllib_send
+from ..util import child_env
 
 PLATFORM_HOST = "platform.invalid"
 
@@ -250,7 +251,7 @@ class PlatformTransport(Transport):
                 raise SecretMissing("request needs a credential for its secret")
             return self._inject_send(req, credential, cancel)
         node = self._node_of(credential)
-        out = Outgoing(req.method, req.url, dict(req.headers), req.body, req.timeout, None, req.stream_to, req.max_bytes)
+        out = Outgoing(req.method, req.url, dict(req.headers), req.body, req.timeout, None, req.stream_to, req.max_bytes, follow_redirects=True)
         out.headers.setdefault("User-Agent", "agent-mesh-kernel")
         if not node:
             return self.local_sender(out, cancel)
@@ -334,6 +335,7 @@ class PlatformTransport(Transport):
         }
         proc = subprocess.Popen(
             list(prefix) + [sys.executable, str(helper)],
+            env=child_env(),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -509,7 +511,7 @@ class PlatformTransport(Transport):
         env: dict[str, str] | None = None,
         cwd: str | None = None,
     ) -> CliLaunch:
-        e = dict(os.environ if env is None else env)
+        e = child_env() if env is None else dict(env)
         for k in ("PLUGIN_PLATFORM_TOKEN", "PLUGIN_PLATFORM_URL", "PLUGIN_PLATFORM_SOCKET"):
             e.pop(k, None)  # child CLIs never get the platform token
         prefix = self._netns_prefix(credential) if self._node_of(credential) else []

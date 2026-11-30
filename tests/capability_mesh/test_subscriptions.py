@@ -149,7 +149,7 @@ class GatewayTests(unittest.TestCase):
         state = Path(tempfile.mkdtemp())
         sender = ReplaySender([{"method": "POST", "url": "https://api.anthropic.com/v1/messages", "json": {"content": [{"type": "text", "text": "hi"}]}}])
         t = StandaloneTransport(state, MemoryBackend(), sender)
-        cred = Credential(id="ak", adapter="anthropic", secret_ref="mesh/ak")
+        cred = Credential(id="ak", adapter="anthropic", secret_ref="mesh/ak", hosts=["api.anthropic.com"])
         t.secret_put(cred, "sk-ant-real-test-0001")
         gw = LocalGateway(t)
         self.addCleanup(gw.close)

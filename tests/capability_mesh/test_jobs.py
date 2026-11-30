@@ -130,9 +130,11 @@ class JobTests(unittest.TestCase):
         time.sleep(0.1)
         rec = json.loads((state / "jobs" / f"{jid}.json").read_text())
         rec["status"] = "running"
+        rec["owner"]["heartbeat"] = 0  # the old process's lease has run out
         (state / "jobs" / f"{jid}.json").write_text(json.dumps(rec))
         # a new process: the vendor now reports completion
         k2 = MeshKernel(state, transport=StandaloneTransport(state, secrets, ReplaySender(fal_rodin_routes("req-r")[2:])), project_dir=project, poll_scale=0.01)
+        k1.jobs._stop.set()
         done = k2.job_status(jid, wait_seconds=30)
         self.assertEqual(done["status"], "succeeded", done)
         self.assertIn("resumed after restart", done["notes"])

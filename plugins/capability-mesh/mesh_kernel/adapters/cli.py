@@ -26,18 +26,38 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import signal
 import subprocess
 import tempfile
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
-from ..errors import InvalidRequest, NotSupported, VendorError
+from ..errors import AgentFailed, InvalidRequest, NotSupported
 from ..transport.base import BEARER, AuthSpec
+from ..util import child_env
 from .base import Adapter, AdapterResult, CallContext, Poll
 
 _PROCS: dict[str, dict[str, Any]] = {}
 _LOCK = threading.Lock()
+SESSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
+MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$")
+EFFORTS = ("minimal", "low", "medium", "high", "xhigh", "max")
+
+
+def checked_session(value: Any) -> str:
+    s = str(value or "")
+    if s and not SESSION_RE.fullmatch(s):
+        raise InvalidRequest("session must be an opaque id of letters, digits, _ and -")
+    return s
+
+
+def checked_model(value: str) -> str:
+    if value and not MODEL_RE.fullmatch(value):
+        raise InvalidRequest(f"model name {value!r} is not allowed for a CLI agent")
+    return value
 
 # where inject mode sends a protocol's traffic when the upstream credential has no base URL
 PROTOCOL_DEFAULTS = {
@@ -50,6 +70,7 @@ PROTOCOL_DEFAULTS = {
 class CliAgentAdapter(Adapter):
     tier = "code"
     capabilities = ("code", "chat")
+    no_passthrough = True  # vendor params would become raw CLI flags
     cli_name = ""
     #: wired by the kernel
     clis: Any = None
@@ -90,6 +111,23 @@ class CliAgentAdapter(Adapter):
     def parse(self, stdout: str) -> tuple[str, str, dict[str, Any]]:  # pragma: no cover - abstract
         raise NotImplementedError
 
+    @staticmethod
+    def _workspace(ctx: CallContext) -> str:
+        """The agent's working folder: the project, or a folder inside it."""
+        if ctx.project_dir is None:
+            if ctx.inputs.get("workspace"):
+                raise InvalidRequest("workspace needs an active project folder")
+            return ""
+        root = Path(ctx.project_dir).resolve()
+        want = ctx.inputs.get("workspace")
+        p = (Path(want).expanduser() if want else root)
+        p = (p if p.is_absolute() else root / p).resolve()
+        if not p.is_relative_to(root):
+            raise InvalidRequest("workspace must be inside the project folder")
+        if not p.is_dir():
+            raise InvalidRequest(f"workspace {want!r} is not a folder")
+        return str(p)
+
     def _upstream(self, ctx: CallContext, protocol: str):
         """(credential, base URL, AuthSpec, extra headers) the gateway forwards to."""
         c = ctx.credential
@@ -123,13 +161,9 @@ class CliAgentAdapter(Adapter):
             prompt = "\n\n".join(f"{m.get('role')}: {m.get('content')}" for m in ctx.inputs["messages"])
         if not prompt:
             raise InvalidRequest("nothing to send to the agent")
-        workspace = str(ctx.inputs.get("workspace") or (ctx.project_dir or ""))
-        if workspace and not Path(workspace).is_dir():
-            raise InvalidRequest(f"workspace {workspace!r} is not a folder")
+        workspace = self._workspace(ctx)
         mode = self.mode_of(ctx)
-        env = dict(os.environ)
-        for k in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "PLUGIN_PLATFORM_TOKEN", "PLUGIN_PLATFORM_URL", "PLUGIN_PLATFORM_SOCKET"):
-            env.pop(k, None)
+        env = child_env()
         env.update(self.clis.prepare_home(self.cli_name, ctx.credential, ctx.transport.name == "platform"))
         argv = self.clis.argv_for(self.cli_name, ctx.credential) + self.build_argv(ctx, prompt)
         gw_key = ""
@@ -149,11 +183,25 @@ class CliAgentAdapter(Adapter):
             launch_argv, launch_env, cwd, cleanup = launch.argv, launch.env, launch.cwd, launch.cleanup
         out = tempfile.NamedTemporaryFile(prefix="mesh-agent-", suffix=".out", delete=False)
         err = tempfile.NamedTemporaryFile(prefix="mesh-agent-", suffix=".err", delete=False)
-        proc = subprocess.Popen(launch_argv, stdin=subprocess.DEVNULL, stdout=out, stderr=err, cwd=cwd, env=launch_env)
+        try:
+            proc = subprocess.Popen(launch_argv, stdin=subprocess.DEVNULL, stdout=out, stderr=err, cwd=cwd, env=launch_env,
+                                    start_new_session=True)
+        except OSError as exc:
+            if gw_key:
+                self.gateway.close_session(gw_key)
+            cleanup()
+            raise NotSupported(f"could not start {self.title}: {exc}") from None
         key = f"{self.id}:{proc.pid}:{os.urandom(4).hex()}"
+        pidfile = self._pid_dir() / f"{proc.pid}.json"
+        pidfile.write_text(json.dumps({"pid": proc.pid, "pgid": proc.pid, "argv0": launch_argv[0], "owner": os.getpid(), "started": time.time()}))
         with _LOCK:
-            _PROCS[key] = {"proc": proc, "out": out.name, "err": err.name, "cleanup": cleanup, "gw_key": gw_key}
+            _PROCS[key] = {"proc": proc, "out": out.name, "err": err.name, "cleanup": cleanup, "gw_key": gw_key, "pidfile": str(pidfile)}
         return {"proc": key, "mode": mode}
+
+    def _pid_dir(self) -> Path:
+        d = Path(self.clis.state) / "agents"
+        d.mkdir(parents=True, exist_ok=True)
+        return d
 
     def poll(self, ctx: CallContext, handle: dict[str, Any]) -> Poll:
         if "_inline" in handle:
@@ -161,14 +209,15 @@ class CliAgentAdapter(Adapter):
         with _LOCK:
             entry = _PROCS.get(handle.get("proc", ""))
         if entry is None:
-            return Poll("failed", message="agent process is gone (plugin restarted)", error=VendorError("agent process lost"))
+            return Poll("failed", message="agent process is gone (plugin restarted)",
+                        error=AgentFailed("the agent's process was lost (plugin restarted); not re-run, check the workspace before retrying"))
         rc = entry["proc"].poll()
         if rc is None:
             return Poll("running", message="agent working")
         if rc != 0:
             msg = Path(entry["err"]).read_text(encoding="utf-8", errors="replace")[-600:] or f"exit code {rc}"
             self._drop(handle)
-            return Poll("failed", message=msg, error=VendorError(f"{self.title} failed: {msg}", retryable=False))
+            return Poll("failed", message=msg, error=AgentFailed(f"{self.title} failed: {msg}"))
         return Poll("succeeded", 1.0)
 
     def fetch(self, ctx: CallContext, handle: dict[str, Any], poll: Poll) -> AdapterResult:
@@ -177,10 +226,13 @@ class CliAgentAdapter(Adapter):
         with _LOCK:
             entry = _PROCS.get(handle.get("proc", ""))
         if entry is None:
-            raise VendorError("agent output is gone")
+            raise AgentFailed("agent output is gone")
         stdout = Path(entry["out"]).read_text(encoding="utf-8", errors="replace")
+        gw = self.gateway.close_session(entry["gw_key"]) if entry.get("gw_key") and self.gateway is not None else None
         self._drop(handle)
         text, session, usage = self.parse(stdout)
+        if gw:
+            usage = {**(usage or {}), "gateway": gw}
         res = AdapterResult(text=text, session=session, usage=usage)
         res.notes.append(f"ran in {handle.get('mode')} mode")
         return res
@@ -191,18 +243,21 @@ class CliAgentAdapter(Adapter):
         if entry:
             p = entry["proc"]
             if p.poll() is None:
-                p.terminate()
                 try:
+                    os.killpg(p.pid, signal.SIGTERM)  # the whole process group the agent started
                     p.wait(timeout=3)
-                except subprocess.TimeoutExpired:
-                    p.kill()
+                except (OSError, subprocess.TimeoutExpired):
+                    try:
+                        os.killpg(p.pid, signal.SIGKILL)
+                    except OSError:
+                        pass
             self._drop(handle)
 
     def _drop(self, handle: dict[str, Any]) -> None:
         with _LOCK:
             entry = _PROCS.pop(handle.get("proc", ""), None)
         if entry:
-            for f in (entry["out"], entry["err"]):
+            for f in (entry["out"], entry["err"], entry.get("pidfile", "")):
                 try:
                     os.unlink(f)
                 except OSError:
@@ -215,25 +270,48 @@ class CliAgentAdapter(Adapter):
                 pass
 
 
+def reap_orphans(state_dir: Path) -> list[int]:
+    """Stop agent process groups left behind by a plugin process that died."""
+    killed = []
+    d = Path(state_dir) / "agents"
+    if not d.is_dir():
+        return killed
+    for f in d.glob("*.json"):
+        try:
+            rec = json.loads(f.read_text())
+            pid = int(rec["pid"])
+            owner = int(rec.get("owner") or 0)
+            if owner and owner != os.getpid() and Path(f"/proc/{owner}").exists():
+                continue  # another live plugin process owns this agent
+            alive = Path(f"/proc/{pid}").exists() if Path("/proc").is_dir() else True
+            if alive:
+                cmd = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")[0].decode() if Path(f"/proc/{pid}/cmdline").exists() else rec.get("argv0")
+                if cmd == rec.get("argv0"):
+                    os.killpg(int(rec.get("pgid") or pid), signal.SIGTERM)
+                    killed.append(pid)
+        except (OSError, ValueError, KeyError):
+            pass
+        f.unlink(missing_ok=True)
+    return killed
+
+
 class CodexCliAdapter(CliAgentAdapter):
     id = "codex_cli"
     title = "Codex CLI"
     cli_name = "codex"
 
     def build_argv(self, ctx: CallContext, prompt: str) -> list[str]:
+        # an explicit allow-list: no vendor params ever become flags
         sandbox = ctx.options.get("sandbox") or "read-only"
-        argv = ["exec"]
-        session = ctx.inputs.get("session") or ""
-        if session:
-            argv += ["resume", session]
+        session = checked_session(ctx.inputs.get("session"))
+        argv = ["exec"] + (["resume"] if session else [])
         argv += ["--json", "--skip-git-repo-check", "-s", sandbox]
         if ctx.model:
-            argv += ["-m", ctx.model]
-        if ctx.options.get("reasoning_effort"):
-            argv += ["-c", f"model_reasoning_effort={ctx.options['reasoning_effort']}"]
-        for k, v in (ctx.params or {}).items():
-            argv += ["-c", f"{k}={json.dumps(v) if not isinstance(v, str) else v}"]
-        return argv + [prompt]
+            argv += ["-m", checked_model(ctx.model)]
+        effort = ctx.options.get("reasoning_effort")
+        if effort in EFFORTS:
+            argv += ["-c", f'model_reasoning_effort="{effort}"']
+        return argv + ["--"] + ([session] if session else []) + [prompt]
 
     def parse(self, stdout: str) -> tuple[str, str, dict[str, Any]]:
         text, thread, usage = "", "", {}
@@ -261,18 +339,15 @@ class ClaudeCliAdapter(CliAgentAdapter):
     cli_name = "claude"
 
     def build_argv(self, ctx: CallContext, prompt: str) -> list[str]:
-        argv = ["-p", prompt, "--output-format", "json"]
-        if ctx.capability == "code":
-            mode = "acceptEdits" if ctx.options.get("sandbox") == "workspace-write" else "plan"
-            argv += ["--permission-mode", mode]
+        argv = ["-p", "--output-format", "json"]
+        mode = "acceptEdits" if ctx.options.get("sandbox") == "workspace-write" else "plan"
+        argv += ["--permission-mode", mode]
         if ctx.model:
-            argv += ["--model", ctx.model]
-        if ctx.inputs.get("session"):
-            argv += ["--resume", str(ctx.inputs["session"])]
-        for k, v in (ctx.params or {}).items():
-            flag = "--" + str(k).replace("_", "-")
-            argv += [flag] if v is True else ([] if v is False else [flag, str(v)])
-        return argv
+            argv += ["--model", checked_model(ctx.model)]
+        session = checked_session(ctx.inputs.get("session"))
+        if session:
+            argv += ["--resume", session]
+        return argv + ["--", prompt]
 
     def parse(self, stdout: str) -> tuple[str, str, dict[str, Any]]:
         try:
@@ -291,15 +366,10 @@ class GeminiCliAdapter(CliAgentAdapter):
     cli_name = "gemini"
 
     def build_argv(self, ctx: CallContext, prompt: str) -> list[str]:
-        argv = ["-p", prompt, "--output-format", "json"]
-        if ctx.capability == "code" and ctx.options.get("sandbox") == "workspace-write":
-            argv += ["--approval-mode", "auto_edit"]
+        argv = ["--output-format", "json", "--approval-mode", "auto_edit" if ctx.options.get("sandbox") == "workspace-write" else "default"]
         if ctx.model:
-            argv += ["-m", ctx.model]
-        for k, v in (ctx.params or {}).items():
-            flag = "--" + str(k).replace("_", "-")
-            argv += [flag] if v is True else ([] if v is False else [flag, str(v)])
-        return argv
+            argv += ["-m", checked_model(ctx.model)]
+        return argv + ["--prompt=" + prompt]
 
     def parse(self, stdout: str) -> tuple[str, str, dict[str, Any]]:
         try:

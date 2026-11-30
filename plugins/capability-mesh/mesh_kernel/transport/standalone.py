@@ -20,10 +20,23 @@ from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 from ..credentials import Credential
-from ..errors import EgressUnavailable, InvalidRequest, SecretMissing
+from ..errors import EgressUnavailable, HostNotAllowed, InvalidRequest, SecretMissing
+from ..util import child_env, redact
 from .base import CliLaunch, EgressStatus, HttpRequest, HttpResponse, Transport
 from .sender import Outgoing, Sender, urllib_send
 from .secretstore import SecretBackend, describe_backend, select_backend
+
+
+def host_matches(host: str, patterns: list[str]) -> bool:
+    h = (host or "").lower()
+    for p in patterns or []:
+        p = str(p).lower().split(":")[0]
+        if p.startswith("*."):
+            if h.endswith(p[1:]) and h != p[2:]:
+                return True
+        elif h == p:
+            return True
+    return False
 
 
 def apply_auth(req: HttpRequest, secret: str) -> tuple[str, dict[str, str], bytes | None]:
@@ -99,9 +112,15 @@ class StandaloneTransport(Transport):
 
     def _send_once(self, req: HttpRequest, credential: Credential | None, proxy: str | None, cancel: threading.Event | None) -> HttpResponse:
         url, headers, body = req.url, dict(req.headers), req.body
+        secret = None
         if req.auth is not None:
             if credential is None:
                 raise SecretMissing("request needs a credential for its secret")
+            parsed = urlparse(req.url)
+            if parsed.scheme != "https" and not (parsed.hostname or "").lower() in ("127.0.0.1", "localhost", "::1"):
+                raise HostNotAllowed("a secret is only sent over https", credential=credential.id)
+            if not host_matches(parsed.hostname or "", credential.hosts):
+                raise HostNotAllowed(f"credential {credential.id!r} may not send its secret to {parsed.hostname!r}", credential=credential.id)
             secret = self.secrets.get(credential.secret_ref) if credential.secret_ref else None
             if not secret:
                 raise SecretMissing(f"credential {credential.id!r} has no secret set", credential=credential.id)
@@ -116,8 +135,13 @@ class StandaloneTransport(Transport):
             proxy=proxy,
             stream_to=req.stream_to,
             max_bytes=req.max_bytes,
+            follow_redirects=req.auth is None,
         )
-        return self.sender(out, cancel)
+        resp = self.sender(out, cancel)
+        if secret and resp.body and secret.encode() in resp.body:
+            # as the platform does: a secret echoed back never reaches logs or job records
+            resp.body = redact(resp.body.decode("utf-8", "replace"), [secret]).encode("utf-8")
+        return resp
 
     # ---- secrets ----
     def secret_status(self, credential: Credential) -> dict[str, Any]:
@@ -151,7 +175,7 @@ class StandaloneTransport(Transport):
         env: dict[str, str] | None = None,
         cwd: str | None = None,
     ) -> CliLaunch:
-        e = dict(os.environ if env is None else env)
+        e = child_env() if env is None else dict(env)
         proxy = self._proxy_for(credential)
         if proxy:
             for k in ("HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"):

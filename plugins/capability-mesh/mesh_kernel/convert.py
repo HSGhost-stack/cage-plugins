@@ -25,11 +25,19 @@ from pathlib import Path
 from typing import Any
 
 from .errors import NotSupported
-from .util import read_json
+from .util import child_env, read_json
 
 GLB_MAGIC = 0x46546C67
 CHUNK_JSON = 0x4E4F534A
 CHUNK_BIN = 0x004E4942
+
+
+def free_stem(out_dir: Path, stem: str, exts: tuple[str, ...]) -> str:
+    """A stem for which none of stem.<ext> exists yet (stem, stem-1, stem-2 ...)."""
+    cand, n = stem, 1
+    while any((out_dir / f"{cand}.{e}").exists() for e in exts):
+        cand, n = f"{stem}-{n}", n + 1
+    return cand
 
 
 class Converter(ABC):
@@ -54,7 +62,7 @@ class GlbGltfConverter(Converter):
         if (src_fmt, dst_format) == ("glb", "gltf"):
             return glb_to_gltf(src, out_dir, stem)
         if (src_fmt, dst_format) == ("gltf", "glb"):
-            return [gltf_to_glb(src, out_dir / f"{stem}.glb")]
+            return [gltf_to_glb(src, out_dir / f"{free_stem(out_dir, stem, ('glb',))}.glb")]
         raise NotSupported(f"{self.name} cannot convert {src_fmt} to {dst_format}")
 
 
@@ -92,6 +100,7 @@ def write_glb(doc: dict[str, Any], bin_chunk: bytes) -> bytes:
 def glb_to_gltf(src: Path, out_dir: Path, stem: str) -> list[Path]:
     doc, bin_chunk = read_glb(src.read_bytes())
     out_dir.mkdir(parents=True, exist_ok=True)
+    stem = free_stem(out_dir, stem, ("gltf", "bin"))
     paths: list[Path] = []
     gltf = out_dir / f"{stem}.gltf"
     if bin_chunk:
@@ -162,11 +171,11 @@ class CommandConverter(Converter):
 
     def convert(self, src: Path, dst_format: str, out_dir: Path, stem: str) -> list[Path]:
         out_dir.mkdir(parents=True, exist_ok=True)
-        dst = out_dir / f"{stem}.{dst_format}"
+        dst = out_dir / f"{free_stem(out_dir, stem, (dst_format,))}.{dst_format}"
         argv = [a.replace("{src}", str(src)).replace("{dst}", str(dst)).replace("{format}", dst_format) for a in self.argv]
         if not shutil.which(argv[0]) and not Path(argv[0]).is_file():
             raise NotSupported(f"converter {self.name}: {argv[0]} is not installed")
-        r = subprocess.run(argv, capture_output=True, timeout=self.timeout, stdin=subprocess.DEVNULL)
+        r = subprocess.run(argv, capture_output=True, timeout=self.timeout, stdin=subprocess.DEVNULL, env=child_env())
         if r.returncode != 0 or not dst.is_file():
             raise NotSupported(f"converter {self.name} failed: {r.stderr.decode('utf-8', 'replace')[-300:]}")
         return [dst]

@@ -95,16 +95,16 @@ class CliAdapterTests(unittest.TestCase):
         k, _ = standalone_kernel([], project=project)
         k.set_spend_guard(enabled=False)
         k.put_credential({"id": "codex-1", "adapter": "codex_cli", "kind": "subscription", "extra": {"bin": str(fake)}})
-        k.put_route({"id": "coder", "capability": "code", "members": [{"credential": "codex-1", "model": "gpt-5-codex"}]})
+        k.put_route({"id": "coder", "capability": "code", "allow_write": True, "members": [{"credential": "codex-1", "model": "gpt-5-codex"}]})
         j = k.submit_job("code", {"task": "write an importer", "sandbox": "workspace-write"})
         done = k.job_status(j["job_id"], wait_seconds=30)
         self.assertEqual(done["status"], "succeeded", done)
         self.assertEqual(done["text"], "Added the import script.")
         args = (bindir / "args.txt").read_text()
-        self.assertIn("exec --json --skip-git-repo-check -s workspace-write -m gpt-5-codex write an importer", args)
+        self.assertIn("exec --json --skip-git-repo-check -s workspace-write -m gpt-5-codex -- write an importer", args)
         j2 = k.submit_job("code", {"task": "now add tests"}, session_id=done["session_id"])
         k.job_status(j2["job_id"], wait_seconds=30)
-        self.assertIn("exec resume th-42", (bindir / "args.txt").read_text(), "continues the agent's own thread")
+        self.assertIn("exec resume --json --skip-git-repo-check -s read-only -m gpt-5-codex -- th-42 now add tests", (bindir / "args.txt").read_text(), "continues the agent's own thread")
 
 
 if __name__ == "__main__":

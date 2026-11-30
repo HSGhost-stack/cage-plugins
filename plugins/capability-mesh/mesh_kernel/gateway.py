@@ -20,6 +20,7 @@ Responses are buffered, then returned (streaming responses still arrive whole).
 from __future__ import annotations
 
 import hashlib
+import json
 import secrets as pysecrets
 import threading
 import time
@@ -46,6 +47,9 @@ class GatewaySession:
     extra_headers: dict[str, str] = field(default_factory=dict)
     expires: float = 0.0
     requests: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    model: str = ""
 
 
 class LocalGateway:
@@ -99,9 +103,14 @@ class LocalGateway:
             self._sessions[sess.key_hash] = sess
         return f"http://127.0.0.1:{self.port}/s/{sid}", key
 
-    def close_session(self, key: str) -> None:
+    def close_session(self, key: str) -> dict[str, Any] | None:
+        """End a job's session; returns what went through it (for spend accounting)."""
         with self._lock:
-            self._sessions.pop(hashlib.sha256(key.encode()).hexdigest(), None)
+            s = self._sessions.pop(hashlib.sha256(key.encode()).hexdigest(), None)
+        if s is None:
+            return None
+        return {"credential": s.credential.id, "model": s.model, "requests": s.requests,
+                "input_tokens": s.input_tokens, "output_tokens": s.output_tokens}
 
     def active(self) -> int:
         now = time.time()
@@ -131,8 +140,7 @@ class LocalGateway:
         parts = urlsplit(h.path)
         query = parse_qsl(parts.query, keep_blank_values=True)
         key = self._client_key(h, query)
-        length = int(h.headers.get("Content-Length") or 0)
-        body = h.rfile.read(length) if length else None
+        body = _read_body(h)
         with self._lock:
             sess = self._sessions.get(hashlib.sha256(key.encode()).hexdigest()) if key else None
         if sess is None or sess.expires < time.time() or not parts.path.startswith(sess.prefix + "/"):
@@ -149,11 +157,65 @@ class LocalGateway:
         except MeshError as exc:
             self._reply(h, 502, ('{"error":{"type":"gateway_error","code":"%s","message":%s}}' % (exc.code, _json_str(str(exc)))).encode())
             return
+        if body and not sess.model:
+            try:
+                sess.model = str((json.loads(body) or {}).get("model") or "")
+            except (ValueError, AttributeError):
+                pass
+        tin, tout = usage_of(resp.body)
+        sess.input_tokens += tin
+        sess.output_tokens += tout
         out = {k: v for k, v in resp.headers.items() if k.lower() not in HOP and k.lower() != "set-cookie"}
         self._reply(h, resp.status, resp.body, out)
 
 
 def _json_str(s: str) -> str:
-    import json
-
     return json.dumps(s)
+
+
+def _read_body(h: BaseHTTPRequestHandler, limit: int = 64 * 1024 * 1024) -> bytes | None:
+    """Content-Length or chunked transfer encoding."""
+    if "chunked" in (h.headers.get("Transfer-Encoding") or "").lower():
+        out = bytearray()
+        while True:
+            size = int(h.rfile.readline().split(b";", 1)[0].strip() or b"0", 16)
+            if size == 0:
+                while h.rfile.readline() not in (b"\r\n", b"\n", b""):
+                    pass
+                break
+            out += h.rfile.read(size)
+            h.rfile.readline()
+            if len(out) > limit:
+                raise ValueError("request body too large")
+        return bytes(out)
+    length = int(h.headers.get("Content-Length") or 0)
+    return h.rfile.read(length) if length else None
+
+
+def usage_of(body: bytes) -> tuple[int, int]:
+    """(input, output) tokens from an OpenAI / Anthropic / Gemini answer, JSON or SSE."""
+    docs: list[Any] = []
+    text = body.decode("utf-8", "replace") if body else ""
+    try:
+        docs.append(json.loads(text))
+    except ValueError:
+        for line in text.splitlines():
+            if line.startswith("data:"):
+                try:
+                    docs.append(json.loads(line[5:].strip()))
+                except ValueError:
+                    continue
+    tin = tout = 0
+    for d in docs:
+        if not isinstance(d, dict):
+            continue
+        for u in (d.get("usage"), (d.get("response") or {}).get("usage") if isinstance(d.get("response"), dict) else None,
+                  (d.get("message") or {}).get("usage") if isinstance(d.get("message"), dict) else None):
+            if isinstance(u, dict):
+                tin = max(tin, int(u.get("input_tokens") or u.get("prompt_tokens") or 0))
+                tout = max(tout, int(u.get("output_tokens") or u.get("completion_tokens") or 0))
+        g = d.get("usageMetadata")
+        if isinstance(g, dict):
+            tin = max(tin, int(g.get("promptTokenCount") or 0))
+            tout = max(tout, int(g.get("candidatesTokenCount") or 0))
+    return tin, tout

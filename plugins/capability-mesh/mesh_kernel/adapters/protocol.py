@@ -72,6 +72,7 @@ class OpenAIAdapter(Adapter):
     title = "OpenAI-compatible"
     capabilities = ("chat", "vision", "image.generate", "image.edit", "audio.speech", "audio.transcribe")
     DEFAULT_BASE = "https://api.openai.com/v1"
+    reserved_params = frozenset({"n", "stream_options", "messages", "input", "file", "image", "mask", "user"})
 
     def auth(self, credential: Credential) -> AuthSpec | None:
         if credential.kind == "local" or not credential.needs_secret:
@@ -99,7 +100,10 @@ class OpenAIAdapter(Adapter):
         return b
 
     def hosts(self, credential: Credential) -> list[str]:
-        return [urlparse(self.base(credential)).hostname or ""]
+        try:
+            return [urlparse(self.base(credential)).hostname or ""]
+        except InvalidRequest:
+            return []
 
     def _post_json(self, ctx: CallContext, path: str, body: dict[str, Any], timeout: float = 300) -> Any:
         url = self.base(ctx.credential) + path
@@ -133,7 +137,7 @@ class OpenAIAdapter(Adapter):
             body["response_format"] = o["response_format"]
         if o.get("reasoning_effort"):
             body["reasoning_effort"] = o["reasoning_effort"]
-        body.update(ctx.params or {})
+        body = {**(ctx.params or {}), **body}  # the adapter's own fields win
         try:
             data = self._post_json(ctx, "/chat/completions", body)
         except InvalidRequest:
@@ -182,7 +186,7 @@ class OpenAIAdapter(Adapter):
             body["size"] = o["size"]
         if o.get("format"):
             body["output_format"] = o["format"]
-        body.update(ctx.params or {})
+        body = {**(ctx.params or {}), **body}
         data = self._post_json(ctx, "/images/generations", body)
         fmt = o.get("format") or "png"
         return AdapterResult(files=self._images_from(data, fmt), usage=(data or {}).get("usage") or {}, produced={"format": fmt})
@@ -197,8 +201,10 @@ class OpenAIAdapter(Adapter):
             fields.append(("mask", ctx.file_bytes(ctx.inputs["mask"])))
         if o.get("size"):
             fields.append(("size", o["size"]))
+        own = {name for name, _ in fields} | {"image[]", "image", "mask"}
         for k, v in (ctx.params or {}).items():
-            fields.append((k, v if isinstance(v, str) else json.dumps(v)))
+            if k not in own:
+                fields.append((k, v if isinstance(v, str) else json.dumps(v)))
         body, ctype = multipart(fields)
         req = HttpRequest("POST", self.base(ctx.credential) + "/images/edits", {"Content-Type": ctype, **self.headers(ctx.credential)}, body, 300.0, auth=self.auth(ctx.credential))
         data = ctx.check(ctx.send(req)).json()
@@ -213,7 +219,7 @@ class OpenAIAdapter(Adapter):
             body["instructions"] = ctx.inputs["instructions"]
         if ctx.options.get("speed") is not None:
             body["speed"] = ctx.options["speed"]
-        body.update(ctx.params or {})
+        body = {**(ctx.params or {}), **body}
         url = self.base(ctx.credential) + "/audio/speech"
         resp = ctx.check(ctx.send(HttpRequest.json_body("POST", url, body, headers={"Accept": "*/*", **self.headers(ctx.credential)}, auth=self.auth(ctx.credential), timeout=300)))
         return AdapterResult(files=[OutputFile("audio", data=resp.body, mime=resp.header("content-type"), name=f"speech.{fmt}", format=fmt)], produced={"format": fmt})
@@ -224,8 +230,10 @@ class OpenAIAdapter(Adapter):
             fields.append(("prompt", ctx.inputs["prompt"]))
         if ctx.options.get("language"):
             fields.append(("language", ctx.options["language"]))
+        own = {name for name, _ in fields}
         for k, v in (ctx.params or {}).items():
-            fields.append((k, v if isinstance(v, str) else json.dumps(v)))
+            if k not in own:
+                fields.append((k, v if isinstance(v, str) else json.dumps(v)))
         body, ctype = multipart(fields)
         req = HttpRequest("POST", self.base(ctx.credential) + "/audio/transcriptions", {"Content-Type": ctype, **self.headers(ctx.credential)}, body, 600.0, auth=self.auth(ctx.credential))
         data = ctx.check(ctx.send(req)).json() or {}
@@ -242,6 +250,7 @@ class AnthropicAdapter(Adapter):
     title = "Anthropic-compatible"
     capabilities = ("chat", "vision")
     DEFAULT_BASE = "https://api.anthropic.com"
+    reserved_params = frozenset({"messages", "system", "stream", "metadata"})
 
     def auth(self, credential: Credential) -> AuthSpec | None:
         if credential.kind == "local" or not credential.needs_secret:
@@ -285,7 +294,7 @@ class AnthropicAdapter(Adapter):
             body["system"] = system
         if ctx.options.get("temperature") is not None:
             body["temperature"] = ctx.options["temperature"]
-        body.update(ctx.params or {})
+        body = {**(ctx.params or {}), **body}
         headers = {"anthropic-version": str((ctx.credential.extra or {}).get("anthropic_version") or "2023-06-01")}
         if ctx.credential.static_key:
             headers["x-api-key"] = ctx.credential.static_key

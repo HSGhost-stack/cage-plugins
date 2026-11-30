@@ -41,7 +41,7 @@ const zh = {
   "cli.section": "命令行工具", "cli.none": "未找到", "cli.selected": "使用中", "cli.minVersion": "最低版本 {v}",
   "cli.outdated": "已安装的版本低于最低版本 {v}。可以安装 Mesh 私有副本（不会改动已有安装）。",
   "cli.installPrivate": "安装私有副本 {v}", "cli.installing": "正在下载并校验…", "cli.installFailed": "安装失败：{e}",
-  "cli.marketHint": "在插件市场安装「{p}」，由 Cage 安装和校验。", "cli.noHeadless": "暂不支持无界面运行，只用于识别。",
+  "cli.marketHint": "在插件市场安装「{p}」，由宿主应用安装和校验。", "cli.noHeadless": "暂不支持无界面运行，只用于识别。",
   "cli.src.desktop_app": "桌面应用", "cli.src.system": "系统", "cli.src.user": "用户目录", "cli.src.npm": "npm 全局", "cli.src.private": "Mesh 私有",
   "sub.mode": "使用方式", "mode.official_client": "官方客户端", "mode.inject": "注入（令牌不进环境）", "mode.release": "交给命令行（令牌进环境）",
   "sub.terms": "在官方客户端以外使用订阅令牌，可能违反厂商的服务条款。",
@@ -49,6 +49,8 @@ const zh = {
   "sub.loggedIn": "已登录", "sub.notLoggedIn": "未登录", "sub.send": "发送", "sub.open": "打开", "sub.loginInput": "需要时在这里粘贴验证码",
   "sub.oauth": "登录（OAuth）", "sub.oauthWaiting": "等待在浏览器中完成登录…", "sub.oauthDone": "已登录", "sub.relogin": "需要重新登录",
   "vis.official_client": "令牌在环境内可见（官方客户端模式）", "vis.released": "令牌在环境内可见",
+  "price.unknown": "价格未知", "common.unknown": "未知", "spend.timezone": "时区", "spend.pending": "进行中任务预留",
+  "routes.allowWrite": "允许编程智能体写入工作区（默认只读）",
 };
 
 const en = {
@@ -101,6 +103,8 @@ const en = {
   "sub.loggedIn": "signed in", "sub.notLoggedIn": "not signed in", "sub.send": "Send", "sub.open": "Open", "sub.loginInput": "Paste a code here when asked",
   "sub.oauth": "Sign in (OAuth)", "sub.oauthWaiting": "Waiting for the browser sign-in…", "sub.oauthDone": "Signed in", "sub.relogin": "Sign in again",
   "vis.official_client": "Token visible in the environment (official client)", "vis.released": "Token visible in the environment",
+  "price.unknown": "price unknown", "common.unknown": "unknown", "spend.timezone": "Timezone", "spend.pending": "Reserved by running jobs",
+  "routes.allowWrite": "Let code agents write to the workspace (read-only by default)",
 };
 
 let table = zh;

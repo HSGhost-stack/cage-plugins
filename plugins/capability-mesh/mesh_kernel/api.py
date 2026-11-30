@@ -226,8 +226,10 @@ PANEL: dict[str, Callable[[MeshKernel, dict[str, Any]], Any]] = {
     "routes.delete": lambda k, p: {"ok": k.routes.delete(str(p["id"]))},
     "routes.set_default": lambda k, p: k.routes.put(k.routes.get(str(p["id"])), make_default=True).to_dict(),
     # spend
-    "spend.get": lambda k, p: {"guard": k.settings()["spend_guard"], "stats": k.quota.stats(int(p.get("days") or 30))},
-    "spend.set": lambda k, p: k.set_spend_guard(p.get("enabled"), p.get("per_call_usd"), p.get("per_day_usd")),
+    "spend.get": lambda k, p: {"guard": {**k.settings()["spend_guard"], "timezone_set": bool(k.settings()["spend_guard"].get("timezone")),
+                                         "timezone": k.settings()["spend_guard"].get("timezone") or "Asia/Shanghai"},
+                               "stats": k.quota.stats(int(p.get("days") or 30), k.settings()["spend_guard"].get("timezone"))},
+    "spend.set": lambda k, p: k.set_spend_guard(p.get("enabled"), p.get("per_call_usd"), p.get("per_day_usd"), p.get("timezone")),
     # jobs
     "jobs.list": lambda k, p: k.jobs.list(int(p.get("limit") or 50), p.get("status")),
     "jobs.get": lambda k, p: k.jobs.get(str(p["job_id"]), detail=True),

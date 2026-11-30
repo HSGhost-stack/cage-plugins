@@ -98,7 +98,13 @@ def standalone_kernel(routes: list[dict], project: Path | None = None, state: Pa
     secrets = kw.pop("secrets", None) or MemoryBackend()
     transport = StandaloneTransport(state, secrets, sender)
     k = MeshKernel(state, transport=transport, project_dir=project, poll_scale=0.01, **kw)
+    seed_models_dev(k)
     return k, sender
+
+
+def seed_models_dev(k, doc=None) -> None:
+    """An offline models.dev copy (empty unless given), so price lookups never reach out."""
+    k.schemas.seed("models.dev", "api", "https://models.dev/api.json", doc or {})
 
 
 def add_fal(k: MeshKernel, cred_id: str = "fal-1", secret: str = FAKE_KEY, models=(RODIN,), group: str = "props-3d", **cred_extra):

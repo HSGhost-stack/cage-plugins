@@ -28,6 +28,7 @@ from .util import JsonStore
 DAY = 24 * 3600.0
 MONTH = 30 * DAY
 DEFAULT_EXHAUST = 15 * 60.0
+DEFAULT_TZ = "Asia/Shanghai"
 KEEP = 35 * DAY
 
 
@@ -47,12 +48,13 @@ class QuotaTracker:
         units: dict[str, Any] | None = None,
         at: float | None = None,
         adapter: str = "",
+        estimated: bool = False,
     ) -> None:
         ts = at if at is not None else time.time()
 
         def _upd(d: dict[str, Any]) -> None:
             r = self._rec(d, cid)
-            ev = [ts, float(cost_usd or 0.0), capability, adapter, cost_usd is None]
+            ev = [ts, float(cost_usd or 0.0), capability, adapter, cost_usd is None, bool(estimated)]
             r["events"] = [e for e in r["events"] if ts - e[0] < KEEP] + [ev]
             r["last_used"] = ts
 
@@ -76,19 +78,43 @@ class QuotaTracker:
         self._store.update(_upd)
 
     # ---- reading ----
-    def spend_since(self, since: float) -> float:
+    # ---- reservations: an estimate is held from submit until the job settles ----
+    def reserve(self, job_id: str, usd: float) -> None:
+        self._store.update(lambda d: d.setdefault("pending", {}).__setitem__(job_id, {"usd": float(usd or 0.0), "at": time.time()}))
+
+    def release(self, job_id: str) -> None:
+        self._store.update(lambda d: d.setdefault("pending", {}).pop(job_id, None))
+
+    def pending(self) -> float:
+        return sum(float(v.get("usd") or 0) for v in (self._store.load().get("pending") or {}).values())
+
+    def spend_since(self, since: float, include_pending: bool = False) -> float:
+        data = self._store.load()
         total = 0.0
-        for r in (self._store.load().get("credentials") or {}).values():
+        for r in (data.get("credentials") or {}).values():
             total += sum(e[1] for e in r.get("events") or [] if e[0] >= since)
+        if include_pending:
+            total += sum(float(v.get("usd") or 0) for v in (data.get("pending") or {}).values())
         return total
 
-    def spend_today(self) -> float:
-        """Spend since local midnight (the spend guard's daily window)."""
-        lt = time.localtime()
-        midnight = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 0, 0, 0, 0, 0, -1))
-        return self.spend_since(midnight)
+    @staticmethod
+    def midnight(tz: str | None) -> float:
+        """Start of today in the user's timezone (default Asia/Shanghai)."""
+        import datetime as _dt
+        from zoneinfo import ZoneInfo
 
-    def stats(self, days: int = 30) -> dict[str, Any]:
+        try:
+            zone = ZoneInfo(tz or DEFAULT_TZ)
+        except Exception:
+            zone = ZoneInfo(DEFAULT_TZ)
+        now = _dt.datetime.now(zone)
+        return now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+
+    def spend_today(self, tz: str | None = None, include_pending: bool = False) -> float:
+        """Spend since midnight in the user's timezone (the spend guard's daily window)."""
+        return self.spend_since(self.midnight(tz), include_pending)
+
+    def stats(self, days: int = 30, tz: str | None = None) -> dict[str, Any]:
         """Spend and calls by capability, by vendor and by credential."""
         since = time.time() - days * DAY
         by_cap: dict[str, dict[str, float]] = {}
@@ -109,7 +135,9 @@ class QuotaTracker:
                     row["usd"] = round(row["usd"] + e[1], 6)
         return {
             "days": days,
-            "today_usd": round(self.spend_today(), 6),
+            "today_usd": round(self.spend_today(tz), 6),
+            "pending_usd": round(self.pending(), 6),
+            "timezone": tz or DEFAULT_TZ,
             "by_capability": by_cap,
             "by_vendor": by_vendor,
             "by_credential": by_cred,

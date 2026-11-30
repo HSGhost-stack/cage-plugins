@@ -41,6 +41,8 @@ class Outgoing:
     proxy: str | None = None  # explicit proxy URL; None = environment settings
     stream_to: Path | None = None
     max_bytes: int = 512 * 1024 * 1024
+    #: follow redirects (only key-less requests do; auth headers are dropped on the way)
+    follow_redirects: bool = False
 
 
 Sender = Callable[[Outgoing, "threading.Event | None"], HttpResponse]
@@ -73,7 +75,31 @@ def _close_now(conn: http.client.HTTPConnection) -> None:
         pass
 
 
-def _build_opener(cancel: threading.Event | None, proxy: str | None, loopback: bool):
+AUTH_HEADERS = ("authorization", "x-api-key", "x-goog-api-key", "api-key", "cookie", "proxy-authorization")
+
+
+class _Redirects(urllib.request.HTTPRedirectHandler):
+    """Never follow a redirect of a request that carried a secret: the 3xx comes back
+    as is (as on the platform). Key-less requests may follow, minus any auth header."""
+
+    def __init__(self, follow: bool) -> None:
+        self.follow = follow
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
+        if not self.follow:
+            return None
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None:
+            for h in list(new.headers):
+                if h.lower() in AUTH_HEADERS:
+                    del new.headers[h]
+            for h in list(new.unredirected_hdrs):
+                if h.lower() in AUTH_HEADERS:
+                    del new.unredirected_hdrs[h]
+        return new
+
+
+def _build_opener(cancel: threading.Event | None, proxy: str | None, loopback: bool, follow: bool = False):
     lock = threading.Lock()
     conns: set[http.client.HTTPConnection] = set()
 
@@ -110,7 +136,7 @@ def _build_opener(cancel: threading.Event | None, proxy: str | None, loopback: b
         def https_open(self, req):  # type: ignore[override]
             return self.do_open(https_cls, req, context=self._context)
 
-    handlers: list[Any] = [H(), HS()]
+    handlers: list[Any] = [H(), HS(), _Redirects(follow)]
     if proxy:
         handlers.append(urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
     elif loopback:
@@ -120,7 +146,7 @@ def _build_opener(cancel: threading.Event | None, proxy: str | None, loopback: b
 
 def urllib_send(out: Outgoing, cancel: threading.Event | None = None) -> HttpResponse:
     host = urlparse(out.url).hostname or ""
-    opener, abort = _build_opener(cancel, out.proxy, is_loopback(host))
+    opener, abort = _build_opener(cancel, out.proxy, is_loopback(host), out.follow_redirects)
     watcher_stop = threading.Event()
     if cancel is not None:
         def _watch() -> None:

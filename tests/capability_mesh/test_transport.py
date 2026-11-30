@@ -33,7 +33,7 @@ class StandaloneTests(unittest.TestCase):
         self.dir = Path(tempfile.mkdtemp())
         self.sender = ReplaySender([{"method": "POST", "url": "https://api.v.example/*", "json": {"ok": True}}])
         self.t = StandaloneTransport(self.dir, MemoryBackend(), self.sender)
-        self.cred = Credential(id="c1", adapter="openai", secret_ref="mesh/c1")
+        self.cred = Credential(id="c1", adapter="openai", secret_ref="mesh/c1", hosts=["api.v.example"])
         self.t.secret_put(self.cred, FAKE_KEY)
 
     def send(self, auth, body=b'{"a":1}', cred=None):
@@ -48,10 +48,10 @@ class StandaloneTests(unittest.TestCase):
 
     def test_missing_secret_and_egress(self) -> None:
         with self.assertRaises(SecretMissing):
-            self.send(AuthSpec(), cred=Credential(id="c2", adapter="openai", secret_ref="mesh/c2"))
-        proxied = Credential(id="c1", adapter="openai", secret_ref="mesh/c1", egress={"mode": "proxy", "url": "http://127.0.0.1:8888"})
+            self.send(AuthSpec(), cred=Credential(id="c2", adapter="openai", secret_ref="mesh/c2", hosts=["api.v.example"]))
+        proxied = Credential(id="c1", adapter="openai", secret_ref="mesh/c1", hosts=["api.v.example"], egress={"mode": "proxy", "url": "http://127.0.0.1:8888"})
         self.assertEqual(self.send(AuthSpec(), cred=proxied).proxy, "http://127.0.0.1:8888")
-        node = Credential(id="c1", adapter="openai", secret_ref="mesh/c1", egress={"mode": "node", "node": "tokyo"})
+        node = Credential(id="c1", adapter="openai", secret_ref="mesh/c1", hosts=["api.v.example"], egress={"mode": "node", "node": "tokyo"})
         with self.assertRaises(EgressUnavailable):
             self.send(AuthSpec(), cred=node)
         self.assertFalse(self.t.egress_status(node).available)

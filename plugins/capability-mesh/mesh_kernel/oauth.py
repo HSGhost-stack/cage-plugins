@@ -29,9 +29,12 @@ from typing import Any
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from .credentials import Credential
-from .errors import AuthFailed, MeshError, NotFound
+from .errors import AuthFailed, MeshError, NotFound, TransportError
 from .transport.base import HttpRequest, Transport
 from .util import JsonStore, new_id
+
+#: authorize parameters the protocol owns; a recipe may not set them
+PROTOCOL_PARAMS = frozenset({"state", "redirect_uri", "client_id", "response_type", "code_challenge", "code_challenge_method", "scope"})
 
 CONTRACT_FIELDS = ("id", "title", "authorizeUrl", "tokenUrl", "clientId", "clientSecret", "scopes", "redirect", "authorizeParams", "tokenFormat", "pkce")
 REFRESH_SUFFIX = "#refresh"
@@ -109,13 +112,17 @@ class OAuthManager:
         server = HTTPServer((red.get("host") or "127.0.0.1", int(red.get("port") or 0)), H)
         port = server.server_address[1]
         redirect_uri = f"http://{red.get('host') or '127.0.0.1'}:{port}{red['path']}"
+        extra = dict(r.get("authorizeParams") or {})
+        if set(extra) & PROTOCOL_PARAMS:
+            server.server_close()
+            raise AuthFailed(f"recipe {rid!r} tries to set protocol parameters {sorted(set(extra) & PROTOCOL_PARAMS)}")
         params = {
+            **extra,
             "response_type": "code",
             "client_id": r["clientId"],
             "redirect_uri": redirect_uri,
             "scope": " ".join(r.get("scopes") or []),
             "state": state,
-            **(r.get("authorizeParams") or {}),
         }
         if r.get("pkce", True):
             params.update(code_challenge=challenge, code_challenge_method="S256")
@@ -162,7 +169,13 @@ class OAuthManager:
         else:
             req = HttpRequest("POST", r["tokenUrl"], {"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"}, urlencode(body).encode(), 60.0)
         resp = self.transport.request(req, cred)
-        data = resp.json() if resp.body else {}
+        if resp.status >= 500 or resp.status == 429:
+            # the token endpoint is down or busy: transient, not a reason to sign in again
+            raise TransportError(f"token endpoint unavailable (HTTP {resp.status})")
+        try:
+            data = resp.json() if resp.body else {}
+        except ValueError:
+            data = {}
         if not resp.ok or not isinstance(data, dict) or not data.get("access_token"):
             raise AuthFailed(f"token endpoint refused the sign-in (HTTP {resp.status})")
         return data
@@ -229,5 +242,8 @@ def check_recipes(recipes: list[dict[str, Any]]) -> list[str]:
         red = r.get("redirect") or {}
         if red and red.get("host") not in ("localhost", "127.0.0.1"):
             errs.append(f"{r.get('id')}: redirect host must be localhost or 127.0.0.1")
+        bad = set(r.get("authorizeParams") or {}) & PROTOCOL_PARAMS
+        if bad:
+            errs.append(f"{r.get('id')}: authorizeParams may not set {sorted(bad)}")
     return errs
 

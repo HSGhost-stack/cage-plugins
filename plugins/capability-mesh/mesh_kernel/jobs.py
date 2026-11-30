@@ -15,6 +15,7 @@ were in flight when the process stopped resume polling on the next start.
 
 from __future__ import annotations
 
+import os
 import re
 import threading
 import time
@@ -22,7 +23,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .adapters.base import AdapterResult, OutputFile, Poll
-from .errors import Cancelled, InvalidRequest, MeshError, NotFound, VendorError
+from .errors import AgentFailed, Cancelled, Interrupted, InvalidRequest, MeshError, NotFound, VendorError
 from .routing import AllRoutesFailed, RouteMember, failover_kind
 from .transport.base import HttpRequest
 from .util import JsonStore, ext_for_mime, iso, new_id, read_json, write_bytes_atomic
@@ -32,6 +33,15 @@ if TYPE_CHECKING:
 
 TERMINAL = ("succeeded", "failed", "cancelled")
 POLL_MIN, POLL_MAX = 1.0, 10.0
+LEASE_SECONDS = 60.0
+HEARTBEAT_SECONDS = 15.0
+
+
+def boot_id() -> str:
+    try:
+        return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    except OSError:
+        return "unknown"
 TEXT_LIMIT = 4000
 
 
@@ -70,6 +80,29 @@ class JobStore:
         self._cond = threading.Condition(self._lock)
         self._slots = threading.Semaphore(max_parallel)
         self.poll_scale = poll_scale  # tests shrink poll intervals
+        self.owner = {"pid": os.getpid(), "boot": boot_id(), "instance": new_id("p")}
+        self.lease_seconds = LEASE_SECONDS
+        self._stop = threading.Event()
+        threading.Thread(target=self._heartbeat, name="mesh-job-lease", daemon=True).start()
+
+    def _heartbeat(self) -> None:
+        while not self._stop.wait(HEARTBEAT_SECONDS * self.poll_scale if self.poll_scale < 1 else HEARTBEAT_SECONDS):
+            with self._lock:
+                mine = [j for j in self._jobs.values() if j.rec.get("status") not in TERMINAL and j.thread is not None and j.thread.is_alive()]
+            for j in mine:
+                try:
+                    self._save(j)
+                except OSError:
+                    pass
+
+    def _lease_fresh(self, rec: dict[str, Any]) -> bool:
+        """Another live process holds this job."""
+        own = rec.get("owner") or {}
+        if not own or own.get("instance") == self.owner["instance"]:
+            return False
+        if own.get("boot") != self.owner["boot"]:
+            return False  # the machine restarted since
+        return time.time() - float(own.get("heartbeat") or 0) < self.lease_seconds
 
     # ---- persistence ----
     def _path(self, jid: str) -> Path:
@@ -79,6 +112,8 @@ class JobStore:
 
     def _save(self, job: Job) -> None:
         job.rec["updated_at"] = iso()
+        if job.rec.get("status") not in TERMINAL:
+            job.rec["owner"] = {**self.owner, "heartbeat": time.time()}
         JsonStore(self._path(job.id), {}).save(job.rec)
         with self._cond:
             self._cond.notify_all()
@@ -96,7 +131,7 @@ class JobStore:
             return j
 
     # ---- public ----
-    def create(self, capability: str, request: dict[str, Any], group: Any, hold: str | None = None) -> Job:
+    def create(self, capability: str, request: dict[str, Any], group: Any, hold: str | None = None, reserve: float | None = None) -> Job:
         rec = {
             "id": new_id("j"),
             "capability": capability,
@@ -119,6 +154,8 @@ class JobStore:
             self._jobs[job.id] = job
         if hold:
             rec["message"] = f"waiting for the user to confirm in the Mesh panel: {hold}"
+        else:
+            self.k.quota.reserve(job.id, reserve or 0.0)
         self._save(job)
         if not hold:
             self._start(job)
@@ -133,6 +170,7 @@ class JobStore:
             job.rec["status"] = "queued"
             job.rec["message"] = "confirmed by the user"
             job.rec["confirmed_at"] = iso()
+        self.k.quota.reserve(job.id, float(job.rec["request"].get("estimate_usd") or 0.0))
         self._save(job)
         self._start(job)
         return self.view(job.rec)
@@ -143,19 +181,51 @@ class JobStore:
         t.start()
 
     def resume_incomplete(self) -> list[str]:
+        """Take over jobs whose owner process is gone.
+
+        * needs_confirmation stays held until the user confirms it;
+        * queued (never sent) goes through the spend guard again;
+        * with a vendor handle: keep polling (code agents: fail, their process is gone);
+        * sent or being sent without a handle: fail, never resubmit (it may have been charged).
+        """
         resumed = []
         for p in sorted(self.dir.glob("j*.json")):
             rec = read_json(p, None)
-            if not rec or rec.get("status") in TERMINAL:
+            if not rec or rec.get("status") in TERMINAL or self._lease_fresh(rec):
                 continue
             job = Job(rec)
             with self._lock:
                 if rec["id"] in self._jobs:
                     continue
                 self._jobs[rec["id"]] = job
-            job.rec["notes"].append("resumed after restart")
-            self._start(job, resume=True)
-            resumed.append(rec["id"])
+            status = rec.get("status")
+            cur = rec.get("current") or {}
+            if status == "needs_confirmation":
+                self._save(job)  # take the lease; still held
+                continue
+            if status == "queued" and not cur and not rec.get("attempts"):
+                from .routing import RoutingGroup
+
+                hold, _ = self.k._guard(rec["capability"], RoutingGroup.from_dict(rec["group"]))
+                if hold:
+                    job.rec.update(status="needs_confirmation", hold_reason=hold, message=f"waiting for the user to confirm in the Mesh panel: {hold}")
+                    self._save(job)
+                    continue
+                job.rec["notes"].append("started after a restart")
+                self._start(job)
+                resumed.append(rec["id"])
+                continue
+            if cur.get("handle"):
+                if cur.get("adapter") and getattr(self.k.adapter(cur["adapter"]), "tier", "") == "code":
+                    self._finish(job, "failed", error=AgentFailed("the agent's process was lost when the plugin stopped; not re-run, check the workspace before retrying").to_dict())
+                    self.k.quota.release(job.id)
+                    continue
+                job.rec["notes"].append("resumed after restart")
+                self._start(job, resume=True)
+                resumed.append(rec["id"])
+                continue
+            self._finish(job, "failed", error=Interrupted("进程中断，未重试以免重复扣费 (the process stopped while the job was being sent; not retried to avoid paying twice)").to_dict())
+            self.k.quota.release(job.id)
         return resumed
 
     def get(self, jid: str, detail: bool = False) -> dict[str, Any]:
@@ -263,6 +333,10 @@ class JobStore:
                 job.rec["error"] = error
             if status == "succeeded":
                 job.rec["progress"] = 1.0
+        try:
+            self.k.quota.release(job.id)  # the reservation settles first: actual spend is recorded separately
+        except OSError:
+            pass
         self._save(job)
 
     def _run(self, job: Job, resume: bool) -> None:
@@ -315,6 +389,10 @@ class JobStore:
                 return member, self._poll_until_done(job, member, handle)
             except MeshError as exc:
                 self.k._note_failure(ctx.credential, exc)
+                if not isinstance(exc, Cancelled):
+                    # accepted by the vendor, then failed: it may have been charged; book the estimate
+                    est = self.k.member_estimate(job.rec["capability"], member, job.rec["request"])
+                    self.k.quota.record(ctx.credential.id, job.rec["capability"], est, {"failed_after_submit": True}, adapter=adapter.id, estimated=True)
                 if not group.failover_after_submit:
                     raise _NoFailover(exc) from exc
                 raise
@@ -363,7 +441,15 @@ class JobStore:
             cost = hint.get("price_usd")
         if cost is None and isinstance(res.usage.get("cost_usd"), (int, float)):
             cost = float(res.usage["cost_usd"])
-        self.k.quota.record(ctx.credential.id, job.rec["capability"], cost, res.usage, adapter=adapter_id)
+        gw = res.usage.get("gateway") if isinstance(res.usage, dict) else None
+        if gw and gw.get("credential"):
+            # traffic through the local gateway is billed to the upstream credential
+            up = self.k.credentials.find(gw["credential"])
+            if cost is None and up is not None and up.kind not in ("subscription", "local"):
+                cost = self.k.token_cost(up.adapter, gw.get("model") or member.model, gw.get("input_tokens") or 0, gw.get("output_tokens") or 0)
+            self.k.quota.record(gw["credential"], job.rec["capability"], cost, gw, adapter=up.adapter if up else adapter_id)
+        else:
+            self.k.quota.record(ctx.credential.id, job.rec["capability"], cost, res.usage, adapter=adapter_id)
         res.session = self.k._after_complete(job.rec, self.k.adapter(adapter_id), res) or res.session
         prim = next((f for f in files if f["role"] == "primary"), files[0] if files else None)
         if prim:
@@ -401,6 +487,9 @@ class JobStore:
         p = (p if p.is_absolute() else project / p).resolve()
         if not p.is_relative_to(project):
             raise InvalidRequest("out_dir must be inside the project folder")
+        hidden = [part for part in p.relative_to(project).parts if part.startswith(".") and part != ".mesh"]
+        if hidden:
+            raise InvalidRequest(f"out_dir may not be inside {hidden[0]!r} (tool and version-control folders are off limits; .mesh is allowed)")
         return p, project
 
     def _save_outputs(self, job: Job, ctx: Any, res: AdapterResult) -> list[dict[str, Any]]:
@@ -425,7 +514,9 @@ class JobStore:
             return p
 
         for i, f in enumerate(res.files):
-            ext = Path(f.name).suffix.lower() if f.name and Path(f.name).suffix else (f".{f.format}" if f.format and len(f.format) <= 5 else ext_for_mime(f.mime))
+            ext = Path(_safe_name(f.name, "")).suffix.lower() if f.name else ""
+            if not re.fullmatch(r"\.[a-z0-9]{1,8}", ext):
+                ext = f".{f.format}" if f.format and re.fullmatch(r"[a-z0-9]{1,8}", f.format) else ext_for_mime(f.mime)
             if f.role == "primary":
                 stem = stem_base or f.kind
                 if len(primaries) > 1:

@@ -111,6 +111,7 @@ class ManifestAdapter(Adapter):
         self.capabilities = tuple(manifest["capabilities"].keys())
         self.source = source
         self._approved = approved or (lambda _h: True)
+        self.reserved_params = frozenset(str(k).lower() for k in manifest.get("reserved") or [])
 
     # ---- declarations ----
     def auth(self, credential: Credential) -> AuthSpec | None:
@@ -188,7 +189,7 @@ class ManifestAdapter(Adapter):
         if "body" in step and method not in ("GET", "HEAD"):
             body = render_template(step["body"], t)
             if passthrough and isinstance(body, dict):
-                body.update(ctx.params or {})
+                body = {**(ctx.params or {}), **body}  # the manifest's own fields win
             req = HttpRequest.json_body(method, url, body, headers=headers, auth=auth, timeout=float(step.get("timeout") or 120))
         else:
             req = HttpRequest(method, url, {"Accept": "application/json", **headers}, None, float(step.get("timeout") or 60), auth=auth)

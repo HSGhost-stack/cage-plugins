@@ -35,6 +35,7 @@ def main() -> None:
         proxy=None,
         stream_to=Path(job["stream_to"]) if job.get("stream_to") else None,
         max_bytes=int(job.get("max_bytes") or 512 * 1024 * 1024),
+        follow_redirects=True,  # key-less only; auth headers are dropped on redirect
     )
     try:
         r = urllib_send(out, None)

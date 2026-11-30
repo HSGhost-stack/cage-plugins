@@ -121,12 +121,14 @@ class FalAdapter(Adapter):
     title = "fal.ai"
     capabilities = ALL_FILE_CAPS
     QUEUE = "https://queue.fal.run"
+    reserved_params = frozenset({"num_images", "num_outputs", "sync_mode"})
 
     def auth(self, credential: Credential) -> AuthSpec | None:
         return AuthSpec("header", "Authorization", "Key {secret}")
 
     def hosts(self, credential: Credential) -> list[str]:
-        return ["queue.fal.run", "fal.run", "*.fal.run"]
+        base = urlparse(self._base(credential)).hostname or ""
+        return sorted({"queue.fal.run", "fal.run", "*.fal.run"} | ({base} if base else set()))
 
     def _base(self, credential: Credential) -> str:
         return (credential.base_url or self.QUEUE).rstrip("/")
@@ -164,11 +166,12 @@ class FalAdapter(Adapter):
         if not rid:
             raise VendorError("fal queue returned no request_id", retryable=True)
         base = f"{self._base(ctx.credential)}/{quote(ctx.model, safe='/')}/requests/{rid}"
+        hosts = self.hosts(ctx.credential)
         return {
             "request_id": rid,
-            "status_url": data.get("status_url") or f"{base}/status",
-            "response_url": data.get("response_url") or base,
-            "cancel_url": data.get("cancel_url") or f"{base}/cancel",
+            "status_url": ctx.vendor_url(data.get("status_url") or f"{base}/status", hosts),
+            "response_url": ctx.vendor_url(data.get("response_url") or base, hosts),
+            "cancel_url": ctx.vendor_url(data.get("cancel_url") or f"{base}/cancel", hosts),
             "format_requested": info.get("format_requested") or "",
             "format_sent": info.get("format_sent") or "",
         }
@@ -235,12 +238,13 @@ class ReplicateAdapter(Adapter):
     title = "Replicate"
     capabilities = ALL_FILE_CAPS
     API = "https://api.replicate.com"
+    reserved_params = frozenset({"version", "num_outputs", "webhook_events_filter"})
 
     def auth(self, credential: Credential) -> AuthSpec | None:
         return BEARER
 
     def hosts(self, credential: Credential) -> list[str]:
-        return ["api.replicate.com"]
+        return [urlparse(self._base(credential)).hostname or "api.replicate.com"]
 
     def _base(self, credential: Credential) -> str:
         return (credential.base_url or self.API).rstrip("/")
@@ -270,10 +274,11 @@ class ReplicateAdapter(Adapter):
         if not d.get("id"):
             raise VendorError("replicate returned no prediction id")
         urls = d.get("urls") or {}
+        hosts = self.hosts(ctx.credential)
         return {
             "id": d["id"],
-            "get": urls.get("get") or f"{base}/v1/predictions/{d['id']}",
-            "cancel": urls.get("cancel") or f"{base}/v1/predictions/{d['id']}/cancel",
+            "get": ctx.vendor_url(urls.get("get") or f"{base}/v1/predictions/{d['id']}", hosts),
+            "cancel": ctx.vendor_url(urls.get("cancel") or f"{base}/v1/predictions/{d['id']}/cancel", hosts),
             "format_requested": info.get("format_requested") or "",
             "format_sent": info.get("format_sent") or "",
         }

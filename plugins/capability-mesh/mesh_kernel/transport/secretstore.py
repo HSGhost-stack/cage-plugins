@@ -18,6 +18,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import json
 import os
 import secrets as pysecrets
 import shutil
@@ -134,19 +135,25 @@ class EncryptedFileBackend(SecretBackend):
             ctr += 1
         return bytes(out[:n])
 
+    def _aad(self, ref: str, nonce: bytes, ct: bytes) -> bytes:
+        """Length-prefixed MAC input: version, secret name, KDF parameters, nonce, ciphertext."""
+        kdf = json.dumps(self._store.load().get("kdf"), sort_keys=True).encode()
+        parts = [b"v2", ref.encode("utf-8"), kdf, nonce, ct]
+        return b"".join(len(p).to_bytes(4, "big") + p for p in parts)
+
     def _seal(self, ref: str, value: str) -> dict[str, str]:
         enc, mac = self._derive()
         pt = value.encode("utf-8")
         nonce = pysecrets.token_bytes(16)
         ct = bytes(a ^ b for a, b in zip(pt, self._stream(enc, nonce, len(pt))))
-        tag = hmac.new(mac, b"v1" + ref.encode() + nonce + ct, hashlib.sha256).digest()
+        tag = hmac.new(mac, self._aad(ref, nonce, ct), hashlib.sha256).digest()
         b64 = lambda b: base64.b64encode(b).decode("ascii")  # noqa: E731
         return {"n": b64(nonce), "c": b64(ct), "t": b64(tag)}
 
     def _open(self, ref: str, rec: dict[str, str]) -> str:
         enc, mac = self._derive()
         nonce, ct, tag = (base64.b64decode(rec[k]) for k in ("n", "c", "t"))
-        want = hmac.new(mac, b"v1" + ref.encode() + nonce + ct, hashlib.sha256).digest()
+        want = hmac.new(mac, self._aad(ref, nonce, ct), hashlib.sha256).digest()
         if not hmac.compare_digest(want, tag):
             raise IntegrityError(f"secret {ref!r} failed authentication (wrong key or tampered vault)")
         return bytes(a ^ b for a, b in zip(ct, self._stream(enc, nonce, len(ct)))).decode("utf-8")
@@ -209,6 +216,8 @@ class MacKeychainBackend(SecretBackend):
 
     @staticmethod
     def _q(s: str) -> str:
+        if any(ord(c) < 32 or ord(c) == 127 for c in s):
+            raise ValueError("keychain values and names cannot contain control characters or line breaks")
         return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
     def _interactive(self, command: str) -> subprocess.CompletedProcess[bytes]:

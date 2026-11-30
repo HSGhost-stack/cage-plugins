@@ -94,7 +94,7 @@ class SchemaCacheTests(unittest.TestCase):
         self.assertEqual(s.meta["version"], "v123")
         self.assertEqual(s.properties["output_format"]["enum"], ["glb", "obj"])  # allOf $ref resolved
         cache, sender = cache_with([{"method": "GET", "url": "https://api.replicate.com/v1/models/acme/mesher", "json": REPLICATE_MODEL}])
-        cred = Credential(id="r1", adapter="replicate", secret_ref="mesh/r1")
+        cred = Credential(id="r1", adapter="replicate", secret_ref="mesh/r1", hosts=["api.replicate.com"])
         cache.transport.secrets.put("mesh/r1", "r8_test_not_real")
         s2 = cache.replicate("acme/mesher:v123", cred)
         self.assertEqual(s2.meta["version"], "v123")

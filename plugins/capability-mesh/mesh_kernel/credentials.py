@@ -63,6 +63,8 @@ class Credential:
     extra: dict[str, Any] = field(default_factory=dict)
     #: subscriptions only, see MODES
     mode: str = ""
+    #: hosts this credential's secret may be sent to (set from the adapter; enforced by every transport)
+    hosts: list[str] = field(default_factory=list)
 
     def validate(self) -> "Credential":
         if not ID_RE.fullmatch(self.id or ""):

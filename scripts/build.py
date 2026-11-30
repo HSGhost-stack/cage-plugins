@@ -142,6 +142,21 @@ def check_tools_file(folder):
         check_wording(f"{folder.name}: tools.json tool {tool['name']}", " ".join(parts))
 
 
+VIEW_TEXT = (".html", ".htm", ".js", ".mjs", ".css", ".json", ".txt")
+
+
+def check_view_files(folder, data):
+    """What a plugin page shows is shown to people too: its files carry no reserved words."""
+    roots = {pathlib.PurePosixPath(v["entry"]).parent.as_posix() for v in data.get("contributes", {}).get("views", []) if v.get("entry")}
+    for root in sorted(roots):
+        base = folder / root
+        if root in ("", ".") or not base.is_dir():
+            continue
+        for path in sorted(base.rglob("*")):
+            if path.is_file() and path.suffix.lower() in VIEW_TEXT:
+                check_wording(f"{folder.name}: {path.relative_to(folder).as_posix()}", path.read_text(encoding="utf-8", errors="replace"))
+
+
 def check_launch(folder, data):
     """Check a launcher-backed plugin's launch.json, launcher.py, lock file and tools.json."""
     path = folder / "launch.json"
@@ -836,6 +851,7 @@ def manifest(folder):
     shown += [app["title"] for app in data.get("contributes", {}).get("accounts", [])]
     check_wording(f"{folder.name}: the manifest", json.dumps(shown, ensure_ascii=False))
     check_tools_file(folder)
+    check_view_files(folder, data)
     return data
 
 

@@ -31,6 +31,20 @@ from ..util import data_uri, guess_mime
 
 TIERS = ("protocol", "aggregator", "manifest", "code")
 
+#: chosen by Mesh (routing group, transport, session store), never by a call's params or inputs
+GLOBAL_RESERVED = frozenset({
+    "model", "models", "stream", "base_url", "url", "endpoint", "api_key", "apikey", "key", "authorization",
+    "headers", "session", "session_id", "thread_id", "conversation_id", "webhook", "webhook_url", "callback_url",
+})
+
+
+def reserved_violations(keys, adapter: "Adapter | None" = None) -> list[str]:
+    """Pass-through keys a call may not set (case-insensitive)."""
+    reserved = GLOBAL_RESERVED | (adapter.reserved_params if adapter is not None else frozenset())
+    if adapter is not None and adapter.no_passthrough:
+        return sorted(keys)
+    return sorted(k for k in keys if str(k).lower() in reserved)
+
 
 @dataclass
 class OutputFile:
@@ -95,16 +109,13 @@ class CallContext:
             raise InvalidRequest("empty file reference")
         if v.startswith(("https://", "http://", "data:")):
             return v, None
+        if self.project_dir is None:
+            raise InvalidRequest(f"local file {v!r} needs an active project folder (or pass a URL)")
         p = Path(v).expanduser()
-        if not p.is_absolute():
-            if self.project_dir is None:
-                raise InvalidRequest(f"relative file {v!r} needs an active project folder")
-            p = self.project_dir / p
-        p = p.resolve()
-        if self.project_dir is not None:
-            root = self.project_dir.resolve()
-            if not p.is_relative_to(root):
-                raise InvalidRequest(f"file {v!r} is outside the project folder")
+        root = self.project_dir.resolve()
+        p = (p if p.is_absolute() else root / p).resolve()
+        if not p.is_relative_to(root):
+            raise InvalidRequest(f"file {v!r} is outside the project folder")
         if not p.is_file():
             raise InvalidRequest(f"file {v!r} does not exist")
         return "", p
@@ -140,6 +151,17 @@ class CallContext:
         (nowhere when None) and its egress is used either way."""
         return self.transport.request(req, self.credential, self.cancel)
 
+    def vendor_url(self, url: str, hosts: list[str]) -> str:
+        """A URL taken from a vendor response, checked before the key is attached to it."""
+        from ..transport.standalone import host_matches
+
+        p = urlparse(str(url or ""))
+        if p.scheme != "https" or not host_matches(p.hostname or "", hosts):
+            from ..errors import HostNotAllowed
+
+            raise HostNotAllowed(f"vendor answered with a URL on {p.hostname!r}, which is not one of its hosts")
+        return str(url)
+
     def check(self, resp: HttpResponse) -> HttpResponse:
         if resp.ok:
             return resp
@@ -160,6 +182,10 @@ class Adapter(ABC):
     capabilities: tuple[str, ...] = ()
     #: capabilities served synchronously even when the contract is async
     sync_capabilities: tuple[str, ...] = ()
+    #: vendor fields this adapter owns (cost, routing, output channel): refused from pass-through
+    reserved_params: frozenset[str] = frozenset()
+    #: True: the adapter takes no pass-through params at all (CLI agents)
+    no_passthrough: bool = False
 
     # ---- declarations ----
     def auth(self, credential: Credential) -> AuthSpec | None:
