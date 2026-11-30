@@ -119,6 +119,8 @@ class PlatformTests(unittest.TestCase):
         self.assertIsInstance(map_platform_error("egress_closed", ""), EgressUnavailable)
         self.assertIsInstance(map_platform_error("host_not_allowed", ""), HostNotAllowed)
         self.assertIsInstance(map_platform_error("vault_locked", ""), SecretMissing)
+        from mesh_kernel.errors import AuthFailed
+        self.assertIsInstance(map_platform_error("relogin_required", ""), AuthFailed)
 
     def test_node_binding_offline_failover_and_events(self) -> None:
         state = Path(tempfile.mkdtemp())

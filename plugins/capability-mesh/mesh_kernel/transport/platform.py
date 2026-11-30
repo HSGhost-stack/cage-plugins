@@ -36,6 +36,7 @@ from urllib.parse import urlparse
 from ..credentials import Credential
 from ..errors import (
     ApprovalRequired,
+    AuthFailed,
     Cancelled,
     EgressUnavailable,
     HostNotAllowed,
@@ -65,6 +66,8 @@ _TRANSIENT_CODES = {"upstream_unreachable", "upstream_timeout", "internal", "bus
 def map_platform_error(code: str, message: str, status: int = 0, credential: str = "") -> MeshError:
     if code in _EGRESS_CODES:
         return EgressUnavailable(message or code, platform_code=code, credential=credential)
+    if code == "relogin_required":  # contract §4.9: host-side OAuth needs the user to sign in again
+        return AuthFailed(message or "sign-in expired; sign in again in the host", platform_code=code, credential=credential)
     if code == "vault_locked":
         return SecretMissing(message or "vault is locked", platform_code=code, credential=credential)
     if code == "not_found":
