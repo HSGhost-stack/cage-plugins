@@ -144,7 +144,8 @@ class Transport(ABC):
     @abstractmethod
     def secret_delete(self, credential: Credential) -> None: ...
 
-    def secret_request(self, credential: Credential, auth: AuthSpec | None, hosts: list[str], hint: str = "") -> dict[str, Any]:
+    def secret_request(self, credential: Credential, auth: AuthSpec | None, hosts: list[str], hint: str = "",
+                       console_url: str = "") -> dict[str, Any]:
         """Ask the user to enter the secret in a window the platform owns (the
         value never passes through this process). Standalone transports return
         {"ok": False, "action": "secret_put"} because they take the value directly."""

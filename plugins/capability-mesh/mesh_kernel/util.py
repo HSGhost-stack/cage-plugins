@@ -315,6 +315,25 @@ def checked_url(url: str, hosts: list[str], local_ports: "set[int] | tuple[int, 
     return urlunsplit((p.scheme, netloc, p.path or "/", p.query, p.fragment))
 
 
+def console_url_ok(url: str) -> str:
+    """A vendor key-management page: https on the default port to a public name (no IP,
+    no localhost or single label, no user name). Returned rebuilt from its parts."""
+    import ipaddress
+    from urllib.parse import urlsplit
+
+    from .errors import InvalidRequest
+
+    host = (urlsplit(str(url or "")).hostname or "").lower()
+    if not host or "." not in host or host.endswith((".localhost", ".local", ".internal", ".test")) or host == "localhost":
+        raise InvalidRequest("console_url must point at a public host name")
+    try:
+        ipaddress.ip_address(host.strip("[]"))
+        raise InvalidRequest("console_url may not be an IP address")
+    except ValueError:
+        pass
+    return checked_url(url, [host])
+
+
 CHILD_ENV_ALLOW = ("PATH", "LANG", "LANGUAGE", "TERM", "TZ", "USER", "LOGNAME", "TMPDIR",
                    "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy")
 

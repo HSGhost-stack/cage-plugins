@@ -129,6 +129,7 @@ class FakePlatform:
                 if p == "/v1/secrets/request":
                     req = json.loads(body)
                     cid = req["id"]
+                    plat.log.append({"op": "secrets_request", "id": cid, "console_url": req.get("console_url")})
                     if not plat.check_ceiling(req.get("hosts") or []):
                         return self._err(403, "host_not_allowed")
                     value = plat.pending_values.get(cid)
@@ -162,7 +163,7 @@ class FakePlatform:
                     rec = plat.vault.setdefault(cid, {"id": cid, "handle": f"capability-mesh/{cid}", "node": req.get("node", ""), "node_state": "environment"})
                     rec.update({"kind": "oauth", "recipe": req["recipe"], "value": token, "hosts": req.get("hosts") or rec.get("hosts"),
                                 "inject": req.get("inject") or rec.get("inject") or {"type": "header", "name": "Authorization", "prefix": "Bearer "}})
-                    plat.log.append({"op": "oauth_login", "recipe": req["recipe"], "id": cid})
+                    plat.log.append({"op": "oauth_login", "recipe": req["recipe"], "id": cid, "console_url": req.get("console_url")})
                     return self._json(200, {"handle": rec["handle"], "created": created})
                 if p == "/v1/http":
                     env = json.loads(base64.urlsafe_b64decode(self.headers["X-Plugin-Request"] + "=="))

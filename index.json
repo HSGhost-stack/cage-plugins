@@ -730,7 +730,10 @@
               "https://claude.ai/*",
               "https://console.anthropic.com/*",
               "https://accounts.google.com/*",
-              "https://platform.claude.com/*"
+              "https://platform.claude.com/*",
+              "https://platform.openai.com/*",
+              "https://fal.ai/*",
+              "https://replicate.com/*"
             ]
           }
         ],
@@ -795,8 +798,8 @@
       "runtime": "python3",
       "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/capability-mesh/icon.svg",
       "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/capability-mesh-0.1.0.tar.gz",
-      "sha256": "51cc8c1aeaa3a37b77bf1d992dc44eda9e44941266b014e6fda5046527dd0cf3",
-      "bytes": 151913
+      "sha256": "216cb927d7f1ac8c88056494f929e244544be4dcfdd7d85771f831b83d83adb8",
+      "bytes": 153054
     },
     {
       "name": "chrome-devtools",

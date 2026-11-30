@@ -168,8 +168,10 @@ function credList(creds) {
       badge(c.state),
       h("button", { onclick: () => editCred(c, null) }, t("common.edit")),
       h("button", { class: "danger", onclick: async () => {
-        if (await confirm(t("common.delete"), t("common.confirmDelete", { name: c.label || c.id }), t("common.delete"), true)) {
+        const remind = c.revoke_reminder ? "\n\n" + t("revoke.reminder") + (c.console_url ? "\n" + c.console_url : "") : "";
+        if (await confirm(t("common.delete"), t("common.confirmDelete", { name: c.label || c.id }) + remind, t("common.delete"), true)) {
           await guard(() => panel("credentials.delete", { id: c.id }));
+          if (c.revoke_reminder && c.console_url && await confirm(t("revoke.open"), t("revoke.reminder") + "\n" + c.console_url, t("revoke.open"))) openUrl(c.console_url);
           go("creds");
         }
       } }, t("common.delete"))));
@@ -288,8 +290,16 @@ function renderSecret(box, cred, platform) {
       const v = input.value;
       input.value = "";
       if (!v) return;
+      const replaced = !!(cred.secret_set || (cred.secret && cred.secret.set));
       const r = await guard(() => panel("credentials.set_secret", { id: cred.id, value: v }));
-      if (r && r.ok) { notify(t("common.saved")); renderSecret(box, { ...cred, secret_set: true }, platform); }
+      if (r && r.ok) {
+        notify(t("common.saved"));
+        renderSecret(box, { ...cred, secret_set: true }, platform);
+        if (replaced && cred.revoke_reminder) {
+          box.append(h("p", { class: "small err" }, t("revoke.reminder"),
+            cred.console_url ? h("button", { class: "small", onclick: () => openUrl(cred.console_url) }, t("revoke.open")) : null));
+        }
+      }
     } }, t("creds.secret.localBtn")), h("small", { class: "muted" }, t("creds.secret.localHint")));
   }
 }

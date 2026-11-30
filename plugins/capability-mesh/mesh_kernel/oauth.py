@@ -264,6 +264,14 @@ def check_recipes(recipes: list[dict[str, Any]]) -> list[str]:
         q = {k.strip().lower() for k, _ in parse_qsl(urlsplit(str(r.get("authorizeUrl") or "")).query, keep_blank_values=True)}
         if q & PROTOCOL_PARAMS:
             errs.append(f"{r.get('id')}: authorizeUrl may not carry {sorted(q & PROTOCOL_PARAMS)} in its query")
+        if r.get("console_url"):
+            from .errors import MeshError as _ME
+            from .util import console_url_ok
+
+            try:
+                console_url_ok(r["console_url"])
+            except _ME as exc:
+                errs.append(f"{r.get('id')}: {exc}")
         for h in r.get("api_hosts") or []:
             if not isinstance(h, str) or not h or "/" in h or " " in h:
                 errs.append(f"{r.get('id')}: bad api host {h!r}")

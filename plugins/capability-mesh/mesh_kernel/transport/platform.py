@@ -391,8 +391,11 @@ class PlatformTransport(Transport):
             "message": "Secrets are entered in the host's own key window, not passed through the plugin.",
         }
 
-    def secret_request(self, credential: Credential, auth: AuthSpec | None, hosts: list[str], hint: str = "") -> dict[str, Any]:
+    def secret_request(self, credential: Credential, auth: AuthSpec | None, hosts: list[str], hint: str = "",
+                       console_url: str = "") -> dict[str, Any]:
         body: dict[str, Any] = {"id": credential.id, "label": (credential.label or credential.id)[:80]}
+        if console_url:
+            body["console_url"] = console_url  # where the user revokes it at the vendor
         if hint:
             body["hint"] = hint[:300]
         existing = self._remote(credential)
@@ -409,13 +412,15 @@ class PlatformTransport(Transport):
         return {"ok": True, **(res or {})}
 
     def oauth_login(self, credential: Credential, recipe: str, hosts: list[str], inject: dict[str, str] | None = None,
-                    inline_recipe: dict[str, Any] | None = None) -> dict[str, Any]:
+                    inline_recipe: dict[str, Any] | None = None, console_url: str = "") -> dict[str, Any]:
         """Contract §4.9: sign-in, token exchange and refresh all on the host. With the
         ``extra_hosts`` feature a recipe the manifest does not carry is sent inline."""
         body: dict[str, Any] = {"recipe": recipe, "id": credential.id, "label": (credential.label or credential.id)[:80]}
         if inline_recipe is not None:
             body[INLINE_RECIPE_FIELD] = inline_recipe
             body["recipe"] = inline_recipe["id"]  # must equal inline_recipe.id
+        if console_url:
+            body["console_url"] = console_url
         existing = self._remote(credential)
         if not existing:
             body["hosts"] = hosts[:16]

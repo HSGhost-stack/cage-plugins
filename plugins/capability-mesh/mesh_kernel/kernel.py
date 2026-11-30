@@ -680,6 +680,10 @@ class MeshKernel:
         existing = self.credentials.find(str(data.get("id") or ""))
         merged = existing.public() if existing else {}
         merged.update({k: v for k, v in data.items() if k not in ("secret", "secret_set", "secret_ref")})
+        if (merged.get("extra") or {}).get("console_url"):
+            from .util import console_url_ok
+
+            merged["extra"]["console_url"] = console_url_ok(merged["extra"]["console_url"])
         if existing:
             merged["secret_ref"] = existing.secret_ref
             merged["secret_set"] = existing.secret_set
@@ -730,6 +734,25 @@ class MeshKernel:
             "(no extra_hosts). Use this vendor in standalone mode, or update the host app or the plugin."
         )
 
+    def console_url_for(self, cred: Credential) -> str:
+        """Where the user manages (rotates, revokes) this credential's key at the vendor:
+        the credential's own setting, else the vendor preset's, else the sign-in recipe's."""
+        from .util import console_url_ok
+
+        cands = [(cred.extra or {}).get("console_url")]
+        a = self._builtin.get(cred.adapter)
+        if cred.kind == "subscription" and isinstance(a, CliAgentAdapter):
+            cands.append((self.oauth_recipe_for(a.cli_name) or {}).get("console_url"))
+        cands += [p.get("console_url") for p in self.catalog.presets if p.get("adapter") == cred.adapter and p.get("kind") == cred.kind]
+        cands += [p.get("console_url") for p in self.catalog.presets if p.get("adapter") == cred.adapter]
+        for c in cands:
+            if c:
+                try:
+                    return console_url_ok(c)
+                except MeshError:
+                    continue
+        return ""
+
     def set_secret(self, cred_id: str, value: str) -> dict[str, Any]:
         cred = self.credentials.get(cred_id)
         res = self.transport.secret_put(cred, value)
@@ -744,7 +767,7 @@ class MeshKernel:
         plan = self.host_plan(hosts)
         if not plan["allowed"]:
             raise self._ceiling_refusal(plan["outside"])
-        res = self.transport.secret_request(cred, a.auth(cred), hosts, hint)
+        res = self.transport.secret_request(cred, a.auth(cred), hosts, hint, console_url=self.console_url_for(cred))
         if res.get("ok") and res.get("handle"):
             self.credentials.mark_secret(cred_id, True)
         return res
@@ -761,13 +784,22 @@ class MeshKernel:
                 "outside_ceiling": plan["outside"], "extra_hosts": plan["extra_hosts"], "allowed": plan["allowed"]}
 
     def delete_credential(self, cred_id: str) -> dict[str, Any]:
+        """Forget a credential: the platform's record or the local secret, and its own HOME
+        (where an official client kept its login). Returns where to revoke it at the vendor."""
+        import shutil
+
         cred = self.credentials.get(cred_id)
+        console = self.console_url_for(cred)
         try:
             self.transport.forget_credential(cred)
         except MeshError:
             pass
+        home = self.clis.home_of(cred)
+        if home.is_dir() and home.resolve().is_relative_to(self.clis.homes_root.resolve()):
+            shutil.rmtree(home, ignore_errors=True)
         self.credentials.delete(cred_id)
-        return {"ok": True}
+        return {"ok": True, "console_url": console,
+                "revoke_reminder": cred.kind == "subscription" and cred.mode in ("release", "official_client")}
 
     def list_credentials(self, with_secret_status: bool = True) -> list[dict[str, Any]]:
         out = []
@@ -782,6 +814,9 @@ class MeshKernel:
                     d["secret"] = {"error": str(exc)}
             d["usage"] = self.quota.usage(c.id)
             d["token_visible"] = c.token_visible
+            d["console_url"] = self.console_url_for(c)
+            # standalone: the platform cannot remind the user, so the panel does when this is deleted or replaced
+            d["revoke_reminder"] = self.transport.name == "standalone" and c.kind == "subscription" and c.mode in ("release", "official_client")
             a = self._builtin.get(c.adapter)
             if isinstance(a, CliAgentAdapter):
                 d["cli"] = a.cli_name
@@ -945,7 +980,8 @@ class MeshKernel:
 
             def run() -> None:
                 try:
-                    self.transport.oauth_login(cred, recipe["id"], api_hosts, inline_recipe=inline)  # type: ignore[attr-defined]
+                    self.transport.oauth_login(cred, recipe["id"], api_hosts, inline_recipe=inline,  # type: ignore[attr-defined]
+                                               console_url=self.console_url_for(cred))
                     self.credentials.mark_secret(cred_id, True)
                     rec["state"] = "done"
                 except MeshError as exc:
