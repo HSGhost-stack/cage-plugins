@@ -47,7 +47,7 @@ from ..errors import (
     TransportError,
 )
 from .base import AuthSpec, CliLaunch, EgressStatus, HttpRequest, HttpResponse, Transport
-from .sender import Outgoing, Sender, urllib_send
+from .sender import relay, Outgoing, Sender, urllib_send
 from ..util import child_env
 
 PLATFORM_HOST = "platform.invalid"
@@ -296,6 +296,8 @@ class PlatformTransport(Transport):
                     self._locked = True
                 raise err
             self._locked = False
+            if req.sink is not None and req.stream_to is None and 200 <= resp.status < 300:
+                return relay(resp, resp.status, headers, req.sink, req.max_bytes, req.url)  # already redacted by the host
             if req.stream_to is not None and 200 <= resp.status < 300:
                 target = Path(req.stream_to)
                 target.parent.mkdir(parents=True, exist_ok=True)

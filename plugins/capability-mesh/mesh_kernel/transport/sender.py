@@ -43,6 +43,7 @@ class Outgoing:
     max_bytes: int = 512 * 1024 * 1024
     #: follow redirects (only key-less requests do; auth headers are dropped on the way)
     follow_redirects: bool = False
+    sink: Any = None
 
 
 Sender = Callable[[Outgoing, "threading.Event | None"], HttpResponse]
@@ -144,6 +145,52 @@ def _build_opener(cancel: threading.Event | None, proxy: str | None, loopback: b
     return urllib.request.build_opener(*handlers), _abort
 
 
+def relay(resp: Any, status: int, headers: dict[str, str], sink: Any, max_bytes: int, url: str) -> HttpResponse:
+    """Pass a 2xx answer to ``sink`` piece by piece as it arrives (SSE included), keeping a
+    copy for usage accounting."""
+    read = getattr(resp, "read1", None) or resp.read
+    sink.head(status, headers)
+    body = bytearray()
+    while True:
+        chunk = read(1 << 16)
+        if not chunk:
+            break
+        body += chunk
+        if len(body) > max_bytes:
+            raise TransportError(f"response exceeds {max_bytes} bytes", retryable=False)
+        sink.write(chunk)
+    end = getattr(sink, "end", None)
+    if end is not None:
+        end()
+    return HttpResponse(status, headers, bytes(body), url, streamed=True)
+
+
+class RedactingSink:
+    """A sink that replaces a secret before it is relayed, holding back only a tail that
+    could still become the secret (as the platform does)."""
+
+    def __init__(self, inner: Any, secret: str) -> None:
+        self.inner, self.secret, self.buf = inner, secret.encode(), b""
+
+    def head(self, status: int, headers: dict[str, str]) -> None:
+        self.inner.head(status, headers)
+
+    def write(self, data: bytes) -> None:
+        self.buf = (self.buf + data).replace(self.secret, b"[redacted]")
+        keep = len(self.secret) - 1
+        if len(self.buf) > keep:
+            out, self.buf = (self.buf[:-keep], self.buf[-keep:]) if keep else (self.buf, b"")
+            self.inner.write(out)
+
+    def end(self) -> None:
+        if self.buf:
+            self.inner.write(self.buf.replace(self.secret, b"[redacted]"))
+            self.buf = b""
+        end = getattr(self.inner, "end", None)
+        if end is not None:
+            end()
+
+
 def urllib_send(out: Outgoing, cancel: threading.Event | None = None) -> HttpResponse:
     host = urlparse(out.url).hostname or ""
     opener, abort = _build_opener(cancel, out.proxy, is_loopback(host), out.follow_redirects)
@@ -166,6 +213,8 @@ def urllib_send(out: Outgoing, cancel: threading.Event | None = None) -> HttpRes
             status = exc.code
         headers = {k.lower(): v for k, v in (resp.headers.items() if resp.headers else [])}
         try:
+            if out.sink is not None and out.stream_to is None and 200 <= status < 300:
+                return relay(resp, status, headers, out.sink, out.max_bytes, out.url)
             if out.stream_to is not None and 200 <= status < 300:
                 total = 0
                 tmp = Path(str(out.stream_to) + ".part")

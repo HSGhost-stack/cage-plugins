@@ -24,6 +24,7 @@ back continues it.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -194,7 +195,7 @@ class CliAgentAdapter(Adapter):
                 gw_dir = Path(self.clis.state) / "gw" / os.urandom(8).hex()
                 prefix_path, gw_key, sock = self.gateway.open_unix(up, base, auth, gw_dir, **session_kw)
                 try:
-                    forwarder, port = self._start_forwarder(ctx, sock)
+                    forwarder, port = self._start_forwarder(ctx, sock, hashlib.sha256(gw_key.encode()).hexdigest())
                 except Exception:
                     self.gateway.close_session(gw_key)
                     raise
@@ -244,12 +245,18 @@ class CliAgentAdapter(Adapter):
                            "forwarder": forwarder}
         return {"proc": key, "mode": mode}
 
-    def _start_forwarder(self, ctx: CallContext, sock: str) -> tuple[subprocess.Popen[bytes], int]:
-        """bin/mesh-tcp-unix under the credential's netns prefix; returns it and its port."""
+    def _start_forwarder(self, ctx: CallContext, sock: str, key_hash: str) -> tuple[subprocess.Popen[bytes], int]:
+        """bin/mesh-tcp-unix under the credential's netns prefix; returns it and its port.
+        Its stdin carries the SHA-256 of the job's gateway key (first line), then stays open."""
         helper = Path(__file__).resolve().parents[2] / "bin" / "mesh-tcp-unix"
         launch = ctx.transport.prepare_cli(ctx.credential, [sys.executable, str(helper), sock], child_env(), None)
         proc = subprocess.Popen(launch.argv, env=launch.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.DEVNULL, start_new_session=True)
+        try:
+            proc.stdin.write(key_hash.encode("ascii") + b"\n")  # type: ignore[union-attr]
+            proc.stdin.flush()  # type: ignore[union-attr]
+        except OSError:
+            pass
         line = [b""]
         t = threading.Thread(target=lambda: line.__setitem__(0, proc.stdout.readline()), daemon=True)  # type: ignore[union-attr]
         t.start()

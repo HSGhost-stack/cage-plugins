@@ -2,19 +2,39 @@
 """TCP -> Unix forwarder for CLI agents inside a credential's network namespace.
 
 Started by Mesh under the same netns prefix as the CLI, so both share the
-namespace's own loopback. It listens on 127.0.0.1:<free port>, prints the port
-on its first line, and pipes bytes to the job's gateway socket (argv[1]). It is
-a pure byte pipe: the gateway behind it checks the key, framing, limits, model
-and spend. It holds no secret. It exits when its stdin closes (Mesh went away)
-and is otherwise stopped with the job's process group.
+namespace's own loopback. It listens on 127.0.0.1:<free port> (one forwarder,
+one port, per job), prints the port on its first line, and pipes bytes to the
+job's gateway socket (argv[1]).
+
+Mesh writes the SHA-256 of the job's gateway key as the first line of stdin (a
+hash, not the key). Each connection must send its request head within
+AUTH_SECONDS and carry that key (Authorization: Bearer, x-api-key,
+x-goog-api-key, api-key or ?key=); otherwise it gets a 401 and is closed. So
+other processes in the namespace cannot hold the job's connection slots.
+Authenticated connections may stay quiet up to IDLE_SECONDS, longer than the
+gateway's own upstream timeout, so a slow answer is never cut off here while
+the vendor still bills it. The gateway behind still checks the key, framing,
+limits, model and spend. The forwarder exits when its stdin closes.
 """
+import hashlib
+import hmac
 import os
 import socket
 import sys
 import threading
+import time
+from urllib.parse import parse_qsl, urlsplit
 
-MAX_CONNECTIONS = 32
-IDLE_SECONDS = 120
+MAX_PENDING = 512  # connections that have not shown the key yet (each closed after AUTH_SECONDS)
+MAX_AUTHED = 256
+AUTH_SECONDS = 5
+GATEWAY_UPSTREAM_SECONDS = 900  # LocalGateway's upstream timeout
+IDLE_SECONDS = GATEWAY_UPSTREAM_SECONDS + 120
+MAX_HEAD = 64 * 1024
+
+_DENY_BODY = b'{"error":{"type":"authentication_error","message":"unknown or expired gateway key"}}'
+DENY = (b"HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n"
+        % len(_DENY_BODY)) + _DENY_BODY
 
 
 def pipe(src, dst):
@@ -34,12 +54,59 @@ def pipe(src, dst):
                 pass
 
 
-def serve(client, path, slots):
+def key_of(head):
+    """The gateway key a request head carries, or ""."""
     try:
+        lines = head.decode("latin-1").split("\r\n")
+        target = lines[0].split(" ")[1]
+    except (IndexError, UnicodeDecodeError):
+        return ""
+    for line in lines[1:]:
+        name, _, value = line.partition(":")
+        name, value = name.strip().lower(), value.strip()
+        if name == "authorization" and value.lower().startswith("bearer "):
+            return value[7:].strip()
+        if name in ("x-api-key", "x-goog-api-key", "api-key") and value:
+            return value
+    return next((v for k, v in parse_qsl(urlsplit(target).query) if k == "key"), "")
+
+
+def read_head(client):
+    buf = b""
+    end = time.monotonic() + AUTH_SECONDS
+    while b"\r\n\r\n" not in buf:
+        left = end - time.monotonic()
+        if left <= 0 or len(buf) > MAX_HEAD:
+            return None
+        client.settimeout(left)
+        data = client.recv(65536)
+        if not data:
+            return None
+        buf += data
+    return buf
+
+
+def serve(client, path, want, pending, authed):
+    authed_slot = False
+    try:
+        try:
+            head = read_head(client)
+        finally:
+            pending.release()
+        if head is None:
+            return
+        got = hashlib.sha256(key_of(head).encode()).hexdigest()
+        if not want or not hmac.compare_digest(got, want):
+            client.sendall(DENY)
+            return
+        if not authed.acquire(blocking=False):
+            return
+        authed_slot = True
         upstream = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         upstream.settimeout(IDLE_SECONDS)
         client.settimeout(IDLE_SECONDS)
         upstream.connect(path)
+        upstream.sendall(head)
         t = threading.Thread(target=pipe, args=(upstream, client), daemon=True)
         t.start()
         pipe(client, upstream)
@@ -49,25 +116,31 @@ def serve(client, path, slots):
         pass
     finally:
         client.close()
-        slots.release()
+        if authed_slot:
+            authed.release()
 
 
 def main():
     path = sys.argv[1] if len(sys.argv) > 1 else ""
     if not path.startswith("/") or not os.path.exists(path):
         sys.exit(2)
+    want = sys.stdin.readline().strip().lower()
+    if len(want) != 64:
+        sys.exit(2)
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.bind(("127.0.0.1", 0))
-    srv.listen(16)
+    srv.listen(64)
     print(srv.getsockname()[1], flush=True)
     threading.Thread(target=lambda: (sys.stdin.read(), os._exit(0)), daemon=True).start()
-    slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
+    pending = threading.BoundedSemaphore(MAX_PENDING)
+    authed = threading.BoundedSemaphore(MAX_AUTHED)
     while True:
         client, _ = srv.accept()
-        if not slots.acquire(blocking=False):
+        if not pending.acquire(blocking=False):
             client.close()
             continue
-        threading.Thread(target=serve, args=(client, path, slots), daemon=True).start()
+        threading.Thread(target=serve, args=(client, path, want, pending, authed), daemon=True).start()
 
 
-main()
+if __name__ == "__main__":
+    main()

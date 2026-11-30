@@ -23,7 +23,7 @@ from ..credentials import Credential
 from ..errors import EgressUnavailable, HostNotAllowed, InvalidRequest, SecretMissing
 from ..util import child_env, redact
 from .base import CliLaunch, EgressStatus, HttpRequest, HttpResponse, Transport
-from .sender import Outgoing, Sender, urllib_send
+from .sender import RedactingSink, Outgoing, Sender, urllib_send
 from .secretstore import SecretBackend, describe_backend, select_backend
 
 
@@ -159,6 +159,7 @@ class StandaloneTransport(Transport):
             stream_to=req.stream_to,
             max_bytes=req.max_bytes,
             follow_redirects=req.auth is None,
+            sink=(RedactingSink(req.sink, secret) if (secret and req.sink is not None) else req.sink),
         )
         resp = self.sender(out, cancel)
         if secret and resp.body and secret.encode() in resp.body:

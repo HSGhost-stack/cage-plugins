@@ -265,5 +265,131 @@ class Item9NoLeakOnSetupFailure(unittest.TestCase):
         self.assertEqual(k.gateway.active(), 0, "the gateway session did not outlive the failure")
 
 
+SECRET = "sk-ant-stream-test-0123456789"
+
+
+def _slow_upstream(pause=1.0):
+    """A local vendor that streams SSE: one event, a pause, then the rest (echoing the
+    secret split across two writes)."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class U(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *a):
+            pass
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+
+            def chunk(b):
+                self.wfile.write(b"%x\r\n" % len(b) + b + b"\r\n")
+                self.wfile.flush()
+
+            chunk(b'data: {"type":"message_start","message":{"usage":{"input_tokens":7}}}\n\n')
+            import time as _t
+            _t.sleep(pause)
+            half = len(SECRET) // 2
+            chunk(b"data: {\"echo\":\"" + SECRET[:half].encode())
+            chunk(SECRET[half:].encode() + b'"}\n\n')
+            chunk(b'data: {"type":"message_delta","usage":{"output_tokens":9}}\n\n')
+            self.wfile.write(b"0\r\n\r\n")
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), U)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+
+class Item2Streaming(unittest.TestCase):
+    def test_sse_arrives_as_produced_and_redacted(self):
+        import http.client
+        import time as _t
+        from mesh_kernel.credentials import Credential
+        from mesh_kernel.gateway import LocalGateway
+        from mesh_kernel.transport import StandaloneTransport
+        from mesh_kernel.transport.secretstore import MemoryBackend
+        from mesh_kernel.transport.sender import urllib_send
+
+        up = _slow_upstream(1.0)
+        self.addCleanup(up.shutdown)
+        port = up.server_address[1]
+        t = StandaloneTransport(Path(tempfile.mkdtemp()), MemoryBackend(), urllib_send)
+        cred = Credential(id="ak", adapter="anthropic", secret_ref="mesh/ak", hosts=[f"127.0.0.1:{port}"])
+        t.secret_put(cred, SECRET)
+        gw = LocalGateway(t)
+        self.addCleanup(gw.close)
+        url, key = gw.open(cred, f"http://127.0.0.1:{port}", _auth(), allowed_models={"claude-x"}, protocol="anthropic",
+                           pricer=lambda m, i, o: (i + o) / 1e6)
+        c = http.client.HTTPConnection("127.0.0.1", gw.port, timeout=10)
+        start = _t.monotonic()
+        c.request("POST", _path(url) + "/v1/messages", body=b'{"model":"claude-x","stream":true}',
+                  headers={"x-api-key": key, "Content-Type": "application/json", "Accept-Encoding": "gzip"})
+        r = c.getresponse()
+        self.assertEqual(r.status, 200)
+        first = r.read1(65536)
+        self.assertIn(b"message_start", first)
+        self.assertLess(_t.monotonic() - start, 0.8, "the first event is relayed before the upstream finishes")
+        rest = r.read()
+        c.close()
+        self.assertGreaterEqual(_t.monotonic() - start, 0.9)
+        self.assertNotIn(SECRET.encode(), first + rest, "a secret split across writes is still redacted")
+        self.assertIn(b"[redacted]", rest)
+        u = gw.close_session(key)
+        self.assertEqual((u["input_tokens"], u["output_tokens"]), (7, 9), "usage read from the relayed copy")
+
+    def test_forwarder_outlasts_the_gateway_upstream_timeout(self):
+        import re as _re
+        from helpers import PLUGIN
+        from mesh_kernel.gateway import UPSTREAM_TIMEOUT
+
+        src = (PLUGIN / "bin/mesh-tcp-unix").read_text()
+        up = int(_re.search(r"^GATEWAY_UPSTREAM_SECONDS = (\d+)", src, _re.M).group(1))
+        self.assertEqual(up, UPSTREAM_TIMEOUT, "the forwarder knows the gateway's timeout")
+        self.assertIn("IDLE_SECONDS = GATEWAY_UPSTREAM_SECONDS + 120", src)
+
+
+class Item8ForwarderKeyCheck(unittest.TestCase):
+    def setUp(self):
+        import hashlib
+        import subprocess
+        import sys
+        from helpers import PLUGIN
+
+        self.gw, cred, self.sender = gateway([MSG_ROUTE] * 4)
+        self.addCleanup(self.gw.close)
+        d = Path(tempfile.mkdtemp()) / "gw" / "f1"
+        self.prefix, self.key, sock = self.gw.open_unix(cred, "https://api.anthropic.com", _auth(), d, allowed_models={"claude-x"},
+                                                        protocol="anthropic")
+        self.proc = subprocess.Popen([sys.executable, str(PLUGIN / "bin/mesh-tcp-unix"), sock], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.addCleanup(self.proc.kill)
+        self.proc.stdin.write(hashlib.sha256(self.key.encode()).hexdigest().encode() + b"\n")
+        self.proc.stdin.flush()
+        self.port = int(self.proc.stdout.readline())
+
+    def _req(self, key):
+        return _post(self.port, self.prefix + "/v1/messages", key, b'{"model":"claude-x"}')[0]
+
+    def test_wrong_key_is_refused_by_the_forwarder(self):
+        self.assertEqual(self._req("mesh-wrong"), 401)
+        self.assertEqual(len(self.sender.calls), 0)
+        self.assertEqual(self._req(self.key), 200)
+
+    def test_idle_connections_cannot_lock_the_job_out(self):
+        import socket
+        import time as _t
+
+        idle = [socket.create_connection(("127.0.0.1", self.port)) for _ in range(40)]
+        self.addCleanup(lambda: [x.close() for x in idle])
+        self.assertEqual(self._req(self.key), 200, "the job's own request still gets through")
+        _t.sleep(6)
+        idle[0].settimeout(2)
+        self.assertEqual(idle[0].recv(10), b"", "an unauthenticated connection is closed after 5 s")
+
+
 if __name__ == "__main__":
     unittest.main()

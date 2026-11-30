@@ -60,6 +60,10 @@ class HttpRequest:
     #: stream the response body to this file instead of memory
     stream_to: Path | None = None
     max_bytes: int = 512 * 1024 * 1024
+    #: relay a 2xx answer as it arrives: ``sink.head(status, headers)`` once, then
+    #: ``sink.write(chunk)`` per piece, ``sink.end()`` at the end. Other answers (and
+    #: transports that cannot stream) return whole, with the sink untouched.
+    sink: Any = None
 
     @staticmethod
     def json_body(method: str, url: str, obj: Any, headers: dict[str, str] | None = None, **kw: Any) -> "HttpRequest":
@@ -75,6 +79,7 @@ class HttpResponse:
     body: bytes = b""
     url: str = ""
     path: Path | None = None  # set when streamed to disk
+    streamed: bool = False  # the body was also relayed to the request's sink
 
     @property
     def ok(self) -> bool:

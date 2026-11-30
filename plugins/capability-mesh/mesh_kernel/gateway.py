@@ -14,7 +14,8 @@ pointed here instead of at the vendor. The gateway:
     host vault in platform mode), never in the CLI process;
   * drops whatever auth headers the CLI sent.
 
-Responses are buffered, then returned (streaming responses still arrive whole).
+2xx answers are relayed as they arrive (SSE included, chunked to the CLI), with a
+copy kept for usage accounting; other answers are returned whole.
 """
 
 from __future__ import annotations
@@ -41,6 +42,38 @@ from .util import MAX_OUT_TOKENS, cost_number, finite_usd
 
 HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailers", "transfer-encoding", "upgrade", "content-length", "host"}
 CLIENT_AUTH = {"authorization", "x-api-key", "x-goog-api-key", "api-key"}
+#: not forwarded upstream: answers must come back as plain bytes (redaction, usage)
+NOT_FORWARDED = {"accept-encoding", "range", "if-range"}
+UPSTREAM_TIMEOUT = 900.0
+
+
+class _Relay:
+    """Writes an upstream answer to the CLI as it arrives, in HTTP/1.1 chunks."""
+
+    def __init__(self, h: BaseHTTPRequestHandler) -> None:
+        self.h, self.started = h, False
+
+    def head(self, status: int, headers: dict[str, str]) -> None:
+        h = self.h
+        h.close_connection = True
+        h.send_response(status)
+        for k, v in headers.items():
+            if k.lower() not in HOP and k.lower() not in ("set-cookie", "content-encoding"):
+                h.send_header(k, v)
+        h.send_header("Transfer-Encoding", "chunked")
+        h.send_header("Connection", "close")
+        h.end_headers()
+        h.wfile.flush()
+        self.started = True
+
+    def write(self, data: bytes) -> None:
+        if data:
+            self.h.wfile.write(b"%x\r\n" % len(data) + data + b"\r\n")
+            self.h.wfile.flush()
+
+    def end(self) -> None:
+        self.h.wfile.write(b"0\r\n\r\n")
+        self.h.wfile.flush()
 
 
 class _UnixHTTPServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
@@ -273,14 +306,22 @@ class LocalGateway:
             sess.reserved += est
         q = [(k, v) for k, v in query if k != "key"]
         url = sess.upstream + rest + (("?" + urlencode(q)) if q else "")
-        headers = {k: v for k, v in h.headers.items() if k.lower() not in HOP and k.lower() not in CLIENT_AUTH}
+        headers = {k: v for k, v in h.headers.items() if k.lower() not in HOP and k.lower() not in CLIENT_AUTH and k.lower() not in NOT_FORWARDED}
         headers.update(sess.extra_headers)
+        relay = _Relay(h)
         try:
-            resp = self.transport.request(HttpRequest(h.command, url, headers, body, 900.0, auth=sess.auth), sess.credential)
+            resp = self.transport.request(HttpRequest(h.command, url, headers, body, UPSTREAM_TIMEOUT, auth=sess.auth, sink=relay),
+                                          sess.credential)
         except MeshError as exc:
             with sess.lock:
                 sess.reserved -= est
-            self._reply(h, 502, ('{"error":{"type":"gateway_error","code":"%s","message":%s}}' % (exc.code, _json_str(str(exc)))).encode())
+                if relay.started:
+                    # cut off mid-answer (the CLI went away, or the stream broke): the vendor may
+                    # have billed it, so the estimate is booked
+                    sess.requests += 1
+                    sess.cost += est
+            if not relay.started:
+                self._reply(h, 502, ('{"error":{"type":"gateway_error","code":"%s","message":%s}}' % (exc.code, _json_str(str(exc)))).encode())
             return
         tin, tout = usage_of(resp.body)
         cr, cw = cache_usage_of(resp.body)
@@ -310,6 +351,8 @@ class LocalGateway:
                 reason = sess.guard(sess.cost + sess.reserved)
                 if reason:
                     sess.stopped = reason  # the next request is refused; the job is stopped
+        if relay.started:
+            return  # already relayed piece by piece
         out = {k: v for k, v in resp.headers.items() if k.lower() not in HOP and k.lower() != "set-cookie"}
         self._reply(h, resp.status, resp.body, out)
 
