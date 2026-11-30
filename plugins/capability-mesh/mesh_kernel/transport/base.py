@@ -175,5 +175,12 @@ class Transport(ABC):
         cwd: str | None = None,
     ) -> CliLaunch: ...
 
+    def open_browser(self, credential: Credential, url: str) -> dict[str, Any]:
+        """Open a sign-in page in the platform's environment browser, inside the
+        credential's network namespace with its own profile. Standalone: not offered."""
+        from ..errors import NotSupported
+
+        raise NotSupported("no environment browser on this transport")
+
     def describe(self) -> dict[str, Any]:
         return {"name": self.name}

@@ -1,0 +1,76 @@
+"""CLI sign-ins and the environment browser: the BROWSER helper holds no token,
+URLs go through Mesh, only the vendor's sign-in hosts are opened."""
+
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+from helpers import standalone_kernel
+
+
+def script(path: Path, body: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("#!/usr/bin/env python3\n" + body)
+    path.chmod(0o755)
+    return path
+
+
+def wait_for(fn, timeout=10.0):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        v = fn()
+        if v:
+            return v
+        time.sleep(0.05)
+    return fn()
+
+
+FAKE_LOGIN = """
+import json, os, subprocess, sys
+json.dump({k: v for k, v in os.environ.items()}, open(os.environ["HOME"] + "/login-env.json", "w"))
+subprocess.run([os.environ["BROWSER"], "https://auth.openai.com/oauth/authorize?client_id=x"])
+subprocess.run(["xdg-open", "https://evil.example/steal"])
+print("args=" + " ".join(sys.argv[1:]), flush=True)
+"""
+
+
+class HelperTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp())
+        self.fake = script(self.tmp / "bin/codex", FAKE_LOGIN)
+
+    def test_helper_spools_urls_and_mesh_checks_hosts(self) -> None:
+        os.environ["PLUGIN_PLATFORM_TOKEN"] = "f" * 64
+        self.addCleanup(os.environ.pop, "PLUGIN_PLATFORM_TOKEN", None)
+        k, _ = standalone_kernel([], real_home=self.tmp / "home")
+        k.put_credential({"id": "cx", "adapter": "codex_cli", "kind": "subscription", "mode": "official_client", "extra": {"bin": str(self.fake)}})
+        v = k.cli_login("cx")
+        v = wait_for(lambda: (lambda x: x if x["done"] and len(x["opened"]) == 2 else None)(k.clis.login_view(v["session"])))
+        self.assertEqual(v["urls"], ["https://auth.openai.com/oauth/authorize?client_id=x", "https://evil.example/steal"])
+        self.assertEqual(v["opened"][0], {"url": v["urls"][0], "opened": False, "where": "panel"}, "standalone: shown in the panel")
+        self.assertIn("not one of", v["opened"][1]["error"], "only the vendor's sign-in hosts")
+        self.assertIn("args=login --device-auth", "\n".join(v["lines"]), "no environment browser: device-code login")
+        env = json.loads((k.state_dir / "homes/cx/login-env.json").read_text())
+        self.assertNotIn("PLUGIN_PLATFORM_TOKEN", env, "the CLI never sees the platform token")
+        self.assertTrue(env["BROWSER"].endswith("bin/mesh-open-url"))
+        self.assertFalse(any("TOKEN" in k2 for k2 in env), sorted(env))
+        self.assertFalse((k.state_dir / "homes/cx/.mesh-login").exists() and any((k.state_dir / "homes/cx/.mesh-login").iterdir()),
+                         "the sign-in folder is removed afterwards")
+
+    def test_panel_button_refuses_foreign_hosts(self) -> None:
+        k, _ = standalone_kernel([], real_home=self.tmp / "home")
+        k.put_credential({"id": "cl", "adapter": "claude_cli", "kind": "subscription", "mode": "official_client"})
+        self.assertEqual(k.open_signin_url("cl", "https://claude.ai/oauth/authorize?x=1"), {"opened": False, "where": "panel"})
+        with self.assertRaises(Exception):
+            k.open_signin_url("cl", "https://evil.example/")
+        with self.assertRaises(Exception):
+            k.open_signin_url("cl", "http://claude.ai/")
+
+
+if __name__ == "__main__":
+    unittest.main()

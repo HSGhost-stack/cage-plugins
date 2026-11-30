@@ -306,10 +306,19 @@ function renderSubscription(box, cred, platform) {
     const links = h("div", { class: "inline" });
     const input = h("input", { placeholder: t("sub.loginInput") });
     let session = null, tick = null;
+    const envBrowser = !!(S.status && S.status.env_browser);
     const draw = (v) => {
       out.textContent = (v.lines || []).join("\n");
       links.textContent = "";
-      for (const u of v.urls || []) links.append(h("button", { class: "small", onclick: () => openUrl(u) }, `${t("sub.open")} ${new URL(u).host}`));
+      if (v.warning) links.append(h("p", { class: "small err" }, v.warning));
+      const opened = new Set((v.opened || []).filter((o) => o.opened).map((o) => o.url));
+      for (const u of v.urls || []) {
+        const host = new URL(u).host;
+        if (opened.has(u)) { links.append(h("span", { class: "tag" }, t("sub.openedEnv", { h: host }))); continue; }
+        links.append(envBrowser
+          ? h("button", { class: "small", onclick: () => guard(() => panel("cli.login_open", { id: cred.id, url: u })) }, `${t("sub.openEnv")} ${host}`)
+          : h("button", { class: "small", onclick: () => openUrl(u) }, `${t("sub.open")} ${host}`));
+      }
       for (const c of v.codes || []) links.append(h("span", { class: "tag" }, c));
       if (v.done) clearInterval(tick);
     };

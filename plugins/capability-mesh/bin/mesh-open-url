@@ -1,0 +1,22 @@
+#!/usr/bin/env python3
+"""BROWSER / xdg-open stand-in for CLI sign-ins started by Mesh.
+
+It holds no token and talks to nothing: it appends the URL to the spool file
+named in MESH_OPEN_SPOOL (inside the sign-in's own folder) and exits. Mesh,
+outside the CLI, reads the spool, checks the URL against the vendor's sign-in
+hosts and asks the platform to open it in the environment browser inside the
+credential's network namespace (or shows it in the panel).
+"""
+import json
+import os
+import sys
+import time
+
+spool = os.environ.get("MESH_OPEN_SPOOL", "")
+urls = [a for a in sys.argv[1:] if a.startswith(("https://", "http://"))]
+if not spool or not urls:
+    sys.exit(1)
+with open(spool, "a", encoding="utf-8") as f:
+    for u in urls:
+        f.write(json.dumps({"url": u[:4096], "at": time.time()}) + "\n")
+sys.exit(0)

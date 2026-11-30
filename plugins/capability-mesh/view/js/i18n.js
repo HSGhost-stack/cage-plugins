@@ -52,6 +52,7 @@ const zh = {
   "price.unknown": "价格未知", "common.unknown": "未知", "spend.timezone": "时区", "spend.pending": "进行中任务预留",
   "routes.allowWrite": "允许编程智能体写入工作区（默认只读）",
   "state.hosts_not_supported": "主机不在插件声明范围内",
+  "sub.openEnv": "在环境浏览器中打开", "sub.openedEnv": "已在环境浏览器中打开：{h}",
   "hosts.outsideApprove": "以下主机不在插件声明范围内，需要你在宿主窗口中批准：{h}",
   "hosts.outsideBlocked": "以下主机不在插件声明范围内，当前宿主应用无法批准额外主机：{h}。请在独立模式下使用此厂商，或更新宿主应用/插件。",
 };
@@ -109,6 +110,7 @@ const en = {
   "price.unknown": "price unknown", "common.unknown": "unknown", "spend.timezone": "Timezone", "spend.pending": "Reserved by running jobs",
   "routes.allowWrite": "Let code agents write to the workspace (read-only by default)",
   "state.hosts_not_supported": "Hosts outside the plugin's declared hosts",
+  "sub.openEnv": "Open in the environment browser", "sub.openedEnv": "Opened in the environment browser: {h}",
   "hosts.outsideApprove": "These hosts are outside the plugin's declared hosts; you approve them in the host's window: {h}",
   "hosts.outsideBlocked": "These hosts are outside the plugin's declared hosts and the host app cannot approve extra hosts: {h}. Use this vendor in standalone mode, or update the host app or the plugin.",
 };

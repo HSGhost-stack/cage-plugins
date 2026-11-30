@@ -96,17 +96,61 @@ def safe_extract(data: bytes, dest: Path) -> None:
             os.chmod(target, 0o755 if m.mode & 0o111 else 0o644)
 
 
+HELPER = Path(__file__).resolve().parent.parent / "bin" / "mesh-open-url"
+OPENER_NAMES = ("xdg-open", "open", "sensible-browser", "www-browser", "x-www-browser")
+
+
 class LoginSession:
-    def __init__(self, proc: subprocess.Popen[bytes], cleanup) -> None:
+    def __init__(self, proc: subprocess.Popen[bytes], cleanup, spool: Path | None = None, on_open=None, warning: str = "") -> None:
         self.id = new_id("l")
         self.proc = proc
         self.lines: list[str] = []
         self.urls: list[str] = []
         self.codes: list[str] = []
+        self.opened: list[dict[str, Any]] = []
+        self.warning = warning
         self.started = time.time()
         self.cleanup = cleanup
+        self.spool = spool
+        self.on_open = on_open
         self._lock = threading.Lock()
+        self._spool_thread = threading.Thread(target=self._watch_spool, daemon=True) if spool is not None else None
+        if self._spool_thread is not None:
+            self._spool_thread.start()
         threading.Thread(target=self._pump, daemon=True).start()
+
+    def _watch_spool(self) -> None:
+        """URLs the CLI asked its 'browser' to open (see bin/mesh-open-url)."""
+        assert self.spool is not None
+        pos = 0
+        while True:
+            done = self.proc.poll() is not None
+            try:
+                with open(self.spool, encoding="utf-8") as f:
+                    f.seek(pos)
+                    chunk = f.read()
+                    pos = f.tell()
+            except FileNotFoundError:
+                chunk = ""
+            for line in chunk.splitlines():
+                try:
+                    url = str(json.loads(line).get("url") or "")
+                except ValueError:
+                    continue
+                with self._lock:
+                    if url and url not in self.urls:
+                        self.urls.append(url)
+                res = {"url": url, "opened": False, "where": "panel"}
+                if self.on_open and url:
+                    try:
+                        res = {"url": url, **self.on_open(url)}
+                    except Exception as exc:  # shown in the panel
+                        res = {"url": url, "opened": False, "where": "panel", "error": str(exc)}
+                with self._lock:
+                    self.opened.append(res)
+            if done:
+                return
+            time.sleep(0.2)
 
     def _pump(self) -> None:
         assert self.proc.stdout is not None
@@ -121,6 +165,8 @@ class LoginSession:
                     if c not in self.codes:
                         self.codes.append(c)
         self.proc.wait()
+        if self._spool_thread is not None:
+            self._spool_thread.join(timeout=5)  # read the last URLs before the folder goes
         try:
             self.cleanup()
         except Exception:
@@ -129,7 +175,8 @@ class LoginSession:
     def view(self) -> dict[str, Any]:
         with self._lock:
             rc = self.proc.poll()
-            return {"session": self.id, "done": rc is not None, "exit_code": rc, "lines": list(self.lines[-60:]), "urls": list(self.urls), "codes": list(self.codes)}
+            return {"session": self.id, "done": rc is not None, "exit_code": rc, "lines": list(self.lines[-60:]), "urls": list(self.urls),
+                    "codes": list(self.codes), "opened": list(self.opened), "warning": self.warning}
 
 
 class CliManager:
@@ -418,19 +465,45 @@ class CliManager:
         return True
 
     # ---- official-client login ----
-    def login_start(self, name: str, cred: Credential, register_search: bool) -> dict[str, Any]:
+    def login_start(self, name: str, cred: Credential, register_search: bool, on_open=None, env_browser: bool = False,
+                    warning: str = "") -> dict[str, Any]:
+        """Run the CLI's own login in the credential's HOME (and netns). Its browser
+        is replaced by bin/mesh-open-url, which only writes the URL to this
+        session's spool; ``on_open`` decides what happens to it."""
         s = self.spec(name)
         login = s.get("login") or {}
         if not login.get("argv"):
             raise NotSupported(f"{s.get('title', name)}: {login.get('interactive_note') or 'no login command'}")
+        home = self.home_of(cred)
         env = child_env(self.prepare_home(name, cred, register_search))
         env["NO_COLOR"] = "1"
-        argv = self.argv_for(name, cred) + list(login["argv"])
-        launch = self.transport.prepare_cli(cred, argv, env, str(self.home_of(cred)))
+        ldir = home / ".mesh-login" / new_id("s")
+        shim = ldir / "bin"
+        shim.mkdir(parents=True, exist_ok=True)
+        for n in OPENER_NAMES:
+            link = shim / n
+            if not link.exists():
+                link.symlink_to(HELPER)
+        spool = ldir / "open.spool"
+        env.update(BROWSER=str(HELPER), MESH_OPEN_SPOOL=str(spool), PATH=f"{shim}:{env.get('PATH', '/usr/bin:/bin')}")
+        args = login.get("argv_browser") if env_browser and login.get("argv_browser") else login["argv"]
+        argv = self.argv_for(name, cred) + list(args)
+        launch = self.transport.prepare_cli(cred, argv, env, str(home))
         proc = subprocess.Popen(launch.argv, env=launch.env, cwd=launch.cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        sess = LoginSession(proc, launch.cleanup)
+
+        def cleanup() -> None:
+            launch.cleanup()
+            shutil.rmtree(ldir, ignore_errors=True)
+
+        sess = LoginSession(proc, cleanup, spool, on_open, warning)
         self._logins[sess.id] = sess
         return sess.view()
+
+    def session_of(self, sid: str) -> LoginSession:
+        sess = self._logins.get(sid)
+        if sess is None:
+            raise NotFound("login session not found")
+        return sess
 
     def login_view(self, sid: str) -> dict[str, Any]:
         sess = self._logins.get(sid)

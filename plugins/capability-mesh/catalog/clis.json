@@ -73,9 +73,16 @@
           "login",
           "--device-auth"
         ],
+        "argv_browser": [
+          "login"
+        ],
         "status": [
           "login",
           "status"
+        ],
+        "open_hosts": [
+          "auth.openai.com",
+          "chatgpt.com"
         ]
       },
       "gateway": {
@@ -172,6 +179,11 @@
         "status": [
           "auth",
           "status"
+        ],
+        "open_hosts": [
+          "claude.ai",
+          "console.anthropic.com",
+          "platform.claude.com"
         ]
       },
       "gateway": {
@@ -248,7 +260,10 @@
       "login": {
         "argv": [],
         "status": null,
-        "interactive_note": "the CLI signs in on its first interactive start"
+        "interactive_note": "the CLI signs in on its first interactive start",
+        "open_hosts": [
+          "accounts.google.com"
+        ]
       },
       "gateway": {
         "protocol": "gemini",

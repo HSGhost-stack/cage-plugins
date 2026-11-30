@@ -737,7 +737,37 @@ class MeshKernel:
         cred = self.credentials.get(cred_id)
         if cred.kind != "subscription" or cred.mode != "official_client":
             raise InvalidRequest("the CLI's own login is for official-client credentials")
-        return self.clis.login_start(self._cli_of(cred), cred, self.transport.name == "platform")
+        name = self._cli_of(cred)
+        env_browser = self.env_browser()
+        warning = ""
+        if self.transport.name == "platform" and not env_browser and (cred.egress or {}).get("mode") == "node":
+            warning = ("this host app has no environment browser: the sign-in page opens in your own browser and will not go "
+                       "through this credential's node")
+        return self.clis.login_start(name, cred, self.transport.name == "platform",
+                                     on_open=lambda url: self.open_signin_url(cred.id, url), env_browser=env_browser, warning=warning)
+
+    def env_browser(self) -> bool:
+        has = getattr(self.transport, "has", None)
+        return bool(self.transport.name == "platform" and has and has("browser"))
+
+    def open_signin_url(self, cred_id: str, url: str) -> dict[str, Any]:
+        """A sign-in URL from a CLI login (its BROWSER helper, or the panel's button):
+        only the vendor's own sign-in hosts; opened in the environment browser inside the
+        credential's namespace when the platform has one, else left to the panel."""
+        from urllib.parse import urlparse
+
+        from .transport.standalone import host_matches
+
+        cred = self.credentials.get(cred_id)
+        spec = self.clis.spec(self._cli_of(cred))
+        hosts = list((spec.get("login") or {}).get("open_hosts") or [])
+        p = urlparse(url)
+        if p.scheme != "https" or not host_matches(p.hostname or "", hosts):
+            raise InvalidRequest(f"{p.hostname!r} is not one of {spec.get('title')}'s sign-in hosts {hosts}")
+        if not self.env_browser():
+            return {"opened": False, "where": "panel"}
+        self.transport.open_browser(cred, url)
+        return {"opened": True, "where": "environment browser"}
 
     def cli_login_status(self, cred_id: str) -> dict[str, Any]:
         cred = self.credentials.get(cred_id)
@@ -849,6 +879,7 @@ class MeshKernel:
             "plugin": PLUGIN_NAME,
             "version": VERSION,
             "transport": self.transport.describe(),
+            "env_browser": self.env_browser(),
             "catalog": {k: v for k, v in self.catalog.active.items()},
             "credentials": len(self.credentials.list()),
             "groups": len(self.routes.list()),

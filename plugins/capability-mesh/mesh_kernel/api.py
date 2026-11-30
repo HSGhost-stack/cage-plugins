@@ -218,6 +218,7 @@ PANEL: dict[str, Callable[[MeshKernel, dict[str, Any]], Any]] = {
     "cli.login_input": lambda k, p: k.clis.login_input(str(p["session"]), str(p.get("text") or "")),
     "cli.login_cancel": lambda k, p: k.clis.login_cancel(str(p["session"])),
     "cli.login_status": lambda k, p: k.cli_login_status(str(p["id"])),
+    "cli.login_open": lambda k, p: k.open_signin_url(str(p["id"]), str(p["url"])),
     "credentials.oauth_start": lambda k, p: k.oauth_start(str(p["id"])),
     "credentials.oauth_status": lambda k, p: k.oauth_status(str(p["flow"])),
     # routing
