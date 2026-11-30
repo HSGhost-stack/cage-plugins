@@ -347,19 +347,16 @@ class OAuthTests(unittest.TestCase):
         self.assertEqual(plat.vault["sub-3"]["hosts"], ["chatgpt.com"])
         self.assertTrue(k.transport.secret_status(k.credentials.get("sub-3"))["set"])
 
-    def test_manifest_mirrors_catalog_recipes(self) -> None:
-        recipes = json.loads((PLUGIN / "catalog/oauth.json").read_text())["recipes"]
+    def test_shipped_manifest_recipes_are_valid(self) -> None:
+        recipes = {r["id"]: r for r in json.loads((PLUGIN / "catalog/oauth.json").read_text())["recipes"]}
         manifest = json.loads((PLUGIN / "plugin.json").read_text())
-        self.assertEqual(manifest["contributes"]["platform"]["oauth"], manifest_recipes(recipes))
-        self.assertEqual(check_recipes(recipes), [])
-        hosts = manifest["contributes"]["platform"]["secrets"]["hosts"]
-        for r in recipes:
-            self.assertTrue(all(h in hosts for h in r.get("api_hosts") or []), r["id"])
+        shipped = manifest["contributes"]["platform"].get("oauth") or []
+        self.assertEqual(check_recipes(shipped), [])
+        self.assertTrue(all(r["id"] in recipes for r in shipped), "the manifest only mirrors recipes the catalog has")
         urls = manifest["contributes"]["views"][0]["openUrls"]
-        for r in recipes:
+        for r in recipes.values():
             host = urllib.parse.urlsplit(r["authorizeUrl"]).hostname
             self.assertIn(f"https://{host}/*", urls)
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -26,9 +26,12 @@ class _UnixServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 
 
 class FakePlatform:
-    def __init__(self, upstream, features=("secrets", "inject", "release", "nodes", "egress", "netns", "events")) -> None:
+    def __init__(self, upstream, features=("secrets", "inject", "release", "nodes", "egress", "netns", "events"), ceiling=None) -> None:
         self.upstream = upstream
         self.features = list(features)
+        #: the manifest's platform.secrets.hosts; None = not enforced
+        self.ceiling = ceiling
+        self.outside_approved: list[str] = []
         self.vault: dict[str, dict[str, Any]] = {}  # id -> credential record (+ "value")
         self.pending_values: dict[str, str] = {}  # what "the user" types into the window
         self.nodes = {"node-tokyo": {"id": "node-tokyo", "name": "Tokyo 2", "region": "JP", "online": True, "environment": False}}
@@ -123,6 +126,8 @@ class FakePlatform:
                 if p == "/v1/secrets/request":
                     req = json.loads(body)
                     cid = req["id"]
+                    if not plat.check_ceiling(req.get("hosts") or []):
+                        return self._err(403, "host_not_allowed")
                     value = plat.pending_values.get(cid)
                     if value is None:
                         return self._err(409, "user_cancelled")
@@ -131,9 +136,19 @@ class FakePlatform:
                     rec.update({"kind": "secret", "value": value, "hosts": req.get("hosts") or rec.get("hosts"), "inject": req.get("inject") or rec.get("inject"), "label": req.get("label", "")})
                     return self._json(200, {"handle": rec["handle"], "created": created})
                 if p == "/v1/oauth/login":
+                    from mesh_kernel.transport.platform import INLINE_RECIPE_FIELD
+
                     req = json.loads(body)
                     cid = req["id"]
                     token = plat.pending_values.get(cid)  # what the host's sign-in would obtain
+                    if not plat.check_ceiling(req.get("hosts") or []):
+                        return self._err(403, "host_not_allowed")
+                    inline = req.get(INLINE_RECIPE_FIELD)
+                    if inline is not None:
+                        if "extra_hosts" not in plat.features:
+                            return self._err(400, "bad_request")
+                        plat.log.append({"op": "inline_recipe", "recipe": inline})
+                        plat.oauth_recipes.add(inline["id"])
                     if token is None or req.get("recipe") not in plat.oauth_recipes:
                         return self._err(404 if token else 409, "not_found" if token else "user_cancelled")
                     created = cid not in plat.vault
@@ -199,6 +214,15 @@ class FakePlatform:
         self.server = _UnixServer(self.socket, H)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
+
+    def check_ceiling(self, hosts: list[str]) -> bool:
+        if self.ceiling is None:
+            return True
+        outside = [h for h in hosts if not any(h == c or (c.startswith("*.") and h.endswith(c[1:]) and h != c[2:]) for c in self.ceiling)]
+        if outside and "extra_hosts" not in self.features:
+            return False
+        self.outside_approved += outside  # the user approved them in the host's window ("不在插件声明范围内")
+        return True
 
     @staticmethod
     def public(rec: dict[str, Any] | None) -> dict[str, Any]:

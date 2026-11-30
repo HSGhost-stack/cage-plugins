@@ -256,9 +256,19 @@ function renderSecret(box, cred, platform) {
   const set = cred.secret_set || (cred.secret && cred.secret.set);
   box.append(h("div", { class: "lbl" }, `${t("creds.secret")}: ${set ? t("creds.secret.set") + (cred.secret && cred.secret.masked ? " " + cred.secret.masked : "") : t("creds.secret.unset")}`));
   if (platform) {
+    const note = h("p", { class: "small" });
+    box.append(note);
+    panel("credentials.secret_spec", { id: cred.id }).then((spec) => {
+      const out = (spec.outside_ceiling || []).join(", ");
+      if (!out) return;
+      note.className = spec.allowed ? "small muted" : "small err";
+      note.textContent = t(spec.allowed ? "hosts.outsideApprove" : "hosts.outsideBlocked", { h: out });
+      if (!spec.allowed) for (const b of box.querySelectorAll("button")) b.disabled = true;
+    }).catch(() => {});
     box.append(h("button", { onclick: async () => {
       const spec = await guard(() => panel("credentials.secret_spec", { id: cred.id }));
       if (!spec) return;
+      if (!spec.allowed) { notify(t("hosts.outsideBlocked", { h: spec.outside_ceiling.join(", ") }), "error"); return; }
       try {
         const r = await request("ui/requestSecret", { id: spec.id, label: spec.label, hosts: spec.hosts, inject: spec.inject });
         await panel("credentials.secret_registered", { id: cred.id, handle: r.handle });

@@ -63,6 +63,25 @@ MEDIA_CAPABILITIES = ("image.generate", "image.edit", "video.generate", "3d.gene
 TEXT_CAPABILITIES = ("chat", "vision", "code", "audio.transcribe")
 
 
+def host_covered(host: str, ceiling: list[str]) -> bool:
+    """Whether a host pattern (exact or *.domain) lies inside the manifest's host ceiling."""
+    h = host.lower().split(":")[0]
+    for p in ceiling:
+        p = str(p).lower().split(":")[0]
+        if p == h:
+            return True
+        if p.startswith("*.") and h.endswith(p[1:]) and h != p[2:]:
+            return True
+    return False
+
+
+def load_manifest_platform(plugin_root: Path) -> dict[str, Any]:
+    try:
+        return (json.loads((plugin_root / "plugin.json").read_text(encoding="utf-8")).get("contributes") or {}).get("platform") or {}
+    except (OSError, ValueError):
+        return {}
+
+
 class RouteUnsuitable(FailoverError):
     """This member cannot serve the call (disabled, wrong capability, unapproved host)."""
 
@@ -134,6 +153,11 @@ class MeshKernel:
             if isinstance(a, CliAgentAdapter):
                 a.clis, a.gateway, a.kernel = self.clis, self.gateway, self
         self._signins: dict[str, dict[str, Any]] = {}
+        platform_decl = load_manifest_platform(Path(__file__).resolve().parent.parent)
+        #: hosts the manifest declares for secrets (the platform's ceiling without extra_hosts)
+        self.host_ceiling: list[str] = list((platform_decl.get("secrets") or {}).get("hosts") or [])
+        #: OAuth recipes that ship in the manifest (by id); anything else goes inline
+        self.manifest_recipes: dict[str, dict[str, Any]] = {r["id"]: r for r in platform_decl.get("oauth") or [] if isinstance(r, dict) and r.get("id")}
         self.jobs = JobStore(self, self.state_dir, poll_scale=poll_scale)
         self._lock = threading.RLock()
         for c in self.credentials.list():  # fill host lists of credentials saved before they existed
@@ -600,6 +624,27 @@ class MeshKernel:
             hosts += list(recipe.get("api_hosts") or [])
         return sorted(set(hosts))
 
+    # ---- the platform's host ceiling ----
+    def platform_extra_hosts(self) -> bool:
+        has = getattr(self.transport, "has", None)
+        return bool(has and has("extra_hosts"))
+
+    def host_plan(self, hosts: list[str]) -> dict[str, Any]:
+        """Which hosts lie outside the manifest ceiling, and whether the platform can still take them
+        (user-approved in the host's window when it offers extra_hosts)."""
+        if self.transport.name != "platform":
+            return {"outside": [], "extra_hosts": False, "allowed": True}
+        outside = [h for h in hosts if not host_covered(h, self.host_ceiling)]
+        extra = self.platform_extra_hosts() if outside else False
+        return {"outside": outside, "extra_hosts": extra, "allowed": not outside or extra}
+
+    @staticmethod
+    def _ceiling_refusal(outside: list[str]) -> NotSupported:
+        return NotSupported(
+            f"hosts {outside} are outside the hosts this plugin version declares, and the host app cannot approve extra hosts "
+            "(no extra_hosts). Use this vendor in standalone mode, or update the host app or the plugin."
+        )
+
     def set_secret(self, cred_id: str, value: str) -> dict[str, Any]:
         cred = self.credentials.get(cred_id)
         res = self.transport.secret_put(cred, value)
@@ -610,7 +655,11 @@ class MeshKernel:
     def request_secret(self, cred_id: str, hint: str = "") -> dict[str, Any]:
         cred = self.credentials.get(cred_id)
         a = self.adapter(cred.adapter)
-        res = self.transport.secret_request(cred, a.auth(cred), a.hosts(cred), hint)
+        hosts = cred.hosts or a.hosts(cred)
+        plan = self.host_plan(hosts)
+        if not plan["allowed"]:
+            raise self._ceiling_refusal(plan["outside"])
+        res = self.transport.secret_request(cred, a.auth(cred), hosts, hint)
         if res.get("ok") and res.get("handle"):
             self.credentials.mark_secret(cred_id, True)
         return res
@@ -621,7 +670,10 @@ class MeshKernel:
 
         cred = self.credentials.get(cred_id)
         a = self.adapter(cred.adapter)
-        return {"id": cred.id, "label": cred.label or cred.id, "hosts": a.hosts(cred), "inject": auth_to_inject(a.auth(cred))}
+        hosts = cred.hosts or a.hosts(cred)
+        plan = self.host_plan(hosts)
+        return {"id": cred.id, "label": cred.label or cred.id, "hosts": hosts, "inject": auth_to_inject(a.auth(cred)),
+                "outside_ceiling": plan["outside"], "extra_hosts": plan["extra_hosts"], "allowed": plan["allowed"]}
 
     def delete_credential(self, cred_id: str) -> dict[str, Any]:
         cred = self.credentials.get(cred_id)
@@ -660,6 +712,9 @@ class MeshKernel:
                 d["state"], d["state_detail"] = "quota_exhausted", why
             elif not eg.available:
                 d["state"], d["state_detail"] = ("node_pending" if "approv" in eg.detail else "egress_unavailable"), eg.detail
+            elif c.needs_secret and not d.get("secret_set") and not self.host_plan(c.hosts)["allowed"]:
+                d["state"] = "hosts_not_supported"
+                d["state_detail"] = "hosts outside this plugin version's declared hosts; the host app cannot approve extra hosts: " + ", ".join(self.host_plan(c.hosts)["outside"])
             elif c.needs_secret and not d.get("secret_set"):
                 d["state"] = "secret_missing"
             else:
@@ -696,13 +751,27 @@ class MeshKernel:
         if not recipe:
             raise NotSupported("this vendor has no sign-in recipe; use official-client mode")
         if self.transport.name == "platform":
+            from .oauth import manifest_recipes
+
+            api_hosts = list(recipe.get("api_hosts") or [])
+            plan = self.host_plan(api_hosts)
+            wanted = manifest_recipes([recipe])[0]
+            inline = None if self.manifest_recipes.get(recipe["id"]) == wanted else wanted
+            if inline is not None and not self.platform_extra_hosts():
+                raise NotSupported(
+                    f"sign-in recipe {recipe['id']!r} is not the one this plugin version ships, and the host app cannot take "
+                    "recipes inline (no extra_hosts). Update the host app or the plugin, or sign in in standalone mode."
+                )
+            if not plan["allowed"]:
+                raise self._ceiling_refusal(plan["outside"])
             sid = new_id("o")
-            rec: dict[str, Any] = {"state": "waiting", "credential": cred_id, "recipe": recipe["id"]}
+            rec: dict[str, Any] = {"state": "waiting", "credential": cred_id, "recipe": recipe["id"], "inline": inline is not None,
+                                   "outside_ceiling": plan["outside"]}
             self._signins[sid] = rec
 
             def run() -> None:
                 try:
-                    self.transport.oauth_login(cred, recipe["id"], list(recipe.get("api_hosts") or []))  # type: ignore[attr-defined]
+                    self.transport.oauth_login(cred, recipe["id"], api_hosts, inline_recipe=inline)  # type: ignore[attr-defined]
                     self.credentials.mark_secret(cred_id, True)
                     rec["state"] = "done"
                 except MeshError as exc:

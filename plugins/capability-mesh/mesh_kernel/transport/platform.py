@@ -51,6 +51,8 @@ from .sender import Outgoing, Sender, urllib_send
 from ..util import child_env
 
 PLATFORM_HOST = "platform.invalid"
+#: request field for a recipe sent inline to /v1/oauth/login (extra_hosts feature)
+INLINE_RECIPE_FIELD = "recipe_inline"
 
 
 class PlatformError(MeshError):
@@ -405,9 +407,13 @@ class PlatformTransport(Transport):
         res = self.client.call("POST", "/v1/secrets/request", body, timeout=11 * 60)
         return {"ok": True, **(res or {})}
 
-    def oauth_login(self, credential: Credential, recipe: str, hosts: list[str], inject: dict[str, str] | None = None) -> dict[str, Any]:
-        """Contract §4.9: sign-in, token exchange and refresh all on the host."""
+    def oauth_login(self, credential: Credential, recipe: str, hosts: list[str], inject: dict[str, str] | None = None,
+                    inline_recipe: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Contract §4.9: sign-in, token exchange and refresh all on the host. With the
+        ``extra_hosts`` feature a recipe the manifest does not carry is sent inline."""
         body: dict[str, Any] = {"recipe": recipe, "id": credential.id, "label": (credential.label or credential.id)[:80]}
+        if inline_recipe is not None:
+            body[INLINE_RECIPE_FIELD] = inline_recipe
         existing = self._remote(credential)
         if not existing:
             body["hosts"] = hosts[:16]
