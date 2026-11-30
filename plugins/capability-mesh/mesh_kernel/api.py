@@ -24,7 +24,7 @@ from .util import guess_mime
 
 PREVIEW_MAX_BYTES = 25 * 1024 * 1024
 #: media played in the page is fetched in chunks (each tool result stays small)
-MEDIA_MAX_BYTES = 512 * 1024 * 1024
+MEDIA_MAX_BYTES = 100 * 1024 * 1024
 MEDIA_CHUNK_BYTES = 2 * 1024 * 1024
 
 _CAPS = sorted(CONTRACTS)
@@ -168,8 +168,14 @@ def _overview(k: MeshKernel, p: dict[str, Any]) -> Any:
     return caps
 
 
-def _job_file(k: MeshKernel, p: dict[str, Any]) -> tuple[dict[str, Any], Path]:
-    """A file this job produced (never any other path)."""
+def _job_file(k: MeshKernel, p: dict[str, Any]) -> tuple[dict[str, Any], int]:
+    """An open descriptor of a file this job produced, and its entry. The path may hold no
+    symlink below the project folder, the file itself is opened with O_NOFOLLOW, and it
+    must still be the very file written (device, inode, size and mtime recorded then), so
+    an agent that swaps an output for a link or another file gets nothing."""
+    import os
+    import stat as _stat
+
     rec = k.jobs.get(str(p["job_id"]))
     want = str(p.get("path") or "")
     entry = next((f for f in rec.get("files") or [] if f["path"] == want), None)
@@ -177,32 +183,54 @@ def _job_file(k: MeshKernel, p: dict[str, Any]) -> tuple[dict[str, Any], Path]:
         raise InvalidRequest("only files produced by this job can be previewed")
     req = k.jobs._load(rec["job_id"]).rec["request"]
     project = Path(req["project_dir"]) if req.get("project_dir") else None
-    return entry, (Path(want) if Path(want).is_absolute() or project is None else project / want)
+    path = Path(want) if Path(want).is_absolute() or project is None else project / want
+    if project is not None and not Path(want).is_absolute():
+        real_project = os.path.realpath(project)
+        if os.path.realpath(path) != os.path.join(real_project, want) or not os.path.realpath(path).startswith(real_project + os.sep):
+            raise InvalidRequest("this output was moved or replaced by a link; open it from the project folder")
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0))
+    except OSError:
+        raise InvalidRequest("this output was moved or replaced; open it from the project folder") from None
+    st = os.fstat(fd)
+    same = _stat.S_ISREG(st.st_mode) and st.st_size == entry.get("bytes", st.st_size)
+    if "ino" in entry:
+        same = same and (st.st_ino, st.st_dev, st.st_mtime_ns) == (entry["ino"], entry["dev"], entry["mtime_ns"])
+    if not same:
+        os.close(fd)
+        raise InvalidRequest("this output changed since the job wrote it; open it from the project folder")
+    return entry, fd
 
 
 def _preview_chunk(k: MeshKernel, p: dict[str, Any]) -> Any:
     """One piece of a job's media file for in-page playback: {mime, bytes, offset, length, b64, done}."""
-    entry, path = _job_file(k, p)
-    size = path.stat().st_size
-    if size > MEDIA_MAX_BYTES:
-        return {"path": entry["path"], "too_large": True, "bytes": size}
-    offset = max(0, int(p.get("offset") or 0))
-    length = min(MEDIA_CHUNK_BYTES, max(1, int(p.get("length") or MEDIA_CHUNK_BYTES)))
-    with path.open("rb") as f:
+    import os
+
+    entry, fd = _job_file(k, p)
+    with os.fdopen(fd, "rb") as f:
+        size = os.fstat(f.fileno()).st_size
+        if size > MEDIA_MAX_BYTES:
+            return {"path": entry["path"], "too_large": True, "bytes": size}
+        offset = max(0, int(p.get("offset") or 0))
+        length = min(MEDIA_CHUNK_BYTES, max(1, int(p.get("length") or MEDIA_CHUNK_BYTES)))
         f.seek(offset)
         data = f.read(length)
-    return {"path": entry["path"], "mime": entry.get("mime") or guess_mime(path.name), "bytes": size, "offset": offset,
+    return {"path": entry["path"], "mime": entry.get("mime") or guess_mime(entry["path"]), "bytes": size, "offset": offset,
             "length": len(data), "b64": base64.b64encode(data).decode("ascii"), "done": offset + len(data) >= size}
 
 
 def _preview(k: MeshKernel, p: dict[str, Any]) -> Any:
-    entry, path = _job_file(k, p)
+    import os
+
+    entry, fd = _job_file(k, p)
     want = entry["path"]
-    size = path.stat().st_size
-    if size > PREVIEW_MAX_BYTES:
-        return {"path": want, "too_large": True, "bytes": size}
-    mime = entry.get("mime") or guess_mime(path.name)
-    return {"path": want, "mime": mime, "bytes": size, "data_url": f"data:{mime};base64,{base64.b64encode(path.read_bytes()).decode('ascii')}"}
+    with os.fdopen(fd, "rb") as f:
+        size = os.fstat(f.fileno()).st_size
+        if size > PREVIEW_MAX_BYTES:
+            return {"path": want, "too_large": True, "bytes": size}
+        raw = f.read(PREVIEW_MAX_BYTES + 1)
+    mime = entry.get("mime") or guess_mime(want)
+    return {"path": want, "mime": mime, "bytes": size, "data_url": f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}"}
 
 
 def _secret_registered(k: MeshKernel, p: dict[str, Any]) -> Any:

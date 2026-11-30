@@ -290,11 +290,11 @@ def checked_url(url: str, hosts: list[str], local_ports: "set[int] | tuple[int, 
     from .transport.standalone import host_matches
 
     u = str(url or "")
-    if not u or len(u) > 8192 or any(c == "\\" or c.isspace() or ord(c) < 32 or ord(c) == 127 for c in u):
-        raise InvalidRequest("URL has backslashes, spaces or control characters")
+    if not u or len(u) > 8192 or any(c == "\\" or c.isspace() or not c.isprintable() or ord(c) < 32 or ord(c) == 127 for c in u):
+        raise InvalidRequest("URL has backslashes, spaces, invisible or control characters")
     p = urlsplit(u)
-    if "@" in p.netloc or p.username is not None or p.password is not None:
-        raise InvalidRequest("URL may not carry a user name or password")
+    if "@" in p.netloc or "%" in p.netloc or not p.netloc.isascii() or p.username is not None or p.password is not None:
+        raise InvalidRequest("URL may not carry a user name or password, or an encoded host")
     host = (p.hostname or "").lower()
     try:
         port = p.port

@@ -221,14 +221,31 @@ class LoginSession:
         return out
 
     def listening(self, port: int) -> bool | None:
-        """Is something in this login's process tree listening on loopback ``port``? Read from
-        /proc/<pid>/net/tcp*, which shows each process's own network namespace. None when
-        /proc is not available (the check is then skipped)."""
+        """Does a process of this login's own tree hold a socket listening on loopback
+        ``port``? /proc/<pid>/net/tcp* lists the whole network namespace, so each LISTEN row's
+        socket inode must be one of the tree's own open sockets (/proc/<pid>/fd). None when
+        that cannot be read (the check is then skipped rather than trusted)."""
+        import os
+
         if not Path("/proc/self/net/tcp").exists():
             return None
+        inodes: set[str] = set()
+        tree = self.process_tree()
+        for pid in tree:
+            try:
+                fds = os.listdir(f"/proc/{pid}/fd")
+            except OSError:
+                return None
+            for fd in fds:
+                try:
+                    link = os.readlink(f"/proc/{pid}/fd/{fd}")
+                except OSError:
+                    continue
+                if link.startswith("socket:["):
+                    inodes.add(link[8:-1])
         want = f"{port:04X}"
         loop4 = ("0100007F", "00000000")
-        for pid in self.process_tree():
+        for pid in tree:
             for name in ("tcp", "tcp6"):
                 try:
                     rows = Path(f"/proc/{pid}/net/{name}").read_text().splitlines()[1:]
@@ -236,9 +253,9 @@ class LoginSession:
                     continue
                 for row in rows:
                     cols = row.split()
-                    if len(cols) > 3 and cols[3] == "0A":  # LISTEN
+                    if len(cols) > 9 and cols[3] == "0A":  # LISTEN
                         addr, _, p = cols[1].partition(":")
-                        if p == want and (name == "tcp6" or addr in loop4):
+                        if p == want and (name == "tcp6" or addr in loop4) and cols[9] in inodes:
                             return True
         return False
 

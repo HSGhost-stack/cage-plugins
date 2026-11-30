@@ -391,5 +391,155 @@ class Item8ForwarderKeyCheck(unittest.TestCase):
         self.assertEqual(idle[0].recv(10), b"", "an unauthenticated connection is closed after 5 s")
 
 
+class Item6CallbackLearning(unittest.TestCase):
+    def setUp(self):
+        self.k, _ = standalone_kernel([], real_home=Path(tempfile.mkdtemp()))
+        self.k.put_credential({"id": "cx", "adapter": "codex_cli", "kind": "subscription", "mode": "official_client"})
+
+    def test_only_the_logins_authorize_url_teaches_the_callback(self):
+        import urllib.parse
+        from types import SimpleNamespace
+
+        q = lambda u: urllib.parse.quote(u, safe="")  # noqa: E731
+        sess = SimpleNamespace(callbacks={}, callback_learned=False, listening=lambda port: True)
+        # a help page and another page with a redirect_uri do not use up the learning
+        self.k.check_signin_url("cx", "https://auth.openai.com/help", sess)
+        self.k.check_signin_url("cx", "https://chatgpt.com/x?redirect_uri=" + q("http://localhost:2222/auth/callback"), sess)
+        self.assertEqual((sess.callbacks, sess.callback_learned), ({}, False))
+        self.k.check_signin_url("cx", "https://auth.openai.com/oauth/authorize?redirect_uri=" + q("http://localhost:1455/auth/callback"), sess)
+        self.assertEqual((sess.callbacks, sess.callback_learned), ({1455: "/auth/callback"}, True))
+
+    def test_listener_must_be_the_logins_own_socket(self):
+        import socket
+        import subprocess
+        from types import SimpleNamespace
+        from mesh_kernel.clis import LoginSession
+
+        other = socket.socket()
+        other.bind(("127.0.0.1", 0))
+        other.listen(1)
+        self.addCleanup(other.close)
+        proc = subprocess.Popen(["sleep", "5"])
+        self.addCleanup(proc.kill)
+        fake = SimpleNamespace(proc=proc)
+        fake.process_tree = lambda: LoginSession.process_tree(fake)
+        self.assertFalse(LoginSession.listening(fake, other.getsockname()[1]),
+                         "a port held by a process outside the login's tree does not count")
+        mine = SimpleNamespace(proc=SimpleNamespace(pid=__import__("os").getpid()))
+        mine.process_tree = lambda: [mine.proc.pid]
+        self.assertTrue(LoginSession.listening(mine, other.getsockname()[1]), "the tree's own listening socket counts")
+
+
+class Item7PreviewIntegrity(unittest.TestCase):
+    def setUp(self):
+        from helpers import add_fal, fal_rodin_routes, standalone_kernel as sk
+
+        self.tmp = Path(tempfile.mkdtemp())
+        self.k, _ = sk(fal_rodin_routes(), project=self.tmp)
+        add_fal(self.k)
+        self.k.set_spend_guard(enabled=False)
+        jid = self.k.submit_job("3d.generate", {"prompt": "a crate"})["job_id"]
+        self.done = self.k.job_status(jid, wait_seconds=30)
+        self.assertEqual(self.done["status"], "succeeded", self.done)
+        self.jid = jid
+        self.rel = self.done["files"][0]["path"]
+
+    def _preview(self):
+        from mesh_kernel.api import PANEL
+
+        return PANEL["jobs.preview"](self.k, {"job_id": self.jid, "path": self.rel})
+
+    def test_reads_the_recorded_file(self):
+        self.assertIn("data_url", self._preview())
+
+    def test_symlink_swap_is_refused(self):
+        import os
+
+        secret = self.tmp.parent / ("outside-" + os.urandom(4).hex())
+        secret.write_text("private key material")
+        target = self.tmp / self.rel
+        target.unlink()
+        os.symlink(secret, target)
+        with self.assertRaises(InvalidRequest):
+            self._preview()
+
+    def test_replaced_file_is_refused(self):
+        target = self.tmp / self.rel
+        target.unlink()
+        target.write_bytes(b"something else")
+        with self.assertRaises(InvalidRequest):
+            self._preview()
+
+    def test_symlinked_folder_is_refused(self):
+        import os
+        import shutil
+
+        target = self.tmp / self.rel
+        folder = target.parent
+        moved = self.tmp.parent / ("moved-" + os.urandom(4).hex())
+        shutil.move(str(folder), str(moved))
+        os.symlink(moved, folder)
+        with self.assertRaises(InvalidRequest):
+            self._preview()
+
+    def test_media_cap_is_lower(self):
+        from mesh_kernel.api import MEDIA_MAX_BYTES, PREVIEW_MAX_BYTES
+
+        self.assertLessEqual(MEDIA_MAX_BYTES, 100 * 1024 * 1024)
+        self.assertEqual(PREVIEW_MAX_BYTES, 25 * 1024 * 1024)
+
+
+class UrlCharacters(unittest.TestCase):
+    def test_recipe_urls(self):
+        from mesh_kernel.oauth import check_recipes
+
+        base = {"id": "r", "cli": "codex", "tokenUrl": "https://auth.r.test/t", "clientId": "c", "redirect": {"host": "localhost", "port": 0, "path": "/cb"}}
+        for bad in ("https://auth.r.test/a\u200b", "https://auth.r.test/a\x7f", "https://auth.r.test%40evil.test/a", "https://auth.r.test/a%40b",
+                    "https://auth.r.test#@evil.test/", "https://auth.r.test/\u00e4", "https://auth.r.test/a\u3000"):
+            self.assertTrue(check_recipes([dict(base, authorizeUrl=bad)]), bad)
+            self.assertTrue(check_recipes([dict(base, authorizeUrl="https://auth.r.test/a", tokenUrl=bad)]), bad)
+        self.assertEqual(check_recipes([dict(base, authorizeUrl="https://auth.r.test/a?prompt=login")]), [])
+
+    def test_signin_urls(self):
+        from mesh_kernel.util import checked_url
+
+        for bad in ("https://auth.openai.com/a\u200b", "https://auth.openai.com/a\x7f", "https://auth.openai.com%40evil.test/a",
+                    "https://auth.openai.com\u200b/a"):
+            with self.assertRaises(InvalidRequest, msg=repr(bad)):
+                checked_url(bad, ["auth.openai.com"])
+
+
+class BuildScanBreadth(unittest.TestCase):
+    def _trial(self, layout, entry="index.html", link=None):
+        import os
+        import sys
+        from helpers import ROOT
+
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import build
+
+        folder = Path(tempfile.mkdtemp()) / "p"
+        for rel, txt in layout.items():
+            (folder / rel).parent.mkdir(parents=True, exist_ok=True)
+            (folder / rel).write_text(txt)
+        if link:
+            ext = Path(tempfile.mkdtemp())
+            (ext / "x.js").write_text("fine")
+            os.symlink(ext, folder / link)
+        try:
+            build.check_view_files(folder, {"contributes": {"views": [{"entry": entry}]}})
+            return False
+        except SystemExit:
+            return True
+
+    def test_svg_md_nested_and_symlinks(self):
+        bad = "a " + "v" + "m here"
+        self.assertTrue(self._trial({"index.html": "ok", "img/a.svg": f"<svg><text>{bad}</text></svg>"}))
+        self.assertTrue(self._trial({"index.html": "ok", "docs/a.md": bad}))
+        self.assertTrue(self._trial({"index.html": "ok", "sub/plugin.json": bad}))
+        self.assertTrue(self._trial({"index.html": "ok"}, link="lib"), "a symlinked folder is refused")
+        self.assertFalse(self._trial({"index.html": "ok", "img/a.svg": "<svg/>"}))
+
+
 if __name__ == "__main__":
     unittest.main()

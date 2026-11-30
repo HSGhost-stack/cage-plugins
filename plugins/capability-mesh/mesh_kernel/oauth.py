@@ -253,8 +253,10 @@ def check_recipes(recipes: list[dict[str, Any]]) -> list[str]:
             if r.get(k) and not str(r[k]).startswith("https://"):
                 errs.append(f"{r.get('id')}: {k} must be https")
             v = str(r.get(k) or "")
-            if "\\" in v or "@" in urlsplit(v).netloc or any(c.isspace() or ord(c) < 32 for c in v):
-                errs.append(f"{r.get('id')}: {k} may not carry a user name, backslashes or spaces")
+            if ("\\" in v or "@" in v or "#" in v or "%40" in v.lower() or not v.isascii()
+                    or any(c.isspace() or not c.isprintable() or ord(c) < 32 or ord(c) == 127 for c in v)):
+                errs.append(f"{r.get('id')}: {k} may not carry @ or %40, a fragment, backslashes, spaces, "
+                            "invisible or non-ASCII characters")
         red = r.get("redirect") or {}
         if red and red.get("host") not in ("localhost", "127.0.0.1"):
             errs.append(f"{r.get('id')}: redirect host must be localhost or 127.0.0.1")

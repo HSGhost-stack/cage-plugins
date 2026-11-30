@@ -928,13 +928,28 @@ class MeshKernel:
             if listening is False:
                 raise InvalidRequest("nothing of this sign-in listens on that local port")
         elif session is not None and not getattr(session, "callback_learned", True):
-            # only the CLI's own first authorize URL may name the callback the browser returns to
-            session.callback_learned = True
+            # only this login's own authorize URL (the CLI's known endpoint or its recipe's) may
+            # name the callback; any other page leaves the one-time learning unused
             red = dict(parse_qsl(p.query)).get("redirect_uri", "")
-            r = urlsplit(red)
-            if r.scheme == "http" and r.hostname in ("localhost", "127.0.0.1") and r.port and safe_callback_path(r.path or "/"):
-                session.callbacks[r.port] = r.path or "/"
+            if red and f"https://{p.hostname}{p.path}" in self.authorize_urls(self._cli_of(cred)):
+                session.callback_learned = True
+                r = urlsplit(red)
+                if r.scheme == "http" and r.hostname in ("localhost", "127.0.0.1") and r.port and safe_callback_path(r.path or "/"):
+                    session.callbacks[r.port] = r.path or "/"
         return ok
+
+    def authorize_urls(self, cli: str) -> set[str]:
+        """https://host/path of the authorize endpoints a CLI's sign-in starts at (catalog
+        ``login.authorize_urls`` and the CLI's sign-in recipe), without query."""
+        from urllib.parse import urlsplit
+
+        out = set()
+        recipe = self.oauth_recipe_for(cli) or {}
+        for u in list((self.clis.spec(cli).get("login") or {}).get("authorize_urls") or []) + [recipe.get("authorizeUrl") or ""]:
+            q = urlsplit(str(u))
+            if q.scheme == "https" and q.hostname:
+                out.add(f"https://{q.hostname}{q.path}")
+        return out
 
     def open_signin_url(self, cred_id: str, url: str, session: Any = None) -> dict[str, Any]:
         """A sign-in URL from a CLI login (its BROWSER helper, or the panel's button), checked

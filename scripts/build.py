@@ -9,6 +9,7 @@ import gzip
 import hashlib
 import io
 import json
+import os
 import pathlib
 import re
 import sys
@@ -142,22 +143,27 @@ def check_tools_file(folder):
         check_wording(f"{folder.name}: tools.json tool {tool['name']}", " ".join(parts))
 
 
-VIEW_TEXT = (".html", ".htm", ".js", ".mjs", ".css", ".json", ".txt")
+VIEW_TEXT = (".html", ".htm", ".js", ".mjs", ".cjs", ".css", ".json", ".txt", ".svg", ".md", ".xml")
 
 
 def check_view_files(folder, data):
     """What a plugin page shows is shown to people too: its files carry no reserved words."""
     entries = [v["entry"] for v in data.get("contributes", {}).get("views", []) if v.get("entry")]
     roots = {pathlib.PurePosixPath(e).parent.as_posix() for e in entries}
+    # a plugin ships as files: a symlink could pull in anything from outside it
+    for dirpath, dirnames, filenames in os.walk(folder, followlinks=False):
+        for name in dirnames + filenames:
+            if os.path.islink(os.path.join(dirpath, name)):
+                fail(f"{folder.name}: {os.path.relpath(os.path.join(dirpath, name), folder)} is a symlink; plugins ship plain files")
     for root in sorted(roots):
         base = folder / root
         if not base.is_dir():
             continue
-        # every file under the page's folder, a page at the plugin root included
+        # every file under the page's folder at any depth, a page at the plugin root included
         files = sorted(base.rglob("*"))
         for path in files:
-            if root in ("", ".") and path.name in ("plugin.json", "i18n.json", "tools.json", "extension.json"):
-                continue  # the manifest and its translations are checked on their own
+            if root in ("", ".") and path.parent == folder and path.name in ("plugin.json", "i18n.json", "tools.json", "extension.json"):
+                continue  # the plugin's own manifest and translations are checked on their own
             if path.is_file() and path.suffix.lower() in VIEW_TEXT:
                 check_wording(f"{folder.name}: {path.relative_to(folder).as_posix()}", path.read_text(encoding="utf-8", errors="replace"))
 

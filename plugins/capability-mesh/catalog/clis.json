@@ -83,6 +83,9 @@
         "open_hosts": [
           "auth.openai.com",
           "chatgpt.com"
+        ],
+        "authorize_urls": [
+          "https://auth.openai.com/oauth/authorize"
         ]
       },
       "gateway": {
@@ -185,6 +188,10 @@
           "claude.ai",
           "console.anthropic.com",
           "platform.claude.com"
+        ],
+        "authorize_urls": [
+          "https://claude.ai/oauth/authorize",
+          "https://console.anthropic.com/oauth/authorize"
         ]
       },
       "gateway": {
@@ -301,6 +308,10 @@
         "interactive_note": "the CLI signs in on its first interactive start",
         "open_hosts": [
           "accounts.google.com"
+        ],
+        "authorize_urls": [
+          "https://accounts.google.com/o/oauth2/v2/auth",
+          "https://accounts.google.com/o/oauth2/auth"
         ]
       },
       "gateway": {

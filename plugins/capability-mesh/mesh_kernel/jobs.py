@@ -611,7 +611,10 @@ class JobStore:
     def _file_entry(p: Path, project: Path | None, f: OutputFile) -> dict[str, Any]:
         rel = p.relative_to(project).as_posix() if project and p.is_relative_to(project) else str(p)
         fmt = (f.format or p.suffix.lstrip(".")).lower()
-        return {"path": rel, "kind": f.kind, "role": f.role, "format": fmt, "bytes": p.stat().st_size, "mime": f.mime or ""}
+        st = p.stat()
+        # identity at write time: a preview only ever reads this exact file (api._job_file)
+        return {"path": rel, "kind": f.kind, "role": f.role, "format": fmt, "bytes": st.st_size, "mime": f.mime or "",
+                "ino": st.st_ino, "dev": st.st_dev, "mtime_ns": st.st_mtime_ns}
 
 
 class _NoFailover(MeshError):
