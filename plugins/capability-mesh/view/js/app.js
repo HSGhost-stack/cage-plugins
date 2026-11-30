@@ -161,6 +161,7 @@ function credList(creds) {
     list.append(h("div", { class: "row" },
       h("div", { class: "grow" }, h("b", {}, c.label || c.id), h("span", { class: "muted" }, ` ${c.id} · ${c.adapter} · ${t("kind." + c.kind)}${c.mode ? " · " + t("mode." + c.mode) : ""}`),
         c.token_visible ? h("span", { class: "tag warn" }, t("vis." + c.token_visible)) : null,
+        c.secret && (c.secret.extra_hosts || []).length ? h("span", { class: "tag warn" }, t("hosts.extraApproved", { h: c.secret.extra_hosts.join(", ") })) : null,
         c.oauth && c.oauth.relogin ? h("span", { class: "tag warn" }, t("sub.relogin")) : null,
         h("div", { class: "muted small" }, `${t("creds.egress")}: ${egText} · ${t("creds.usage", { calls: c.usage.calls_24h, usd: usd(c.usage.usd_24h) })}`,
           c.state_detail ? ` · ${c.state_detail}` : "")),
@@ -294,6 +295,8 @@ function renderSecret(box, cred, platform) {
 }
 
 function openUrl(url) {
+  // only URLs the plugin server checked and rebuilt reach here (sign-in hosts, https:443)
+  try { if (new URL(url).protocol !== "https:") return; } catch (_e) { return; }
   request("ui/openUrl", { url }).catch(() => copy(url).then(() => notify(t("common.copied"))));
 }
 
@@ -312,8 +315,10 @@ function renderSubscription(box, cred, platform) {
       links.textContent = "";
       if (v.warning) links.append(h("p", { class: "small err" }, v.warning));
       const opened = new Set((v.opened || []).filter((o) => o.opened).map((o) => o.url));
+      for (const o of v.opened || []) if (o.error) links.append(h("p", { class: "small err" }, t("sub.refused", { e: o.error })));
       for (const u of v.urls || []) {
-        const host = new URL(u).host;
+        let host = "";
+        try { host = new URL(u).host; } catch (_e) { continue; }
         if (opened.has(u)) { links.append(h("span", { class: "tag" }, t("sub.openedEnv", { h: host }))); continue; }
         links.append(envBrowser
           ? h("button", { class: "small", onclick: () => guard(() => panel("cli.login_open", { id: cred.id, url: u, session: v.session })) }, `${t("sub.openEnv")} ${host}`)
@@ -353,9 +358,13 @@ function renderSubscription(box, cred, platform) {
       st.textContent = t("sub.oauthWaiting");
       const tick = setInterval(async () => {
         const s = await guard(() => panel("credentials.oauth_status", { flow: r.flow }));
-        if (!s || s.state === "waiting") return;
+        if (!s) return;
+        const marks = [];
+        if (s.inline) marks.push(t("sub.inlineRecipe"));
+        if ((s.outside_ceiling || []).length) marks.push(t("sub.outsideHosts", { h: s.outside_ceiling.join(", ") }));
+        if (s.state === "waiting") { st.textContent = [t("sub.oauthWaiting"), ...marks].join(" · "); return; }
         clearInterval(tick);
-        st.textContent = s.state === "done" ? t("sub.oauthDone") : (s.error || s.state);
+        st.textContent = [s.state === "done" ? t("sub.oauthDone") : (s.error || s.state), ...marks].join(" · ");
       }, 2000);
     } }, t("sub.oauth")), st);
     return;

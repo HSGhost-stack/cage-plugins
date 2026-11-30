@@ -153,7 +153,7 @@ class GatewayTests(unittest.TestCase):
         t.secret_put(cred, "sk-ant-real-test-0001")
         gw = LocalGateway(t)
         self.addCleanup(gw.close)
-        url, key = gw.open(cred, "https://api.anthropic.com", AuthSpec("header", "x-api-key", "{secret}"))
+        url, key = gw.open(cred, "https://api.anthropic.com", AuthSpec("header", "x-api-key", "{secret}"), allowed_models={"m"})
 
         def post(path, k):
             req = urllib.request.Request(url + path if not path.startswith("http") else path, data=b'{"model":"m"}', method="POST",
@@ -187,7 +187,7 @@ class CliJobTests(unittest.TestCase):
 import json, os, sys, urllib.request
 base, key = os.environ["ANTHROPIC_BASE_URL"], os.environ["ANTHROPIC_API_KEY"]
 json.dump(dict(os.environ), open({str(dump)!r}, "w"))
-req = urllib.request.Request(base + "/v1/messages", data=b'{{"model":"m","messages":[]}}', headers={{"x-api-key": key, "content-type": "application/json"}}, method="POST")
+req = urllib.request.Request(base + "/v1/messages", data=b'{{"model":"claude-x","messages":[]}}', headers={{"x-api-key": key, "content-type": "application/json"}}, method="POST")
 reply = json.load(urllib.request.urlopen(req))
 print(json.dumps({{"result": reply["content"][0]["text"], "session_id": "s-77"}}))
 """)
@@ -237,7 +237,7 @@ print(json.dumps({{"type": "item.completed", "item": {{"type": "agent_message", 
     def test_official_client_login_session(self) -> None:
         fake = script(self.tmp / "bin/codex", """
 import os, sys
-print("Open https://auth.example.test/device and enter code ABCD-12345", flush=True)
+print("Open https://auth.openai.com/codex/device and enter code ABCD-12345", flush=True)
 line = sys.stdin.readline().strip()
 print("got " + line + " home=" + os.environ["HOME"], flush=True)
 """)
@@ -245,7 +245,7 @@ print("got " + line + " home=" + os.environ["HOME"], flush=True)
         k.put_credential({"id": "codex-2", "adapter": "codex_cli", "kind": "subscription", "mode": "official_client", "extra": {"bin": str(fake)}})
         v = k.cli_login("codex-2")
         v = wait_until(lambda: (lambda x: x if x["urls"] else None)(k.clis.login_view(v["session"])))
-        self.assertEqual((v["urls"], v["codes"]), (["https://auth.example.test/device"], ["ABCD-12345"]))
+        self.assertEqual((v["urls"], v["codes"]), (["https://auth.openai.com/codex/device"], ["ABCD-12345"]))
         k.clis.login_input(v["session"], "hello")
         v = wait_until(lambda: (lambda x: x if x["done"] else None)(k.clis.login_view(v["session"])))
         self.assertTrue(any(l.startswith("got hello home=" + str(k.state_dir / "homes/codex-2")) for l in v["lines"]), v)
@@ -287,6 +287,7 @@ class OAuthTests(unittest.TestCase):
         ]
         k, sender = standalone_kernel(routes, real_home=Path(tempfile.mkdtemp()))
         k.oauth.recipes = {"test-vendor": TEST_RECIPE}
+        k.catalog.approve_hosts(["auth.vendor.test", "api.vendor.test"])
         k.put_credential({"id": "sub-1", "adapter": "codex_cli", "kind": "subscription", "mode": "inject"})
         start = k.oauth_start("sub-1")
         q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(start["authorize_url"]).query))

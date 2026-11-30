@@ -82,8 +82,28 @@ class QuotaTracker:
     def reserve(self, job_id: str, usd: float) -> None:
         self._store.update(lambda d: d.setdefault("pending", {}).__setitem__(job_id, {"usd": float(usd or 0.0), "at": time.time()}))
 
+    def guarded_reserve(self, job_id: str, usd: float, per_day: float, tz: str | None) -> str | None:
+        """Check the daily limit and reserve in one step under the usage file's cross-process
+        lock, so concurrent submits (from any process) cannot all pass. Returns a hold reason,
+        or None after reserving."""
+        start = self.midnight(tz)
+
+        def _upd(d: dict[str, Any]) -> str | None:
+            spent = sum(e[1] for r in (d.get("credentials") or {}).values() for e in r.get("events") or [] if e[0] >= start)
+            pending = sum(float(v.get("usd") or 0) for k, v in (d.get("pending") or {}).items() if k != job_id)
+            if spent + pending + float(usd or 0) > float(per_day):
+                return (f"today's spend ${spent:.2f} plus ${pending:.2f} reserved by running jobs plus this job would pass "
+                        f"the daily limit ${float(per_day):.2f}")
+            d.setdefault("pending", {})[job_id] = {"usd": float(usd or 0.0), "at": time.time()}
+            return None
+
+        return self._store.update(_upd)
+
     def release(self, job_id: str) -> None:
         self._store.update(lambda d: d.setdefault("pending", {}).pop(job_id, None))
+
+    def reserved(self, job_id: str) -> float:
+        return float(((self._store.load().get("pending") or {}).get(job_id) or {}).get("usd") or 0.0)
 
     def pending(self) -> float:
         return sum(float(v.get("usd") or 0) for v in (self._store.load().get("pending") or {}).values())

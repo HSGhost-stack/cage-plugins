@@ -147,12 +147,17 @@ VIEW_TEXT = (".html", ".htm", ".js", ".mjs", ".css", ".json", ".txt")
 
 def check_view_files(folder, data):
     """What a plugin page shows is shown to people too: its files carry no reserved words."""
-    roots = {pathlib.PurePosixPath(v["entry"]).parent.as_posix() for v in data.get("contributes", {}).get("views", []) if v.get("entry")}
+    entries = [v["entry"] for v in data.get("contributes", {}).get("views", []) if v.get("entry")]
+    roots = {pathlib.PurePosixPath(e).parent.as_posix() for e in entries}
     for root in sorted(roots):
         base = folder / root
-        if root in ("", ".") or not base.is_dir():
+        if not base.is_dir():
             continue
-        for path in sorted(base.rglob("*")):
+        # a page at the plugin root: its own folder level only (the server's code lives below)
+        files = sorted(base.glob("*")) if root in ("", ".") else sorted(base.rglob("*"))
+        for path in files:
+            if root in ("", ".") and path.name in ("plugin.json", "i18n.json", "tools.json", "extension.json"):
+                continue  # the manifest and its translations are checked on their own
             if path.is_file() and path.suffix.lower() in VIEW_TEXT:
                 check_wording(f"{folder.name}: {path.relative_to(folder).as_posix()}", path.read_text(encoding="utf-8", errors="replace"))
 

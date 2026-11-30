@@ -40,10 +40,17 @@ GLOBAL_RESERVED = frozenset({
 
 def reserved_violations(keys, adapter: "Adapter | None" = None) -> list[str]:
     """Pass-through keys a call may not set (case-insensitive)."""
+    from ..util import norm_key
+
     reserved = GLOBAL_RESERVED | (adapter.reserved_params if adapter is not None else frozenset())
     if adapter is not None and adapter.no_passthrough:
         return sorted(keys)
-    return sorted(k for k in keys if str(k).lower() in reserved)
+    bad = []
+    for k in keys:
+        n = norm_key(k)
+        if n in reserved or n.replace("-", "_") in reserved or n != str(k).lower() or any(c.isspace() or ord(c) < 32 for c in str(k)):
+            bad.append(str(k))  # reserved, or spelled so that a vendor's parser may read it as one
+    return sorted(bad)
 
 
 @dataclass
@@ -99,6 +106,7 @@ class CallContext:
     cancel: threading.Event = field(default_factory=threading.Event)
     notes: list[str] = field(default_factory=list)
     route_hints: dict[str, Any] = field(default_factory=dict)  # catalog field_map etc.
+    job_id: str = ""
     log: Callable[[str], None] = lambda _msg: None
 
     # ---- inputs that name files ----

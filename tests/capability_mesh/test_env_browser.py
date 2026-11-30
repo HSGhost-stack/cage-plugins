@@ -30,10 +30,12 @@ def wait_for(fn, timeout=10.0):
     return fn()
 
 
+AUTH_URL = "https://auth.openai.com/oauth/authorize?client_id=x&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback"
+
 FAKE_LOGIN = """
 import json, os, subprocess, sys
 json.dump({k: v for k, v in os.environ.items()}, open(os.environ["HOME"] + "/login-env.json", "w"))
-subprocess.run([os.environ["BROWSER"], "https://auth.openai.com/oauth/authorize?client_id=x"])
+subprocess.run([os.environ["BROWSER"], "https://auth.openai.com/oauth/authorize?client_id=x&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback"])
 subprocess.run(["xdg-open", "https://evil.example/steal"])
 print("args=" + " ".join(sys.argv[1:]), flush=True)
 """
@@ -51,8 +53,8 @@ class HelperTests(unittest.TestCase):
         k.put_credential({"id": "cx", "adapter": "codex_cli", "kind": "subscription", "mode": "official_client", "extra": {"bin": str(self.fake)}})
         v = k.cli_login("cx")
         v = wait_for(lambda: (lambda x: x if x["done"] and len(x["opened"]) == 2 else None)(k.clis.login_view(v["session"])))
-        self.assertEqual(v["urls"], ["https://auth.openai.com/oauth/authorize?client_id=x", "https://evil.example/steal"])
-        self.assertEqual(v["opened"][0], {"url": v["urls"][0], "opened": False, "where": "panel"}, "standalone: shown in the panel")
+        self.assertEqual(v["urls"], [AUTH_URL], "refused URLs never become buttons")
+        self.assertEqual(v["opened"][0], {"url": AUTH_URL, "opened": False, "where": "panel"}, "standalone: shown in the panel")
         self.assertIn("not one of", v["opened"][1]["error"], "only the vendor's sign-in hosts")
         self.assertIn("args=login --device-auth", "\n".join(v["lines"]), "no environment browser: device-code login")
         env = json.loads((k.state_dir / "homes/cx/login-env.json").read_text())
@@ -65,7 +67,7 @@ class HelperTests(unittest.TestCase):
     def test_panel_button_refuses_foreign_hosts(self) -> None:
         k, _ = standalone_kernel([], real_home=self.tmp / "home")
         k.put_credential({"id": "cl", "adapter": "claude_cli", "kind": "subscription", "mode": "official_client"})
-        self.assertEqual(k.open_signin_url("cl", "https://claude.ai/oauth/authorize?x=1"), {"opened": False, "where": "panel"})
+        self.assertEqual(k.open_signin_url("cl", "https://claude.ai/oauth/authorize?x=1"), {"url": "https://claude.ai/oauth/authorize?x=1", "opened": False, "where": "panel"})
         with self.assertRaises(Exception):
             k.open_signin_url("cl", "https://evil.example/")
         with self.assertRaises(Exception):
@@ -94,15 +96,20 @@ class PlatformBrowserTests(unittest.TestCase):
         self.assertTrue(k.status()["env_browser"])
         v = k.cli_login("cx")
         v = wait_for(lambda: (lambda x: x if x["done"] and len(x["opened"]) == 2 else None)(k.clis.login_view(v["session"])))
-        self.assertEqual(v["opened"][0], {"url": "https://auth.openai.com/oauth/authorize?client_id=x", "opened": True, "where": "environment browser"})
+        self.assertEqual(v["opened"][0], {"url": AUTH_URL, "opened": True, "where": "environment browser"})
         self.assertIn("error", v["opened"][1])
-        self.assertEqual([e["url"] for e in plat.log if e["op"] == "browser"], ["https://auth.openai.com/oauth/authorize?client_id=x"],
+        self.assertEqual([e["url"] for e in plat.log if e["op"] == "browser"], [AUTH_URL],
                          "only the vendor's sign-in page reached the browser")
         self.assertIn("args=login", "\n".join(v["lines"]))
         self.assertNotIn("--device-auth", "\n".join(v["lines"]), "with the environment browser the callback login is used")
         env = json.loads((k.state_dir / "homes/cx/login-env.json").read_text())
         self.assertFalse(any(k2.startswith("PLUGIN_PLATFORM") for k2 in env))
-        self.assertEqual(k.open_signin_url("cx", "http://localhost:1455/auth/callback?code=x")["opened"], True, "localhost callbacks are allowed")
+        sess = k.clis.session_of(v["session"])
+        self.assertEqual(sess.callbacks, {1455: "/auth/callback"}, "learned from the sign-in page's redirect_uri")
+        self.assertEqual(k.open_signin_url("cx", "http://localhost:1455/auth/callback?code=x", sess)["opened"], True, "this login's callback")
+        for bad in ("http://localhost:1455/auth/callback", "http://localhost:9999/auth/callback", "http://localhost:1455/admin"):
+            with self.assertRaises(Exception, msg=bad):
+                k.open_signin_url("cx", bad, None if bad.endswith("/auth/callback") and ":1455" in bad else sess)
         r = k.open_signin_url_async("cx", "https://chatgpt.com/auth", v["session"])
         self.assertTrue(r["pending"])
         wait_for(lambda: len(k.clis.login_view(v["session"])["opened"]) == 3)

@@ -286,7 +286,7 @@ class Finding5RedirectsAndHosts(unittest.TestCase):
             self.addCleanup(s.shutdown)
         A.target = f"http://localhost:{sb.server_port}/landed"
         t = StandaloneTransport(Path(tempfile.mkdtemp()), MemoryBackend())
-        cred = Credential(id="c", adapter="openai", secret_ref="mesh/c", hosts=["127.0.0.1"])
+        cred = Credential(id="c", adapter="openai", secret_ref="mesh/c", hosts=[f"127.0.0.1:{sa.server_port}"])
         t.secret_put(cred, FAKE_KEY)
         r = t.request(HttpRequest("GET", f"http://127.0.0.1:{sa.server_port}/start", auth=AuthSpec()), cred)
         self.assertEqual(r.status, 302, "a request with a secret does not follow redirects")
@@ -450,6 +450,13 @@ class MinorFindings(unittest.TestCase):
         p = subprocess.Popen(["sleep", "30"], start_new_session=True)
         self.addCleanup(lambda: p.poll() is None and p.kill())
         (state / "agents").mkdir()
+        for _ in range(100):  # until the child has exec'd (its /proc entry names the program)
+            try:
+                if Path(f"/proc/{p.pid}/cmdline").read_bytes().split(b"\0")[0] == b"sleep":
+                    break
+            except OSError:
+                pass
+            time.sleep(0.02)
         (state / "agents" / f"{p.pid}.json").write_text(json.dumps({"pid": p.pid, "pgid": p.pid, "argv0": "sleep", "owner": 0}))
         self.assertEqual(reap_orphans(state), [p.pid])
         self.assertIsNotNone(p.wait(timeout=5))
@@ -463,7 +470,7 @@ class MinorFindings(unittest.TestCase):
         t.secret_put(cred, "sk-ant-test")
         gw = LocalGateway(t)
         self.addCleanup(gw.close)
-        url, key = gw.open(cred, "https://api.anthropic.com", AuthSpec("header", "x-api-key", "{secret}"))
+        url, key = gw.open(cred, "https://api.anthropic.com", AuthSpec("header", "x-api-key", "{secret}"), allowed_models={"claude-x"})
         body = b'{"model":"claude-x","messages":[]}'
         chunks = iter([body[:10], body[10:]])
         req = urllib.request.Request(url + "/v1/messages", data=chunks, method="POST", headers={"x-api-key": key, "Transfer-Encoding": "chunked"})

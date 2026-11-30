@@ -31,6 +31,13 @@ def check_base_url(url: str) -> str:
     raise InvalidRequest("base_url must use https:// (http:// only for localhost)")
 
 
+def host_with_port(url: str) -> str:
+    """``host`` for the default port, ``host:port`` otherwise (the platform matches ports)."""
+    p = urlparse(url)
+    default = 443 if p.scheme == "https" else 80
+    return p.hostname or "" if p.port in (None, default) else f"{p.hostname}:{p.port}"
+
+
 def multipart(fields: list[tuple[str, Any]]) -> tuple[bytes, str]:
     """Encode multipart/form-data. Values: str, or (filename, bytes, mime)."""
     boundary = "mesh" + pysecrets.token_hex(12)
@@ -101,7 +108,7 @@ class OpenAIAdapter(Adapter):
 
     def hosts(self, credential: Credential) -> list[str]:
         try:
-            return [urlparse(self.base(credential)).hostname or ""]
+            return [host_with_port(self.base(credential))]
         except InvalidRequest:
             return []
 
@@ -263,7 +270,7 @@ class AnthropicAdapter(Adapter):
         return b[:-3] if b.endswith("/v1") else b
 
     def hosts(self, credential: Credential) -> list[str]:
-        return [urlparse(self.base(credential)).hostname or ""]
+        return [host_with_port(self.base(credential))]
 
     def invoke(self, ctx: CallContext) -> AdapterResult:
         if ctx.capability not in self.capabilities:

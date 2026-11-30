@@ -92,7 +92,7 @@ class JobStore:
             for j in mine:
                 try:
                     self._save(j)
-                except OSError:
+                except (OSError, MeshError):
                     pass
 
     def _lease_fresh(self, rec: dict[str, Any]) -> bool:
@@ -112,9 +112,16 @@ class JobStore:
 
     def _save(self, job: Job) -> None:
         job.rec["updated_at"] = iso()
-        if job.rec.get("status") not in TERMINAL:
-            job.rec["owner"] = {**self.owner, "heartbeat": time.time()}
-        JsonStore(self._path(job.id), {}).save(job.rec)
+        store = JsonStore(self._path(job.id), {})
+        with store.lock, store.xlock:
+            disk = read_json(store.path, None)
+            if disk and self._lease_fresh(disk) and disk.get("status") not in TERMINAL:
+                # another process claimed this job after our lease ran out: stop writing it
+                job.cancel.set()
+                raise Interrupted("this job was taken over by another plugin process")
+            if job.rec.get("status") not in TERMINAL:
+                job.rec["owner"] = {**self.owner, "heartbeat": time.time()}
+            store.save(job.rec)
         with self._cond:
             self._cond.notify_all()
 
@@ -131,9 +138,10 @@ class JobStore:
             return j
 
     # ---- public ----
-    def create(self, capability: str, request: dict[str, Any], group: Any, hold: str | None = None, reserve: float | None = None) -> Job:
+    def create(self, capability: str, request: dict[str, Any], group: Any, hold: str | None = None, jid: str | None = None) -> Job:
+        """``jid``: the id the spend guard reserved under (the kernel reserves before creating)."""
         rec = {
-            "id": new_id("j"),
+            "id": jid or new_id("j"),
             "capability": capability,
             "status": "needs_confirmation" if hold else "queued",
             "hold_reason": hold or "",
@@ -154,8 +162,6 @@ class JobStore:
             self._jobs[job.id] = job
         if hold:
             rec["message"] = f"waiting for the user to confirm in the Mesh panel: {hold}"
-        else:
-            self.k.quota.reserve(job.id, reserve or 0.0)
         self._save(job)
         if not hold:
             self._start(job)
@@ -180,6 +186,23 @@ class JobStore:
         job.thread = t
         t.start()
 
+    def claim(self, path: Path) -> dict[str, Any] | None:
+        """Take over a stale job atomically: read, check the lease and write our owner token
+        in one critical section under the job file's cross-process lock, then re-read to make
+        sure the token is ours. Only the claimer may submit or poll it."""
+        store = JsonStore(path, {})
+        token = new_id("t")
+        with store.lock, store.xlock:
+            rec = read_json(path, None)
+            if not rec or rec.get("status") in TERMINAL or self._lease_fresh(rec):
+                return None
+            rec["owner"] = {**self.owner, "heartbeat": time.time(), "token": token}
+            store.save(rec)
+        again = read_json(path, None) or {}
+        if (again.get("owner") or {}).get("token") != token:
+            return None
+        return again
+
     def resume_incomplete(self) -> list[str]:
         """Take over jobs whose owner process is gone.
 
@@ -190,8 +213,11 @@ class JobStore:
         """
         resumed = []
         for p in sorted(self.dir.glob("j*.json")):
-            rec = read_json(p, None)
-            if not rec or rec.get("status") in TERMINAL or self._lease_fresh(rec):
+            with self._lock:
+                if p.stem in self._jobs:
+                    continue
+            rec = self.claim(p)
+            if rec is None:
                 continue
             job = Job(rec)
             with self._lock:
@@ -206,11 +232,16 @@ class JobStore:
             if status == "queued" and not cur and not rec.get("attempts"):
                 from .routing import RoutingGroup
 
-                hold, _ = self.k._guard(rec["capability"], RoutingGroup.from_dict(rec["group"]))
-                if hold:
-                    job.rec.update(status="needs_confirmation", hold_reason=hold, message=f"waiting for the user to confirm in the Mesh panel: {hold}")
-                    self._save(job)
-                    continue
+                self.k.quota.release(job.id)  # the dead process's reservation for this job
+                if rec.get("confirmed_at"):
+                    # the user already confirmed it: never hold it again
+                    self.k.quota.reserve(job.id, float(rec["request"].get("estimate_usd") or 0.0))
+                else:
+                    hold, _ = self.k.hold_or_reserve(job.id, rec["capability"], RoutingGroup.from_dict(rec["group"]), rec["request"])
+                    if hold:
+                        job.rec.update(status="needs_confirmation", hold_reason=hold, message=f"waiting for the user to confirm in the Mesh panel: {hold}")
+                        self._save(job)
+                        continue
                 job.rec["notes"].append("started after a restart")
                 self._start(job)
                 resumed.append(rec["id"])
@@ -337,7 +368,10 @@ class JobStore:
             self.k.quota.release(job.id)  # the reservation settles first: actual spend is recorded separately
         except OSError:
             pass
-        self._save(job)
+        try:
+            self._save(job)
+        except Interrupted:
+            pass  # another process owns the job now; it writes the outcome
 
     def _run(self, job: Job, resume: bool) -> None:
         with self._slots:
@@ -445,6 +479,8 @@ class JobStore:
         if gw and gw.get("credential"):
             # traffic through the local gateway is billed to the upstream credential
             up = self.k.credentials.find(gw["credential"])
+            if cost is None and isinstance(gw.get("cost_usd"), (int, float)):
+                cost = float(gw["cost_usd"])  # priced per request, by each request's own model
             if cost is None and up is not None and up.kind not in ("subscription", "local"):
                 cost = self.k.token_cost(up.adapter, gw.get("model") or member.model, gw.get("input_tokens") or 0, gw.get("output_tokens") or 0)
             self.k.quota.record(gw["credential"], job.rec["capability"], cost, gw, adapter=up.adapter if up else adapter_id)
@@ -502,12 +538,16 @@ class JobStore:
         taken: set[str] = set()
 
         def unique(name: str) -> Path:
-            p = out_dir / name
-            stem, suf = p.stem, p.suffix
-            n = 1
-            while p.exists() or p.name in taken:
-                p = out_dir / f"{stem}-{n}{suf}"
-                n += 1
+            """Reserve a free name with O_EXCL (name, name-1, ...): never overwrite, and no race."""
+            stem, suf = Path(name).stem, Path(name).suffix
+            n = 0
+            while True:
+                p = out_dir / (name if n == 0 else f"{stem}-{n}{suf}")
+                try:
+                    os.close(os.open(str(p), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644))
+                    break
+                except FileExistsError:
+                    n += 1
             if p.name != name:
                 job.rec["notes"].append(f"{name} already existed; saved as {p.name}")
             taken.add(p.name)

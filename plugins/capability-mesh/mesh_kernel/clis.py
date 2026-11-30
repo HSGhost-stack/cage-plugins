@@ -97,6 +97,8 @@ def safe_extract(data: bytes, dest: Path) -> None:
 
 
 HELPER = Path(__file__).resolve().parent.parent / "bin" / "mesh-open-url"
+MAX_SPOOL_URLS = 8
+LOCAL_URL_RE = re.compile(r"\bhttps?://(?:localhost|127\.0\.0\.1):(\d{2,5})(/[^\s\"'<>]*)?")
 OPENER_NAMES = ("xdg-open", "open", "sensible-browser", "www-browser", "x-www-browser")
 
 
@@ -109,6 +111,9 @@ class LoginSession:
         self.codes: list[str] = []
         self.opened: list[dict[str, Any]] = []
         self.warning = warning
+        #: local callbacks this login really uses: port -> path prefix ("" = the CLI's own output named only the port)
+        self.callbacks: dict[int, str] = {}
+        self.spooled = 0
         self.started = time.time()
         self.cleanup = cleanup
         self.spool = spool
@@ -137,16 +142,23 @@ class LoginSession:
                     url = str(json.loads(line).get("url") or "")
                 except ValueError:
                     continue
+                if not url:
+                    continue
+                self.spooled += 1
+                if self.spooled > MAX_SPOOL_URLS:
+                    if self.spooled == MAX_SPOOL_URLS + 1:
+                        with self._lock:
+                            self.lines.append(f"[Mesh] more than {MAX_SPOOL_URLS} pages requested; the rest are ignored")
+                    continue
+                if self.on_open is None:
+                    continue
+                try:
+                    res = self.on_open(url, self)  # checks the URL; opens it in the environment browser if there is one
+                except Exception as exc:  # refused: shown in the panel as an error, never as a button
+                    res = {"url": "", "opened": False, "where": "refused", "error": str(exc)}
                 with self._lock:
-                    if url and url not in self.urls:
-                        self.urls.append(url)
-                res = {"url": url, "opened": False, "where": "panel"}
-                if self.on_open and url:
-                    try:
-                        res = {"url": url, **self.on_open(url)}
-                    except Exception as exc:  # shown in the panel
-                        res = {"url": url, "opened": False, "where": "panel", "error": str(exc)}
-                with self._lock:
+                    if res.get("url") and res["url"] not in self.urls:
+                        self.urls.append(res["url"])
                     self.opened.append(res)
             if done:
                 return
@@ -158,9 +170,10 @@ class LoginSession:
             line = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", raw.decode("utf-8", "replace")).rstrip()
             with self._lock:
                 self.lines = (self.lines + [line])[-200:]
+                for port, path in LOCAL_URL_RE.findall(line):
+                    self.callbacks.setdefault(int(port), path or "")
                 for u in URL_RE.findall(line):
-                    if u not in self.urls:
-                        self.urls.append(u)
+                    self._offer(u)
                 for c in CODE_RE.findall(line):
                     if c not in self.codes:
                         self.codes.append(c)
@@ -171,6 +184,21 @@ class LoginSession:
             self.cleanup()
         except Exception:
             pass
+
+    def _offer(self, url: str) -> None:
+        """A URL printed by the CLI (device-code page): offered as a button only once it
+        passes the same check as spooled ones. Called with the lock held."""
+        if self.on_open is None or len(self.urls) >= MAX_SPOOL_URLS:
+            return
+        checker = getattr(self.on_open, "check", None)
+        if checker is None:
+            return
+        try:
+            ok = checker(url, self)
+        except Exception:
+            return
+        if ok not in self.urls:
+            self.urls.append(ok)
 
     def view(self) -> dict[str, Any]:
         with self._lock:

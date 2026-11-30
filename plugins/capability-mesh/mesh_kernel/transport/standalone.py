@@ -27,18 +27,35 @@ from .sender import Outgoing, Sender, urllib_send
 from .secretstore import SecretBackend, describe_backend, select_backend
 
 
+def split_hostport(s: str, default_port: int = 443) -> tuple[str, int]:
+    s = str(s or "").strip().lower()
+    if s.count(":") == 1:
+        h, _, p = s.partition(":")
+        return h, int(p) if p.isdigit() else -1
+    return s, default_port
+
+
 def wildcard_match(host: str, pattern: str) -> bool:
-    """``*.example.com`` matches exactly one label (``a.example.com``, not ``a.b.example.com``
-    or ``example.com``), as the platform contract defines."""
-    h, p = host.lower().split(":")[0], pattern.lower().split(":")[0]
+    """Host name match with the platform's rules (ports ignored here):
+    ``*.example.com`` is exactly one label, ``**.example.com`` any depth, neither matches
+    ``example.com`` itself."""
+    h, p = split_hostport(host)[0], split_hostport(pattern)[0]
+    if p.startswith("**."):
+        return h.endswith("." + p[3:]) and len(h) > len(p) - 2
     if p.startswith("*."):
         rest = p[2:]
         return h.endswith("." + rest) and "." not in h[: -len(rest) - 1] and len(h) > len(rest) + 1
     return h == p
 
 
-def host_matches(host: str, patterns: list[str]) -> bool:
-    return any(wildcard_match(host or "", str(p)) for p in patterns or [])
+def host_matches(host: str, patterns: list[str], port: int = 443) -> bool:
+    """Does ``host`` on ``port`` match one of ``patterns`` ([*.|**.]name[:port], port defaults to 443)?"""
+    h = split_hostport(host)[0]
+    for pat in patterns or []:
+        ph, pp = split_hostport(str(pat))
+        if pp == port and wildcard_match(h, ph):
+            return True
+    return False
 
 
 def apply_auth(req: HttpRequest, secret: str) -> tuple[str, dict[str, str], bytes | None]:
@@ -121,7 +138,11 @@ class StandaloneTransport(Transport):
             parsed = urlparse(req.url)
             if parsed.scheme != "https" and not (parsed.hostname or "").lower() in ("127.0.0.1", "localhost", "::1"):
                 raise HostNotAllowed("a secret is only sent over https", credential=credential.id)
-            if not host_matches(parsed.hostname or "", credential.hosts):
+            try:
+                port = parsed.port or (443 if parsed.scheme == "https" else 80)
+            except ValueError:
+                raise HostNotAllowed("bad port in URL", credential=credential.id) from None
+            if not host_matches(parsed.hostname or "", credential.hosts, port):
                 raise HostNotAllowed(f"credential {credential.id!r} may not send its secret to {parsed.hostname!r}", credential=credential.id)
             secret = self.secrets.get(credential.secret_ref) if credential.secret_ref else None
             if not secret:

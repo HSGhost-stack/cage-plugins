@@ -272,6 +272,49 @@ def _lookup(expr: str, ctx: dict[str, Any]) -> Any:
 
 
 # ---- misc ----
+def norm_key(k: Any) -> str:
+    """Compare keys the way a vendor's parser might: compatibility-normalised, trimmed, lower-case."""
+    import unicodedata
+
+    return unicodedata.normalize("NFKC", str(k)).strip().lower()
+
+
+def checked_url(url: str, hosts: list[str], local_ports: "set[int] | tuple[int, ...]" = ()) -> str:
+    """A URL safe to hand to a browser or ``ui/openUrl``: https on port 443 to one of
+    ``hosts``, or http://localhost|127.0.0.1 on one of ``local_ports``. Backslashes,
+    whitespace, control characters, userinfo and other ports are refused, and the URL is
+    rebuilt from its parsed parts so the browser sees the same host Python checked."""
+    from urllib.parse import urlsplit, urlunsplit
+
+    from .errors import InvalidRequest
+    from .transport.standalone import host_matches
+
+    u = str(url or "")
+    if not u or len(u) > 8192 or any(c == "\\" or c.isspace() or ord(c) < 32 or ord(c) == 127 for c in u):
+        raise InvalidRequest("URL has backslashes, spaces or control characters")
+    p = urlsplit(u)
+    if "@" in p.netloc or p.username is not None or p.password is not None:
+        raise InvalidRequest("URL may not carry a user name or password")
+    host = (p.hostname or "").lower()
+    try:
+        port = p.port
+    except ValueError:
+        raise InvalidRequest("URL has a bad port") from None
+    if not host or not host.isascii() or host.endswith("."):
+        raise InvalidRequest("URL has no plain host name")
+    if p.scheme == "https":
+        if port not in (None, 443):
+            raise InvalidRequest("https sign-in pages must use the default port")
+        if not host_matches(host, hosts, 443):
+            raise InvalidRequest(f"{host!r} is not one of the allowed hosts {hosts}")
+        netloc = host
+    elif p.scheme == "http" and host in ("localhost", "127.0.0.1") and port is not None and port in set(local_ports):
+        netloc = f"{host}:{port}"
+    else:
+        raise InvalidRequest("only https sign-in pages (or this sign-in's own local callback) can be opened")
+    return urlunsplit((p.scheme, netloc, p.path or "/", p.query, p.fragment))
+
+
 CHILD_ENV_ALLOW = ("PATH", "LANG", "LANGUAGE", "TERM", "TZ", "USER", "LOGNAME", "TMPDIR",
                    "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy")
 

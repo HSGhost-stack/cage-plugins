@@ -148,19 +148,30 @@ class EncryptedFileBackend(SecretBackend):
         ct = bytes(a ^ b for a, b in zip(pt, self._stream(enc, nonce, len(pt))))
         tag = hmac.new(mac, self._aad(ref, nonce, ct), hashlib.sha256).digest()
         b64 = lambda b: base64.b64encode(b).decode("ascii")  # noqa: E731
-        return {"n": b64(nonce), "c": b64(ct), "t": b64(tag)}
+        return {"v": 2, "n": b64(nonce), "c": b64(ct), "t": b64(tag)}
 
-    def _open(self, ref: str, rec: dict[str, str]) -> str:
+    def _open(self, ref: str, rec: dict[str, Any]) -> tuple[str, bool]:
+        """(value, needs_rewrite). v2 entries carry "v": 2; entries without it are either
+        early v2 ones or v1 (MAC over "v1"||name||nonce||ciphertext, not length-prefixed)."""
         enc, mac = self._derive()
         nonce, ct, tag = (base64.b64decode(rec[k]) for k in ("n", "c", "t"))
-        want = hmac.new(mac, self._aad(ref, nonce, ct), hashlib.sha256).digest()
-        if not hmac.compare_digest(want, tag):
-            raise IntegrityError(f"secret {ref!r} failed authentication (wrong key or tampered vault)")
-        return bytes(a ^ b for a, b in zip(ct, self._stream(enc, nonce, len(ct)))).decode("utf-8")
+        plain = lambda: bytes(a ^ b for a, b in zip(ct, self._stream(enc, nonce, len(ct)))).decode("utf-8")  # noqa: E731
+        if hmac.compare_digest(hmac.new(mac, self._aad(ref, nonce, ct), hashlib.sha256).digest(), tag):
+            return plain(), rec.get("v") != 2
+        if rec.get("v") != 2:
+            legacy = hmac.new(mac, b"v1" + ref.encode() + nonce + ct, hashlib.sha256).digest()
+            if hmac.compare_digest(legacy, tag):
+                return plain(), True
+        raise IntegrityError(f"secret {ref!r} failed authentication (wrong key or tampered vault)")
 
     def get(self, ref: str) -> str | None:
         rec = (self._store.load().get("entries") or {}).get(ref)
-        return self._open(ref, rec) if rec else None
+        if not rec:
+            return None
+        value, old = self._open(ref, rec)
+        if old:
+            self.put(ref, value)  # rewritten in the current format on first successful open
+        return value
 
     def put(self, ref: str, value: str) -> None:
         sealed = self._seal(ref, value)

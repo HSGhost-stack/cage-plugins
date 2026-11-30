@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import shutil
 import struct
 import subprocess
@@ -33,11 +34,25 @@ CHUNK_BIN = 0x004E4942
 
 
 def free_stem(out_dir: Path, stem: str, exts: tuple[str, ...]) -> str:
-    """A stem for which none of stem.<ext> exists yet (stem, stem-1, stem-2 ...)."""
-    cand, n = stem, 1
-    while any((out_dir / f"{cand}.{e}").exists() for e in exts):
-        cand, n = f"{stem}-{n}", n + 1
-    return cand
+    """Reserve stem.<ext> for every ext by creating them with O_EXCL (stem, stem-1, ...):
+    no other writer can take the same names between choosing and writing. The caller
+    then writes into the reserved (empty) files."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    n = 0
+    while n < 10000:
+        cand = stem if n == 0 else f"{stem}-{n}"
+        made: list[Path] = []
+        try:
+            for e in exts:
+                p = out_dir / f"{cand}.{e}"
+                os.close(os.open(str(p), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644))
+                made.append(p)
+            return cand
+        except FileExistsError:
+            for p in made:
+                p.unlink(missing_ok=True)
+            n += 1
+    raise NotSupported("no free output name")
 
 
 class Converter(ABC):
@@ -103,14 +118,16 @@ def glb_to_gltf(src: Path, out_dir: Path, stem: str) -> list[Path]:
     stem = free_stem(out_dir, stem, ("gltf", "bin"))
     paths: list[Path] = []
     gltf = out_dir / f"{stem}.gltf"
+    binp = out_dir / f"{stem}.bin"
     if bin_chunk:
-        binp = out_dir / f"{stem}.bin"
         binp.write_bytes(bin_chunk)
         bufs = doc.get("buffers") or [{}]
         bufs[0] = {"byteLength": len(bin_chunk), "uri": binp.name}
         doc["buffers"] = bufs
         paths.append(binp)
     gltf.write_text(json.dumps(doc, indent=2), encoding="utf-8")
+    if not bin_chunk:
+        binp.unlink(missing_ok=True)  # reserved but not needed
     return [gltf] + paths
 
 
@@ -176,7 +193,8 @@ class CommandConverter(Converter):
         if not shutil.which(argv[0]) and not Path(argv[0]).is_file():
             raise NotSupported(f"converter {self.name}: {argv[0]} is not installed")
         r = subprocess.run(argv, capture_output=True, timeout=self.timeout, stdin=subprocess.DEVNULL, env=child_env())
-        if r.returncode != 0 or not dst.is_file():
+        if r.returncode != 0 or not dst.is_file() or dst.stat().st_size == 0:
+            dst.unlink(missing_ok=True)
             raise NotSupported(f"converter {self.name} failed: {r.stderr.decode('utf-8', 'replace')[-300:]}")
         return [dst]
 

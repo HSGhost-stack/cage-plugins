@@ -172,7 +172,12 @@ class CliAgentAdapter(Adapter):
             if not g:
                 raise NotSupported(f"{spec.get('title')} cannot be pointed at the local gateway")
             up, base, auth, headers = self._upstream(ctx, g["protocol"])
-            url, gw_key = self.gateway.open(up, base, auth, extra_headers=headers)
+            allowed = {ctx.model} if ctx.model else set(up.models or [])
+            url, gw_key = self.gateway.open(
+                up, base, auth, extra_headers=headers, allowed_models=allowed,
+                pricer=(lambda m, i, o, _a=up.adapter: self.kernel.token_cost(_a, m, i, o)) if up.kind not in ("subscription", "local") else None,
+                guard=(lambda cost, _j=ctx.job_id: self.kernel.job_cost_guard(_j, cost)) if up.kind not in ("subscription", "local") else None,
+            )
             subst = lambda v: v.replace("{base}", url).replace("{key}", gw_key)  # noqa: E731
             argv = argv[:1] + [subst(a) for a in g.get("args") or []] + argv[1:]
             env.update({k: subst(v) for k, v in (g.get("env") or {}).items()})
@@ -212,6 +217,10 @@ class CliAgentAdapter(Adapter):
             return Poll("failed", message="agent process is gone (plugin restarted)",
                         error=AgentFailed("the agent's process was lost (plugin restarted); not re-run, check the workspace before retrying"))
         rc = entry["proc"].poll()
+        stopped = self.gateway.stopped(entry["gw_key"]) if entry.get("gw_key") and self.gateway is not None else ""
+        if stopped:
+            self.cancel(ctx, handle)
+            return Poll("failed", message=stopped, error=AgentFailed(f"stopped by the spend guard: {stopped}"))
         if rc is None:
             return Poll("running", message="agent working")
         if rc != 0:
@@ -263,7 +272,11 @@ class CliAgentAdapter(Adapter):
                 except OSError:
                     pass
             if entry.get("gw_key") and self.gateway is not None:
-                self.gateway.close_session(entry["gw_key"])
+                usage = self.gateway.close_session(entry["gw_key"])
+                if usage and self.kernel is not None and (usage.get("cost_usd") or usage.get("requests")):
+                    # a job that ended without a result (stopped, failed) still pays for its traffic
+                    up = self.kernel.credentials.find(usage["credential"])
+                    self.kernel.quota.record(usage["credential"], "code", usage.get("cost_usd"), usage, adapter=up.adapter if up else self.id)
             try:
                 entry["cleanup"]()
             except Exception:

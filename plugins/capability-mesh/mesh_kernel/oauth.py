@@ -63,7 +63,15 @@ class OAuthManager:
     """Standalone OAuth (the platform transport does this on the host)."""
 
     def __init__(self, state_dir: Path, recipes: list[dict[str, Any]], transport: Transport) -> None:
-        self.recipes = {r["id"]: r for r in recipes}
+        self.problems: list[str] = []
+        good = []
+        for r in recipes:
+            errs = check_recipes([r])
+            if errs:
+                self.problems += errs  # an invalid recipe is never used
+            else:
+                good.append(r)
+        self.recipes = {r["id"]: r for r in good}
         self.transport = transport
         self.meta = JsonStore(Path(state_dir) / "oauth.json", {"credentials": {}})
         self._flows: dict[str, dict[str, Any]] = {}
@@ -109,13 +117,16 @@ class OAuthManager:
                 elif q.get("state") == state:
                     flow["error"] = q.get("error") or "no code"
 
-        server = HTTPServer((red.get("host") or "127.0.0.1", int(red.get("port") or 0)), H)
+        if (red.get("host") or "127.0.0.1") not in ("localhost", "127.0.0.1"):
+            raise AuthFailed("sign-in redirects must go to localhost")
+        server = HTTPServer(("127.0.0.1", int(red.get("port") or 0)), H)  # loopback only, whatever the recipe says
         port = server.server_address[1]
         redirect_uri = f"http://{red.get('host') or '127.0.0.1'}:{port}{red['path']}"
         extra = dict(r.get("authorizeParams") or {})
-        if set(extra) & PROTOCOL_PARAMS:
+        errs = check_recipes([r])
+        if errs:
             server.server_close()
-            raise AuthFailed(f"recipe {rid!r} tries to set protocol parameters {sorted(set(extra) & PROTOCOL_PARAMS)}")
+            raise AuthFailed("invalid sign-in recipe: " + "; ".join(errs))
         params = {
             **extra,
             "response_type": "code",
@@ -242,8 +253,16 @@ def check_recipes(recipes: list[dict[str, Any]]) -> list[str]:
         red = r.get("redirect") or {}
         if red and red.get("host") not in ("localhost", "127.0.0.1"):
             errs.append(f"{r.get('id')}: redirect host must be localhost or 127.0.0.1")
-        bad = set(r.get("authorizeParams") or {}) & PROTOCOL_PARAMS
+        bad = {str(k).strip().lower() for k in (r.get("authorizeParams") or {})} & PROTOCOL_PARAMS
         if bad:
             errs.append(f"{r.get('id')}: authorizeParams may not set {sorted(bad)}")
+        from urllib.parse import parse_qsl, urlsplit
+
+        q = {k.strip().lower() for k, _ in parse_qsl(urlsplit(str(r.get("authorizeUrl") or "")).query, keep_blank_values=True)}
+        if q & PROTOCOL_PARAMS:
+            errs.append(f"{r.get('id')}: authorizeUrl may not carry {sorted(q & PROTOCOL_PARAMS)} in its query")
+        for h in r.get("api_hosts") or []:
+            if not isinstance(h, str) or not h or "/" in h or " " in h:
+                errs.append(f"{r.get('id')}: bad api host {h!r}")
     return errs
 

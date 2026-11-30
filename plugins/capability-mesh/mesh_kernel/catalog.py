@@ -135,6 +135,7 @@ class Catalog:
                 idx, models, mans = self._load_source(self.bundled, pinned or "", "bundled")
                 bundled = (idx, models, mans, "bundled")
                 self._approve_hosts_from(mans, "bundled")
+                self._approve_hosts_from([{"hosts": self._extra_hosts(idx)}], "bundled")
             except (MeshError, OSError, ValueError) as exc:
                 self.problems.append(f"bundled catalog rejected: {exc}")
             cur = self.root / "current"
@@ -185,6 +186,36 @@ class Catalog:
                 self.problems.append(f"local manifest {p.name} is not JSON")
         return out
 
+    @staticmethod
+    def _extra_hosts(index: dict[str, Any]) -> list[str]:
+        """Hosts named outside manifests: sign-in recipes (authorize, token, API) and the
+        CLIs' sign-in pages. They go through the same approval as manifest hosts."""
+        from urllib.parse import urlsplit
+
+        hosts: list[str] = []
+        for r in index.get("_oauth") or []:
+            for k in ("authorizeUrl", "tokenUrl"):
+                h = urlsplit(str(r.get(k) or "")).hostname
+                if h:
+                    hosts.append(h)
+            hosts += [str(h) for h in r.get("api_hosts") or []]
+        for spec in (index.get("_clis") or {}).values():
+            hosts += [str(h) for h in ((spec.get("login") or {}).get("open_hosts") or [])]
+        return sorted(set(hosts))
+
+    def _extra_host_sources(self) -> list[tuple[str, str]]:
+        from urllib.parse import urlsplit
+
+        out = []
+        for r in self.oauth:
+            for h in [urlsplit(str(r.get(k) or "")).hostname for k in ("authorizeUrl", "tokenUrl")] + list(r.get("api_hosts") or []):
+                if h:
+                    out.append((str(h), f"oauth:{r.get('id')}"))
+        for name, spec in self.clis.items():
+            for h in (spec.get("login") or {}).get("open_hosts") or []:
+                out.append((str(h), f"cli:{name}"))
+        return out
+
     # ---- hosts ----
     def host_approved(self, host: str) -> bool:
         return host.lower() in (self._hosts.load().get("hosts") or {})
@@ -210,6 +241,11 @@ class Catalog:
         for a in self.manifests.values():
             for h in a.unapproved_hosts():
                 out.append({"host": h, "manifest": a.m["id"], "source": a.source})
+        seen = {o["host"] for o in out}
+        for h, src in self._extra_host_sources():
+            if not self.host_approved(h) and h not in seen:
+                out.append({"host": h, "manifest": src, "source": self.active.get("source", "")})
+                seen.add(h)
         return out
 
     # ---- queries ----
@@ -250,6 +286,12 @@ class Catalog:
                         errs = validate_manifest(json.loads((stage / rel).read_text(encoding="utf-8")))
                         if errs:
                             raise IntegrityError(f"{rel}: " + "; ".join(errs))
+                    elif rel == "oauth.json":
+                        from .oauth import check_recipes
+
+                        errs = check_recipes(json.loads((stage / rel).read_text(encoding="utf-8")).get("recipes") or [])
+                        if errs:
+                            raise IntegrityError("oauth.json: " + "; ".join(errs))
                 cur = self.root / "current"
                 old = self.root / f"previous-{new_id()}"
                 if cur.exists():

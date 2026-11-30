@@ -76,6 +76,7 @@ class ExtraHostsTests(unittest.TestCase):
                "tokenUrl": "https://auth.vendor-x.test/token", "clientId": "cid", "scopes": ["openid"],
                "redirect": {"host": "localhost", "port": 0, "path": "/cb"}, "api_base": "https://api.vendor-x.test/v1", "api_hosts": ["api.vendor-x.test"]}
         k.oauth.recipes = {"vendor-x": new}
+        k.catalog.approve_hosts(["auth.vendor-x.test", "api.vendor-x.test"])  # Mesh's own host approval
         k.put_credential({"id": "sub-b", "adapter": "codex_cli", "kind": "subscription", "mode": "inject"})
         plat.pending_values["sub-b"] = "at-2"
         r = k.oauth_start("sub-b")

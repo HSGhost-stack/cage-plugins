@@ -64,16 +64,63 @@ TEXT_CAPABILITIES = ("chat", "vision", "code", "audio.transcribe")
 
 
 def host_covered(host: str, ceiling: list[str]) -> bool:
-    """Whether a host or host pattern lies inside the manifest's host ceiling
-    (``*.`` covers exactly one label, as the platform contract defines)."""
-    from .transport.standalone import wildcard_match
+    """Whether a host or host pattern lies inside the manifest's host ceiling, with the
+    platform's rules: ports must match (default 443); ``*.x`` covers one-label names under
+    x; ``**.x`` covers any depth and also ``*.y.x`` / ``**.y.x`` patterns; nothing covers a
+    pattern broader than itself."""
+    from .transport.standalone import split_hostport, wildcard_match
 
-    h = host.lower().split(":")[0]
-    for p in ceiling:
-        p = str(p).lower().split(":")[0]
-        if p == h or wildcard_match(h, p):
+    hh, hp = split_hostport(host)
+    for pat in ceiling:
+        ph, pp = split_hostport(str(pat))
+        if hp != pp:
+            continue
+        if hh == ph:
+            return True
+        if hh.startswith("**."):
+            if ph.startswith("**.") and hh.endswith("." + ph[3:]):
+                return True
+            continue
+        if hh.startswith("*."):
+            if ph.startswith("**.") and hh[2:].endswith("." + ph[3:]) or ph.startswith("**.") and hh[2:] == ph[3:]:
+                return True
+            continue
+        if wildcard_match(hh, ph):
             return True
     return False
+
+
+COST_OUT_TOKENS = ("max_tokens", "max_completion_tokens", "max_output_tokens", "maxoutputtokens")
+COST_SECONDS = ("duration", "duration_seconds", "seconds", "seconds_total", "length")
+
+
+def effective_cost_options(options: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
+    """The values that drive cost after pass-through: the highest of the contract option and
+    any vendor param that sets the same thing, so a param cannot slip under the estimate."""
+    from .util import norm_key
+
+    eff = dict(options)
+    p = {norm_key(k): v for k, v in (params or {}).items()}
+
+    def num(v: Any) -> float | None:
+        try:
+            return float(v)
+        except (TypeError, ValueError):
+            return None
+
+    outs = [num(eff.get("max_tokens"))] + [num(p.get(k)) for k in COST_OUT_TOKENS]
+    outs = [x for x in outs if x is not None]
+    if outs:
+        eff["max_tokens"] = max(outs)
+    secs = [num(eff.get("duration_seconds"))] + [num(p.get(k)) for k in COST_SECONDS]
+    frames = num(p.get("num_frames"))
+    fps = num(p.get("fps")) or num(p.get("frames_per_second")) or 24.0
+    if frames:
+        secs.append(frames / max(fps, 1.0))
+    secs = [x for x in secs if x is not None]
+    if secs:
+        eff["duration_seconds"] = max(secs)
+    return eff
 
 
 def load_manifest_platform(plugin_root: Path) -> dict[str, Any]:
@@ -258,7 +305,7 @@ class MeshKernel:
             return 0.0  # paid by a subscription or free: no money per call
         aid = member.adapter or c.adapter
         hint = self.catalog.model_hints(aid, member.model, capability)
-        opts = (request or {}).get("options") or {}
+        opts = effective_cost_options((request or {}).get("options") or {}, (request or {}).get("params") or {})
         p = (member.params or {}).get("_price_usd", hint.get("price_usd"))
         if isinstance(p, (int, float)):
             unit = hint.get("price_unit") or "call"
@@ -289,17 +336,45 @@ class MeshKernel:
         return (max(known) if known else None), unknown
 
     def _guard(self, capability: str, group: RoutingGroup, request: dict[str, Any] | None = None) -> tuple[str | None, float | None]:
+        """Checks that need no shared state: unknown media price, per-call limit.
+        The daily limit is checked atomically with the reservation (``hold_or_reserve``)."""
         g = self.settings()["spend_guard"]
         est, unknown = self._estimate(capability, group, request)
         if not g.get("enabled"):
             return None, est
         if unknown and capability in MEDIA_CAPABILITIES:
             return "price unknown (价格未知): a model in this group has no price, so the job waits for your confirmation", est
-        today = self.quota.spend_today(g.get("timezone"), include_pending=True)
         if est is not None and est > float(g.get("per_call_usd") or 0):
             return f"estimated ${est:.2f} for this job is above the per-call limit ${float(g['per_call_usd']):.2f}", est
-        if today + (est or 0.0) > float(g.get("per_day_usd") or 0):
-            return f"today's spend ${today:.2f} (including running jobs) plus this job would pass the daily limit ${float(g['per_day_usd']):.2f}", est
+        return None, est
+
+    def job_cost_guard(self, job_id: str, cost: float) -> str | None:
+        """Per-request spend check for gateway traffic of a running job. The job's reservation
+        grows with its actual cost so other jobs see it."""
+        g = self.settings()["spend_guard"]
+        if cost > 0:
+            cur = self.quota.reserved(job_id)
+            if cost > cur:
+                self.quota.reserve(job_id, cost)
+        if not g.get("enabled"):
+            return None
+        if cost > float(g.get("per_call_usd") or 0):
+            return f"this job has spent ${cost:.2f}, above the per-call limit ${float(g['per_call_usd']):.2f}"
+        today = self.quota.spend_today(g.get("timezone"), include_pending=True)
+        if today > float(g.get("per_day_usd") or 0):
+            return f"today's spend including running jobs is ${today:.2f}, above the daily limit ${float(g['per_day_usd']):.2f}"
+        return None
+
+    def hold_or_reserve(self, job_id: str, capability: str, group: RoutingGroup, request: dict[str, Any]) -> tuple[str | None, float | None]:
+        """Spend guard for one job: a hold reason, or None after its estimate was reserved
+        (cross-process, under the usage file's lock)."""
+        hold, est = self._guard(capability, group, request)
+        if hold:
+            return hold, est
+        g = self.settings()["spend_guard"]
+        if g.get("enabled"):
+            return self.quota.guarded_reserve(job_id, est or 0.0, float(g.get("per_day_usd") or 0), g.get("timezone")), est
+        self.quota.reserve(job_id, est or 0.0)
         return None, est
 
     # ------------------------------------------------------------------
@@ -441,7 +516,8 @@ class MeshKernel:
         self._check_reserved(extra, group)
         if capability == "code" and opts.get("sandbox") == "workspace-write" and not group.allow_write:
             raise InvalidRequest("this routing group does not allow code agents to write; enable it for the group in the panel")
-        hold, estimate = self._guard(capability, group, {"inputs": ins, "options": opts})
+        jid = new_id("j")
+        hold, estimate = self.hold_or_reserve(jid, capability, group, {"inputs": ins, "options": opts, "params": extra})
         if capability in ("chat", "code") and not session_id:
             session_id = self.sessions.create(capability)
         pdir = project_dir or (str(self.project_dir) if self.project_dir else "")
@@ -455,11 +531,7 @@ class MeshKernel:
             "estimate_usd": estimate,
             "notes": notes,
         }
-        with self._lock:  # check and reserve together, so concurrent submits cannot all pass
-            if not hold:
-                hold, estimate = self._guard(capability, group, {"inputs": ins, "options": opts})
-                request["estimate_usd"] = estimate
-            job = self.jobs.create(capability, request, group, hold=hold, reserve=estimate)
+        job = self.jobs.create(capability, request, group, hold=hold, jid=jid)
         if hold:
             return self.jobs.get(job.id)
         wait = FAST_WAIT_SECONDS if wait_seconds is None and capability in FAST_CAPABILITIES else float(wait_seconds or 0)
@@ -546,6 +618,7 @@ class MeshKernel:
             cancel=cancel,
             notes=notes,
             route_hints=hints,
+            job_id=str(rec.get("id") or ""),
         )
         if preflight:
             from .adapters.base import reserved_violations
@@ -743,43 +816,65 @@ class MeshKernel:
         if self.transport.name == "platform" and not env_browser and (cred.egress or {}).get("mode") == "node":
             warning = ("this host app has no environment browser: the sign-in page opens in your own browser and will not go "
                        "through this credential's node")
+        def on_open(url: str, sess: Any) -> dict[str, Any]:
+            return self.open_signin_url(cred.id, url, sess)
+
+        on_open.check = lambda url, sess: self.check_signin_url(cred.id, url, sess)  # type: ignore[attr-defined]
         return self.clis.login_start(name, cred, self.transport.name == "platform",
-                                     on_open=lambda url: self.open_signin_url(cred.id, url), env_browser=env_browser, warning=warning)
+                                     on_open=on_open, env_browser=env_browser, warning=warning)
 
     def env_browser(self) -> bool:
         has = getattr(self.transport, "has", None)
         return bool(self.transport.name == "platform" and has and has("browser"))
 
-    def open_signin_url(self, cred_id: str, url: str) -> dict[str, Any]:
-        """A sign-in URL from a CLI login (its BROWSER helper, or the panel's button):
-        only the vendor's own sign-in hosts; opened in the environment browser inside the
-        credential's namespace when the platform has one, else left to the panel."""
-        from urllib.parse import urlparse
+    def check_signin_url(self, cred_id: str, url: str, session: Any = None) -> str:
+        """The one check for every URL a sign-in may open (environment browser, ui/openUrl,
+        panel button): https to the vendor's approved sign-in hosts on port 443, or this
+        login's own local callback (port and path it really listens on). Returns the URL
+        rebuilt from its parsed parts; only that string is ever forwarded."""
+        from urllib.parse import parse_qsl, urlsplit
 
-        from .transport.standalone import host_matches
+        from .util import checked_url
 
         cred = self.credentials.get(cred_id)
         spec = self.clis.spec(self._cli_of(cred))
-        hosts = list((spec.get("login") or {}).get("open_hosts") or [])
-        p = urlparse(url)
-        local_callback = p.scheme == "http" and (p.hostname or "") in ("localhost", "127.0.0.1") and p.port is not None
-        if not local_callback and (p.scheme != "https" or not host_matches(p.hostname or "", hosts)):
-            raise InvalidRequest(f"{p.hostname!r} is not one of {spec.get('title')}'s sign-in hosts {hosts}")
+        hosts = [h for h in (spec.get("login") or {}).get("open_hosts") or [] if self.catalog.host_approved(h)]
+        callbacks: dict[int, str] = dict(getattr(session, "callbacks", {}) or {})
+        ok = checked_url(url, hosts, set(callbacks))
+        p = urlsplit(ok)
+        if p.scheme == "http":
+            want = callbacks.get(p.port or 0, "")
+            if want and not (p.path or "/").startswith(want):
+                raise InvalidRequest("this local address is not the sign-in's callback")
+        elif session is not None:
+            # the sign-in page names the CLI's callback: remember it so the browser may return there
+            red = dict(parse_qsl(p.query)).get("redirect_uri", "")
+            r = urlsplit(red)
+            if r.scheme == "http" and r.hostname in ("localhost", "127.0.0.1") and r.port:
+                session.callbacks[r.port] = r.path or "/"
+        return ok
+
+    def open_signin_url(self, cred_id: str, url: str, session: Any = None) -> dict[str, Any]:
+        """A sign-in URL from a CLI login (its BROWSER helper, or the panel's button), checked
+        by ``check_signin_url``; opened in the environment browser inside the credential's
+        namespace when the platform has one, else returned for the panel to open."""
+        ok = self.check_signin_url(cred_id, url, session)
         if not self.env_browser():
-            return {"opened": False, "where": "panel"}
-        res = self.transport.open_browser(cred, url)
-        return {"opened": bool(res.get("opened", True)), "where": "environment browser"}
+            return {"url": ok, "opened": False, "where": "panel"}
+        res = self.transport.open_browser(self.credentials.get(cred_id), ok)
+        return {"url": ok, "opened": bool(res.get("opened", True)), "where": "environment browser"}
 
     def open_signin_url_async(self, cred_id: str, url: str, session: str = "") -> dict[str, Any]:
         """The panel's button: the host may first ask the user to allow the host, which can
         take longer than a page's tool call may wait. The outcome shows in the login session."""
         sess = self.clis.session_of(session) if session else None
+        self.check_signin_url(cred_id, url, sess)  # refuse at once, before any thread
 
         def run() -> None:
             try:
-                res = {"url": url, **self.open_signin_url(cred_id, url)}
+                res = self.open_signin_url(cred_id, url, sess)
             except MeshError as exc:
-                res = {"url": url, "opened": False, "where": "panel", "error": str(exc)}
+                res = {"url": "", "opened": False, "where": "refused", "error": str(exc)}
             if sess is not None:
                 with sess._lock:
                     sess.opened.append(res)
@@ -799,6 +894,14 @@ class MeshKernel:
         recipe = self.oauth_recipe_for(self._cli_of(cred))
         if not recipe:
             raise NotSupported("this vendor has no sign-in recipe; use official-client mode")
+        from urllib.parse import urlsplit
+
+        rhosts = [urlsplit(recipe[k]).hostname or "" for k in ("authorizeUrl", "tokenUrl")] + list(recipe.get("api_hosts") or [])
+        pending = [h for h in rhosts if h and not self.catalog.host_approved(h)]
+        if pending:
+            from .errors import ApprovalRequired
+
+            raise ApprovalRequired(f"sign-in recipe {recipe['id']!r} uses hosts waiting for your approval on the review page: {pending}", hosts=pending)
         if self.transport.name == "platform":
             from .oauth import manifest_recipes
 
@@ -843,6 +946,9 @@ class MeshKernel:
             self.credentials.mark_secret(cid, True)
 
         res = self.oauth.start(cred, recipe["id"], self.transport.secrets, store_extra)  # type: ignore[attr-defined]
+        from .util import checked_url
+
+        res["authorize_url"] = checked_url(res["authorize_url"], [urlsplit(recipe["authorizeUrl"]).hostname or ""])
         self._signins[res["flow"]] = {"oauth_flow": res["flow"]}
         return {**res, "where": "browser"}
 

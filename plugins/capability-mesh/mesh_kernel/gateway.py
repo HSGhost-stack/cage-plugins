@@ -27,7 +27,8 @@ import time
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
-from urllib.parse import parse_qsl, urlencode, urlsplit
+import re
+from urllib.parse import parse_qsl, unquote, urlencode, urlsplit
 
 from .credentials import Credential
 from .errors import MeshError
@@ -50,6 +51,15 @@ class GatewaySession:
     input_tokens: int = 0
     output_tokens: int = 0
     model: str = ""
+    #: models this job's routing member allows; an empty set allows none
+    allowed_models: frozenset[str] = frozenset()
+    #: (model, tokens_in, tokens_out) -> USD or None
+    pricer: Any = None
+    #: (cost so far) -> reason to stop, or None (the spend guard, per request)
+    guard: Any = None
+    cost: float = 0.0
+    unpriced: int = 0
+    stopped: str = ""
 
 
 class LocalGateway:
@@ -69,6 +79,8 @@ class LocalGateway:
 
             class H(BaseHTTPRequestHandler):
                 protocol_version = "HTTP/1.1"
+
+                timeout = 60  # socket read timeout: a slow or stuck client cannot hold a thread forever
 
                 def log_message(self, *a: Any) -> None:
                     pass
@@ -92,13 +104,15 @@ class LocalGateway:
 
     # ---- sessions ----
     def open(self, credential: Credential, upstream: str, auth: AuthSpec | None, ttl: float = 6 * 3600,
-             extra_headers: dict[str, str] | None = None) -> tuple[str, str]:
+             extra_headers: dict[str, str] | None = None, allowed_models: "set[str] | frozenset[str] | None" = None,
+             pricer: Any = None, guard: Any = None) -> tuple[str, str]:
         """Return (base_url, key) for one job."""
         self._ensure()
         key = "mesh-" + pysecrets.token_urlsafe(32)
         sid = pysecrets.token_hex(8)
         sess = GatewaySession(hashlib.sha256(key.encode()).hexdigest(), f"/s/{sid}", credential, upstream.rstrip("/"), auth,
-                              dict(extra_headers or {}), time.time() + ttl)
+                              dict(extra_headers or {}), time.time() + ttl, allowed_models=frozenset(allowed_models or ()),
+                              pricer=pricer, guard=guard)
         with self._lock:
             self._sessions[sess.key_hash] = sess
         return f"http://127.0.0.1:{self.port}/s/{sid}", key
@@ -109,8 +123,14 @@ class LocalGateway:
             s = self._sessions.pop(hashlib.sha256(key.encode()).hexdigest(), None)
         if s is None:
             return None
-        return {"credential": s.credential.id, "model": s.model, "requests": s.requests,
-                "input_tokens": s.input_tokens, "output_tokens": s.output_tokens}
+        return {"credential": s.credential.id, "model": s.model, "requests": s.requests, "input_tokens": s.input_tokens,
+                "output_tokens": s.output_tokens, "cost_usd": round(s.cost, 6) if s.pricer else None, "unpriced": s.unpriced,
+                "stopped": s.stopped}
+
+    def stopped(self, key: str) -> str:
+        with self._lock:
+            s = self._sessions.get(hashlib.sha256(key.encode()).hexdigest())
+        return s.stopped if s else ""
 
     def active(self) -> int:
         now = time.time()
@@ -129,24 +149,51 @@ class LocalGateway:
         return next((v for k, v in query if k == "key"), "")
 
     def _reply(self, h: BaseHTTPRequestHandler, status: int, body: bytes, headers: dict[str, str] | None = None) -> None:
+        h.close_connection = True  # one request per connection: no framing carried over
         h.send_response(status)
         for k, v in (headers or {"Content-Type": "application/json"}).items():
             h.send_header(k, v)
         h.send_header("Content-Length", str(len(body)))
+        h.send_header("Connection", "close")
         h.end_headers()
         h.wfile.write(body)
+
+    def _err(self, h: BaseHTTPRequestHandler, status: int, kind: str, message: str) -> None:
+        self._reply(h, status, json.dumps({"error": {"type": kind, "message": message}}).encode())
 
     def _handle(self, h: BaseHTTPRequestHandler) -> None:
         parts = urlsplit(h.path)
         query = parse_qsl(parts.query, keep_blank_values=True)
         key = self._client_key(h, query)
-        body = _read_body(h)
         with self._lock:
             sess = self._sessions.get(hashlib.sha256(key.encode()).hexdigest()) if key else None
+        # key and path are checked before a single body byte is read
         if sess is None or sess.expires < time.time() or not parts.path.startswith(sess.prefix + "/"):
-            self._reply(h, 401, b'{"error":{"type":"authentication_error","message":"unknown or expired gateway key"}}')
+            self._err(h, 401, "authentication_error", "unknown or expired gateway key")
+            return
+        if sess.stopped:
+            self._err(h, 402, "spend_limit", sess.stopped)
+            return
+        try:
+            body = _read_body(h)
+        except _BadBody as exc:
+            self._err(h, exc.status, "invalid_request_error", str(exc))
             return
         rest = parts.path[len(sess.prefix):]
+        model = request_model(rest, body)
+        if model is None and not (h.command == "GET" and not body):
+            self._err(h, 403, "permission_error", "requests through Mesh must name a model")
+            return
+        if model is not None and model not in sess.allowed_models:
+            allowed = sorted(sess.allowed_models) or ["(none: set a model on the routing member)"]
+            self._err(h, 403, "permission_error", f"model {model!r} is not allowed for this job; allowed: {allowed}")
+            return
+        if sess.guard is not None:
+            reason = sess.guard(sess.cost)
+            if reason:
+                sess.stopped = reason
+                self._err(h, 402, "spend_limit", reason)
+                return
         q = [(k, v) for k, v in query if k != "key"]
         url = sess.upstream + rest + (("?" + urlencode(q)) if q else "")
         headers = {k: v for k, v in h.headers.items() if k.lower() not in HOP and k.lower() not in CLIENT_AUTH}
@@ -157,14 +204,21 @@ class LocalGateway:
         except MeshError as exc:
             self._reply(h, 502, ('{"error":{"type":"gateway_error","code":"%s","message":%s}}' % (exc.code, _json_str(str(exc)))).encode())
             return
-        if body and not sess.model:
-            try:
-                sess.model = str((json.loads(body) or {}).get("model") or "")
-            except (ValueError, AttributeError):
-                pass
+        if model and not sess.model:
+            sess.model = model
         tin, tout = usage_of(resp.body)
         sess.input_tokens += tin
         sess.output_tokens += tout
+        if model and (tin or tout) and sess.pricer is not None:
+            c = sess.pricer(model, tin, tout)  # each request priced by its own model
+            if c is None:
+                sess.unpriced += 1
+            else:
+                sess.cost += c
+        if sess.guard is not None:
+            reason = sess.guard(sess.cost)
+            if reason:
+                sess.stopped = reason  # the next request is refused; the job is stopped
         out = {k: v for k, v in resp.headers.items() if k.lower() not in HOP and k.lower() != "set-cookie"}
         self._reply(h, resp.status, resp.body, out)
 
@@ -173,23 +227,73 @@ def _json_str(s: str) -> str:
     return json.dumps(s)
 
 
-def _read_body(h: BaseHTTPRequestHandler, limit: int = 64 * 1024 * 1024) -> bytes | None:
-    """Content-Length or chunked transfer encoding."""
-    if "chunked" in (h.headers.get("Transfer-Encoding") or "").lower():
+MAX_BODY = 64 * 1024 * 1024
+MAX_CHUNK = 16 * 1024 * 1024
+HEX_RE = re.compile(r"^[0-9A-Fa-f]{1,8}$")
+
+
+class _BadBody(Exception):
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+def _read_body(h: BaseHTTPRequestHandler) -> bytes | None:
+    """Content-Length or chunked, with limits enforced while reading."""
+    te = (h.headers.get("Transfer-Encoding") or "").strip().lower()
+    cl = h.headers.get("Content-Length")
+    if te and cl is not None:
+        raise _BadBody(400, "Transfer-Encoding and Content-Length together are refused")
+    if te:
+        if te != "chunked":
+            raise _BadBody(400, "only chunked transfer encoding is accepted")
         out = bytearray()
         while True:
-            size = int(h.rfile.readline().split(b";", 1)[0].strip() or b"0", 16)
+            line = h.rfile.readline(64)
+            size_txt = line.split(b";", 1)[0].strip().decode("ascii", "replace")
+            if not HEX_RE.fullmatch(size_txt):
+                raise _BadBody(400, "bad chunk size")
+            size = int(size_txt, 16)
+            if size > MAX_CHUNK or len(out) + size > MAX_BODY:
+                raise _BadBody(413, "request body too large")
             if size == 0:
-                while h.rfile.readline() not in (b"\r\n", b"\n", b""):
-                    pass
+                for _ in range(32):  # trailers, bounded
+                    if h.rfile.readline(1024) in (b"\r\n", b"\n", b""):
+                        break
                 break
-            out += h.rfile.read(size)
-            h.rfile.readline()
-            if len(out) > limit:
-                raise ValueError("request body too large")
+            data = h.rfile.read(size)
+            if len(data) != size:
+                raise _BadBody(400, "truncated chunk")
+            out += data
+            if h.rfile.readline(4) not in (b"\r\n", b"\n"):
+                raise _BadBody(400, "bad chunk terminator")
         return bytes(out)
-    length = int(h.headers.get("Content-Length") or 0)
-    return h.rfile.read(length) if length else None
+    if cl is None:
+        return None
+    if not cl.strip().isdigit():
+        raise _BadBody(400, "bad Content-Length")
+    length = int(cl)
+    if length > MAX_BODY:
+        raise _BadBody(413, "request body too large")
+    data = h.rfile.read(length) if length else b""
+    if len(data) != length:
+        raise _BadBody(400, "truncated body")
+    return data or None
+
+
+def request_model(path: str, body: bytes | None) -> str | None:
+    """The model a request asks for: Gemini puts it in the path (``/models/<m>:verb``),
+    OpenAI and Anthropic in the JSON body's ``model``."""
+    m = re.search(r"/models/([^/:?]+)(?::[A-Za-z]+)?$", path)
+    if m:
+        return unquote(m.group(1))
+    if body:
+        try:
+            v = (json.loads(body) or {}).get("model")
+        except (ValueError, AttributeError):
+            return None
+        return str(v) if isinstance(v, str) and v else None
+    return None
 
 
 def usage_of(body: bytes) -> tuple[int, int]:
