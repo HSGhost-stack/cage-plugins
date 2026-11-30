@@ -29,6 +29,7 @@ import os
 import re
 import signal
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -167,22 +168,42 @@ class CliAgentAdapter(Adapter):
         env.update(self.clis.prepare_home(self.cli_name, ctx.credential, ctx.transport.name == "platform"))
         argv = self.clis.argv_for(self.cli_name, ctx.credential) + self.build_argv(ctx, prompt)
         gw_key = ""
+        forwarder = None
         if mode == "inject":
             g = spec.get("gateway")
             if not g:
                 raise NotSupported(f"{spec.get('title')} cannot be pointed at the local gateway")
             up, base, auth, headers = self._upstream(ctx, g["protocol"])
             allowed = {ctx.model} if ctx.model else set(up.models or [])
-            url, gw_key = self.gateway.open(
-                up, base, auth, extra_headers=headers, allowed_models=allowed,
-                pricer=(lambda m, i, o, _a=up.adapter: self.kernel.token_cost(_a, m, i, o)) if up.kind not in ("subscription", "local") else None,
-                guard=(lambda cost, _j=ctx.job_id: self.kernel.job_cost_guard(_j, cost)) if up.kind not in ("subscription", "local") else None,
+            billed = up.kind not in ("subscription", "local")
+            session_kw = dict(
+                extra_headers=headers, allowed_models=allowed,
+                pricer=(lambda m, i, o, _a=up.adapter: self.kernel.token_cost(_a, m, i, o)) if billed else None,
+                guard=(lambda cost, _j=ctx.job_id: self.kernel.job_cost_guard(_j, cost)) if billed else None,
             )
+            node_bound = ctx.transport.name == "platform" and (ctx.credential.egress or {}).get("mode") == "node"
+            if node_bound:
+                # the whole CLI runs inside the credential's namespace: its gateway is a Unix
+                # socket reached through a forwarder on the namespace's own loopback
+                gw_dir = Path(self.clis.state) / "gw" / os.urandom(8).hex()
+                prefix_path, gw_key, sock = self.gateway.open_unix(up, base, auth, gw_dir, **session_kw)
+                try:
+                    forwarder, port = self._start_forwarder(ctx, sock)
+                except Exception:
+                    self.gateway.close_session(gw_key)
+                    raise
+                url = f"http://127.0.0.1:{port}{prefix_path}"
+            else:
+                url, gw_key = self.gateway.open(up, base, auth, **session_kw)
             subst = lambda v: v.replace("{base}", url).replace("{key}", gw_key)  # noqa: E731
             argv = argv[:1] + [subst(a) for a in g.get("args") or []] + argv[1:]
             env.update({k: subst(v) for k, v in (g.get("env") or {}).items()})
-            cleanup = lambda: None  # noqa: E731
-            launch_argv, launch_env, cwd = argv, env, workspace or None
+            if node_bound:
+                launch = ctx.transport.prepare_cli(ctx.credential, argv, env, workspace or None)
+                launch_argv, launch_env, cwd, cleanup = launch.argv, launch.env, launch.cwd, launch.cleanup
+            else:
+                cleanup = lambda: None  # noqa: E731
+                launch_argv, launch_env, cwd = argv, env, workspace or None
         else:
             launch = ctx.transport.prepare_cli(ctx.credential, argv, env, workspace or None)
             launch_argv, launch_env, cwd, cleanup = launch.argv, launch.env, launch.cwd, launch.cleanup
@@ -194,14 +215,36 @@ class CliAgentAdapter(Adapter):
         except OSError as exc:
             if gw_key:
                 self.gateway.close_session(gw_key)
+            if forwarder is not None:
+                _stop_group(forwarder)
             cleanup()
             raise NotSupported(f"could not start {self.title}: {exc}") from None
         key = f"{self.id}:{proc.pid}:{os.urandom(4).hex()}"
         pidfile = self._pid_dir() / f"{proc.pid}.json"
         pidfile.write_text(json.dumps({"pid": proc.pid, "pgid": proc.pid, "argv0": launch_argv[0], "owner": os.getpid(), "started": time.time()}))
         with _LOCK:
-            _PROCS[key] = {"proc": proc, "out": out.name, "err": err.name, "cleanup": cleanup, "gw_key": gw_key, "pidfile": str(pidfile)}
+            _PROCS[key] = {"proc": proc, "out": out.name, "err": err.name, "cleanup": cleanup, "gw_key": gw_key, "pidfile": str(pidfile),
+                           "forwarder": forwarder}
         return {"proc": key, "mode": mode}
+
+    def _start_forwarder(self, ctx: CallContext, sock: str) -> tuple[subprocess.Popen[bytes], int]:
+        """bin/mesh-tcp-unix under the credential's netns prefix; returns it and its port."""
+        helper = Path(__file__).resolve().parents[2] / "bin" / "mesh-tcp-unix"
+        launch = ctx.transport.prepare_cli(ctx.credential, [sys.executable, str(helper), sock], child_env(), None)
+        proc = subprocess.Popen(launch.argv, env=launch.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, start_new_session=True)
+        line = [b""]
+        t = threading.Thread(target=lambda: line.__setitem__(0, proc.stdout.readline()), daemon=True)  # type: ignore[union-attr]
+        t.start()
+        t.join(15)
+        txt = line[0].strip().decode("ascii", "replace")
+        if not txt.isdigit():
+            _stop_group(proc)
+            raise NotSupported("the gateway forwarder did not start inside the credential's namespace")
+        pidfile = self._pid_dir() / f"{proc.pid}.json"
+        pidfile.write_text(json.dumps({"pid": proc.pid, "pgid": proc.pid, "argv0": launch.argv[0], "owner": os.getpid(), "started": time.time()}))
+        proc._mesh_pidfile = str(pidfile)  # type: ignore[attr-defined]
+        return proc, int(txt)
 
     def _pid_dir(self) -> Path:
         d = Path(self.clis.state) / "agents"
@@ -271,6 +314,8 @@ class CliAgentAdapter(Adapter):
                     os.unlink(f)
                 except OSError:
                     pass
+            if entry.get("forwarder") is not None:
+                _stop_group(entry["forwarder"])
             if entry.get("gw_key") and self.gateway is not None:
                 usage = self.gateway.close_session(entry["gw_key"])
                 if usage and self.kernel is not None and (usage.get("cost_usd") or usage.get("requests")):
@@ -281,6 +326,30 @@ class CliAgentAdapter(Adapter):
                 entry["cleanup"]()
             except Exception:
                 pass
+
+
+def _stop_group(proc: subprocess.Popen[Any]) -> None:
+    """Stop a helper and its process group; forget its pid file."""
+    try:
+        if proc.stdin:
+            proc.stdin.close()
+    except OSError:
+        pass
+    if proc.poll() is None:
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+            proc.wait(timeout=3)
+        except (OSError, subprocess.TimeoutExpired):
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                pass
+    pf = getattr(proc, "_mesh_pidfile", "")
+    if pf:
+        try:
+            os.unlink(pf)
+        except OSError:
+            pass
 
 
 def reap_orphans(state_dir: Path) -> list[int]:

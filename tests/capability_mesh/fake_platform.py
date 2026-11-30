@@ -32,6 +32,8 @@ class FakePlatform:
         #: the manifest's platform.secrets.hosts; None = not enforced
         self.ceiling = ceiling
         self.outside_approved: list[str] = []
+        #: the "run in the credential's namespace" prefix the fake hands out
+        self.netns_exec = ["env", "MESH_FAKE_NETNS=1"]
         self.vault: dict[str, dict[str, Any]] = {}  # id -> credential record (+ "value")
         self.pending_values: dict[str, str] = {}  # what "the user" types into the window
         self.nodes = {"node-tokyo": {"id": "node-tokyo", "name": "Tokyo 2", "region": "JP", "online": True, "environment": False}}
@@ -226,7 +228,7 @@ class FakePlatform:
                     cid = p.split("/")[3]
                     rec = plat.vault.get(cid) or {}
                     if rec.get("node"):
-                        return self._json(200, {"mode": "node", "node": rec["node"], "exec": ["env", "MESH_FAKE_NETNS=1"]})
+                        return self._json(200, {"mode": "node", "node": rec["node"], "exec": list(plat.netns_exec)})
                     return self._json(200, {"mode": "environment", "exec": []})
                 self._err(404, "not_supported")
 

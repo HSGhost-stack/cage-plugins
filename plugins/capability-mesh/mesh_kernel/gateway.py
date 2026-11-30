@@ -21,6 +21,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import shutil
+import socketserver
+from pathlib import Path
 import secrets as pysecrets
 import threading
 import time
@@ -36,6 +40,10 @@ from .transport.base import AuthSpec, HttpRequest, Transport
 
 HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailers", "transfer-encoding", "upgrade", "content-length", "host"}
 CLIENT_AUTH = {"authorization", "x-api-key", "x-goog-api-key", "api-key"}
+
+
+class _UnixHTTPServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    daemon_threads = True
 
 
 @dataclass
@@ -60,6 +68,9 @@ class GatewaySession:
     cost: float = 0.0
     unpriced: int = 0
     stopped: str = ""
+    #: served only on its own Unix socket (CLIs inside a credential's namespace), never on TCP
+    unix_server: Any = None
+    unix_dir: Any = None
 
 
 class LocalGateway:
@@ -71,25 +82,33 @@ class LocalGateway:
         self.port = 0
 
     # ---- lifecycle ----
+    def _handler(self, via_unix: bool) -> type:
+        gw = self
+
+        class H(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            timeout = 60  # socket read timeout: a slow or stuck client cannot hold a thread forever
+
+            def log_message(self, *a: Any) -> None:
+                pass
+
+            def address_string(self) -> str:  # Unix sockets have no client address
+                return "local"
+
+            def _any(self) -> None:
+                self.via_unix = via_unix
+                gw._handle(self)
+
+            do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = _any  # noqa: N815
+
+        return H
+
     def _ensure(self) -> None:
         with self._lock:
             if self._server is not None:
                 return
-            gw = self
-
-            class H(BaseHTTPRequestHandler):
-                protocol_version = "HTTP/1.1"
-
-                timeout = 60  # socket read timeout: a slow or stuck client cannot hold a thread forever
-
-                def log_message(self, *a: Any) -> None:
-                    pass
-
-                def _any(self) -> None:
-                    gw._handle(self)
-
-                do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = _any  # noqa: N815
-
+            H = self._handler(False)
             self._server = ThreadingHTTPServer(("127.0.0.1", 0), H)
             self._server.daemon_threads = True
             self.port = self._server.server_address[1]
@@ -117,12 +136,39 @@ class LocalGateway:
             self._sessions[sess.key_hash] = sess
         return f"http://127.0.0.1:{self.port}/s/{sid}", key
 
+    def open_unix(self, credential: Credential, upstream: str, auth: AuthSpec | None, unix_dir: Path, **kw: Any) -> tuple[str, str, str]:
+        """A session served only on its own Unix socket ``<unix_dir>/gw.sock`` (folder 0700,
+        socket 0600). Path-based Unix sockets are not scoped by network namespace, so a CLI
+        inside the credential's netns reaches it through a forwarder on the namespace's own
+        loopback. Returns (path prefix, key, socket path)."""
+        url, key = self.open(credential, upstream, auth, **kw)
+        prefix = urlsplit(url).path
+        unix_dir = Path(unix_dir)
+        unix_dir.mkdir(parents=True, exist_ok=True)
+        os.chmod(unix_dir, 0o700)
+        sock = unix_dir / "gw.sock"
+        old = os.umask(0o177)
+        try:
+            server = _UnixHTTPServer(str(sock), self._handler(True))
+        finally:
+            os.umask(old)
+        os.chmod(sock, 0o600)
+        threading.Thread(target=server.serve_forever, name="mesh-gateway-unix", daemon=True).start()
+        with self._lock:
+            s = self._sessions[hashlib.sha256(key.encode()).hexdigest()]
+            s.unix_server, s.unix_dir = server, unix_dir
+        return prefix, key, str(sock)
+
     def close_session(self, key: str) -> dict[str, Any] | None:
         """End a job's session; returns what went through it (for spend accounting)."""
         with self._lock:
             s = self._sessions.pop(hashlib.sha256(key.encode()).hexdigest(), None)
         if s is None:
             return None
+        if s.unix_server is not None:
+            s.unix_server.shutdown()
+            s.unix_server.server_close()
+            shutil.rmtree(s.unix_dir, ignore_errors=True)
         return {"credential": s.credential.id, "model": s.model, "requests": s.requests, "input_tokens": s.input_tokens,
                 "output_tokens": s.output_tokens, "cost_usd": round(s.cost, 6) if s.pricer else None, "unpriced": s.unpriced,
                 "stopped": s.stopped}
@@ -168,7 +214,10 @@ class LocalGateway:
         with self._lock:
             sess = self._sessions.get(hashlib.sha256(key.encode()).hexdigest()) if key else None
         # key and path are checked before a single body byte is read
-        if sess is None or sess.expires < time.time() or not parts.path.startswith(sess.prefix + "/"):
+        via_unix = bool(getattr(h, "via_unix", False))
+        if sess is None or sess.expires < time.time() or not parts.path.startswith(sess.prefix + "/") \
+                or (sess.unix_server is not None) != via_unix or (via_unix and h.server is not sess.unix_server):
+            # a Unix-socket session is only served on its own socket, a TCP one only on TCP
             self._err(h, 401, "authentication_error", "unknown or expired gateway key")
             return
         if sess.stopped:
