@@ -226,6 +226,7 @@ PANEL: dict[str, Callable[[MeshKernel, dict[str, Any]], Any]] = {
     # review
     "catalog.status": lambda k, p: k.catalog.status(),
     "catalog.draft": lambda k, p: k.catalog.get_draft(str(p["draft_id"])),
+    "catalog.manifest": lambda k, p: (lambda a: a.m if a else None)(k.catalog.manifests.get(f"manifest:{p.get('id')}")),
     "catalog.approve_draft": lambda k, p: k.catalog.approve(str(p["draft_id"])),
     "catalog.reject_draft": lambda k, p: k.catalog.reject(str(p["draft_id"])),
     "catalog.approve_hosts": lambda k, p: (k.catalog.approve_hosts([str(h) for h in p.get("hosts") or []]), k.catalog.reload(), {"ok": True})[-1],

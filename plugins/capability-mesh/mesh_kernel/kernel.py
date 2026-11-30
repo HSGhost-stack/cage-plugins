@@ -542,10 +542,14 @@ class MeshKernel:
     def vendor_models(self, cred_id: str) -> list[str]:
         cred = self.credentials.get(cred_id)
         a = self.adapter(cred.adapter)
+        listed = [m["model"] for m in self.catalog.models if m.get("adapter") == a.id]
         fn = getattr(a, "list_models", None)
         if fn is None:
-            return [m["model"] for m in self.catalog.models if m.get("adapter") == a.id]
-        return fn(cred, self.transport)
+            return listed
+        try:
+            return fn(cred, self.transport) or listed
+        except MeshError:
+            return listed  # a gateway without /models (or offline) just offers no suggestions
 
     def status(self) -> dict[str, Any]:
         return {
