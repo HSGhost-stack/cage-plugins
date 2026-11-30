@@ -798,8 +798,8 @@
       "runtime": "python3",
       "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/capability-mesh/icon.svg",
       "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/capability-mesh-0.1.0.tar.gz",
-      "sha256": "216cb927d7f1ac8c88056494f929e244544be4dcfdd7d85771f831b83d83adb8",
-      "bytes": 153054
+      "sha256": "8cef7523cabbe9d0d88c7d4925b250486666c03b77559a0d2001630bbc68c7b2",
+      "bytes": 153061
     },
     {
       "name": "chrome-devtools",

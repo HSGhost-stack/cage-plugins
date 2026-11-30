@@ -382,6 +382,7 @@ class PlatformTransport(Transport):
             "node_state": rec.get("node_state", ""),
             "released": bool(rec.get("released")),
             "extra_hosts": rec.get("extra_hosts") or [],
+            "ever_released": bool(rec.get("ever_released")),
         }
 
     def secret_put(self, credential: Credential, value: str) -> dict[str, Any]:
