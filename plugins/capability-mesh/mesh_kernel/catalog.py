@@ -95,6 +95,8 @@ class Catalog:
         self.active: dict[str, Any] = {}
         self.models: list[dict[str, Any]] = []
         self.presets: list[dict[str, Any]] = []
+        self.clis: dict[str, Any] = {}
+        self.oauth: list[dict[str, Any]] = []
         self.manifests: dict[str, ManifestAdapter] = {}
         self.problems: list[str] = []
         self.reload()
@@ -111,6 +113,10 @@ class Catalog:
                 models = list(data.get("models") or [])
             elif rel == "presets.json":
                 index["_presets"] = list(data.get("presets") or [])
+            elif rel == "clis.json":
+                index["_clis"] = dict(data.get("clis") or {})
+            elif rel == "oauth.json":
+                index["_oauth"] = list(data.get("recipes") or [])
             elif rel.startswith("manifests/"):
                 data["_origin"] = origin
                 manifests.append(data)
@@ -149,6 +155,8 @@ class Catalog:
             }
             self.models = list(chosen[1]) if chosen else []
             self.presets = list(chosen[0].get("_presets") or []) if chosen else []
+            self.clis = dict(chosen[0].get("_clis") or {}) if chosen else {}
+            self.oauth = list(chosen[0].get("_oauth") or []) if chosen else []
             self.manifests = {}
             for m in (list(chosen[2]) if chosen else []) + local_mans:
                 try:

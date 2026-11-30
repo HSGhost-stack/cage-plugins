@@ -478,7 +478,7 @@ def platform(data):
     """Check contributes.platform as the application does: a ceiling of hosts
     secrets may be sent to, optional release, optional node egress."""
     name, p = data["name"], data["contributes"]["platform"]
-    only(f"{name}: platform", p, {"secrets", "egress"})
+    only(f"{name}: platform", p, {"secrets", "egress", "oauth"})
     floor = tuple(int(part) for part in re.sub(r"^(>=|\^)", "", data["engines"]["cage"]).split("."))
     if floor < PLATFORM_SINCE:
         fail(f"{name}: platform needs engines.cage of at least {'.'.join(map(str, PLATFORM_SINCE))}")
@@ -496,6 +496,33 @@ def platform(data):
             fail(f"{name}: platform.secrets.release must be true or false")
     if "egress" in p and not isinstance(p["egress"], bool):
         fail(f"{name}: platform.egress must be true or false")
+    if "oauth" in p:
+        recipes = p["oauth"]
+        if "secrets" not in p or not isinstance(recipes, list) or not 0 < len(recipes) <= 8:
+            fail(f"{name}: platform.oauth must list one to eight recipes and needs platform.secrets")
+        ids = []
+        for r in recipes:
+            only(f"{name}: platform.oauth", r, {"id", "title", "authorizeUrl", "tokenUrl", "clientId", "clientSecret", "scopes",
+                                                "redirect", "authorizeParams", "tokenFormat", "pkce"})
+            rid = str(r.get("id", ""))
+            if not NAME.match(rid) or rid in ids or not isinstance(r.get("clientId"), str) or not r["clientId"]:
+                fail(f"{name}: platform.oauth needs a unique id and a clientId")
+            for key in ("authorizeUrl", "tokenUrl"):
+                if not https_ok(str(r.get(key, "")).split("?")[0]):
+                    fail(f"{name}: platform.oauth {rid}: {key} must be https on a public name")
+            red = r.get("redirect", {})
+            only(f"{name}: platform.oauth {rid}: redirect", red, {"host", "port", "path"})
+            port = red.get("port", 0)
+            if (red.get("host") not in ("localhost", "127.0.0.1") or not isinstance(port, int) or isinstance(port, bool)
+                    or not (port == 0 or 1024 <= port <= 65535) or not str(red.get("path", "")).startswith("/")):
+                fail(f"{name}: platform.oauth {rid}: redirect must be localhost/127.0.0.1, port 0 or 1024-65535, and a /path")
+            params = r.get("authorizeParams", {})
+            reserved = {"response_type", "client_id", "redirect_uri", "state", "code_challenge", "code_challenge_method", "scope"}
+            if not isinstance(params, dict) or len(params) > 8 or set(params) & reserved or not all(isinstance(v, str) for v in params.values()):
+                fail(f"{name}: platform.oauth {rid}: authorizeParams takes up to eight string values and cannot override the protocol's own")
+            if r.get("tokenFormat", "form") not in ("form", "json"):
+                fail(f"{name}: platform.oauth {rid}: tokenFormat must be form or json")
+            ids.append(rid)
 
 
 def https_ok(address):

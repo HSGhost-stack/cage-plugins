@@ -8,12 +8,18 @@ stdout: {"status","headers","body_b64"|"path"} or {"error": "..."}
 
 from __future__ import annotations
 
-import base64
-import json
+import os
 import sys
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+# Run as a script, this folder would come first on sys.path and its modules
+# (platform.py, ...) would shadow the standard library. Drop it first.
+_HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:] = [p for p in sys.path if os.path.abspath(p or os.curdir) != _HERE]
+sys.path.insert(0, os.path.dirname(os.path.dirname(_HERE)))
+
+import base64  # noqa: E402
+import json  # noqa: E402
+from pathlib import Path  # noqa: E402
 
 from mesh_kernel.transport.sender import Outgoing, urllib_send  # noqa: E402
 

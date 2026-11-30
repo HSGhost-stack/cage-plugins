@@ -110,17 +110,58 @@ async function renderCaps(main) {
 
 // ---------- page 2: vendors & credentials ----------
 async function renderCreds(main) {
-  const [creds, presets, status] = await Promise.all([panel("credentials.list"), panel("presets"), panel("status")]);
+  const [creds, presets, status, clis] = await Promise.all([panel("credentials.list"), panel("presets"), panel("status"), panel("clis.list")]);
   S.status = status;
+  S.clis = clis;
+  S.creds = creds;
   main.textContent = "";
   main.append(h("div", { class: "toolbar" }, h("h2", {}, t("nav.creds")), h("button", { class: "primary", onclick: () => pickPreset(presets) }, t("creds.addVendor"))));
-  if (!creds.length) { main.append(h("p", { class: "muted" }, t("creds.empty"))); return; }
+  if (!creds.length) main.append(h("p", { class: "muted" }, t("creds.empty")));
+  else main.append(credList(creds));
+  main.append(h("h3", {}, t("cli.section")), cliSection(clis));
+}
+
+function cliSection(clis) {
+  const box = h("div", { class: "cards" });
+  for (const c of clis) {
+    const card = h("div", { class: "card" }, h("h3", {}, c.title, h("span", { class: "muted small" }, " · " + t("cli.minVersion", { v: c.min_version }))));
+    if (!c.installs.length) card.append(h("p", { class: "muted" }, t("cli.none")));
+    for (const i of c.installs) {
+      const sel = c.selected && c.selected.path === i.path;
+      card.append(h("div", { class: "small" + (i.meets_minimum ? "" : " err") }, h("code", {}, i.path), ` · ${i.version || "?"} · ${t("cli.src." + i.source)}${i.plugin ? " (" + i.plugin + ")" : ""}`,
+        sel ? h("span", { class: "tag" }, t("cli.selected")) : null));
+    }
+    if (c.outdated) card.append(h("p", { class: "small err" }, t("cli.outdated", { v: c.min_version })));
+    if (!c.headless) card.append(h("p", { class: "muted small" }, t("cli.noHeadless")));
+    if ((c.missing || c.outdated) && c.market_plugin) card.append(h("p", { class: "muted small" }, t("cli.marketHint", { p: c.market_plugin })));
+    const inst = c.install || {};
+    if (inst.state === "running") card.append(h("p", { class: "muted small" }, t("cli.installing")));
+    else if (inst.state === "failed") card.append(h("p", { class: "small err" }, t("cli.installFailed", { e: inst.error })));
+    if (c.can_install_private && (c.missing || c.outdated) && inst.state !== "running") {
+      card.append(h("button", { onclick: async () => {
+        await guard(() => panel("clis.install", { name: c.name }));
+        const tick = setInterval(async () => {
+          const all = await guard(() => panel("clis.list"));
+          const me = all && all.find((x) => x.name === c.name);
+          if (!me || !me.install || me.install.state !== "running") { clearInterval(tick); if (S.page === "creds") go("creds"); }
+        }, 2000);
+        go("creds");
+      } }, t("cli.installPrivate", { v: c.private_version })));
+    }
+    box.append(card);
+  }
+  return box;
+}
+
+function credList(creds) {
   const list = h("div", { class: "list" });
   for (const c of creds) {
     const eg = c.egress || {};
     const egText = eg.mode === "node" ? eg.node : eg.mode === "proxy" ? eg.url : t("creds.egress.env");
     list.append(h("div", { class: "row" },
-      h("div", { class: "grow" }, h("b", {}, c.label || c.id), h("span", { class: "muted" }, ` ${c.id} · ${c.adapter} · ${t("kind." + c.kind)}`),
+      h("div", { class: "grow" }, h("b", {}, c.label || c.id), h("span", { class: "muted" }, ` ${c.id} · ${c.adapter} · ${t("kind." + c.kind)}${c.mode ? " · " + t("mode." + c.mode) : ""}`),
+        c.token_visible ? h("span", { class: "tag warn" }, t("vis." + c.token_visible)) : null,
+        c.oauth && c.oauth.relogin ? h("span", { class: "tag warn" }, t("sub.relogin")) : null,
         h("div", { class: "muted small" }, `${t("creds.egress")}: ${egText} · ${t("creds.usage", { calls: c.usage.calls_24h, usd: usd(c.usage.usd_24h) })}`,
           c.state_detail ? ` · ${c.state_detail}` : "")),
       badge(c.state),
@@ -132,7 +173,7 @@ async function renderCreds(main) {
         }
       } }, t("common.delete"))));
   }
-  main.append(list);
+  return list;
 }
 
 function pickPreset(presets) {
@@ -152,7 +193,6 @@ async function editCred(existing, preset) {
   const labelIn = h("input", { value: c.label || "" });
   const kindSel = select(["api_key", "api_key_base_url", "subscription", "local"].map((k) => [k, t("kind." + k)]), c.kind, () => sync());
   const urlIn = h("input", { value: c.base_url || "", placeholder: preset && preset.base_url === "https://" ? "https://" : "" });
-  const homeIn = h("input", { value: (c.extra || {}).home || "" });
   const dailyIn = h("input", { type: "number", step: "0.01", value: (c.caps || {}).daily_usd ?? "" });
   const monthlyIn = h("input", { type: "number", step: "0.01", value: (c.caps || {}).monthly_usd ?? "" });
   const enabledIn = h("input", { type: "checkbox", checked: c.enabled !== false });
@@ -160,16 +200,23 @@ async function editCred(existing, preset) {
   const egressIn = platform
     ? select([["", t("creds.egress.env")], ...nodes.map((n) => [n.id, `${n.name}${n.region ? " · " + n.region : ""}${n.online ? "" : " (offline)"}`])], eg.mode === "node" ? eg.node : "")
     : h("input", { value: eg.mode === "proxy" ? (existing ? "" : eg.url) : "", placeholder: eg.mode === "proxy" ? eg.url : "http://127.0.0.1:7890" });
+  const cliInfo = (S.clis || []).find((x) => x.adapter === c.adapter);
+  const modes = cliInfo ? [...cliInfo.modes, ...(c.mode === "release" ? ["release"] : [])] : [];
+  const modeSel = select(modes.map((m) => [m, t("mode." + m)]), c.mode || (cliInfo && cliInfo.default_mode), () => sync());
+  const upstreamOpts = (S.creds || []).filter((x) => x.kind !== "subscription" && ["openai", "anthropic"].includes(x.adapter));
+  const upstreamSel = select([["", "—"], ...upstreamOpts.map((x) => [x.id, `${x.label || x.id} (${x.adapter})`])], (c.extra || {}).upstream || "");
+  const modeField = field(t("sub.mode"), modeSel, cliInfo && cliInfo.terms_note ? t("sub.terms") : null);
+  const upstreamField = field(t("sub.upstream"), upstreamSel);
   const urlField = field(t("creds.baseUrl"), urlIn);
-  const homeField = field(t("creds.home"), homeIn);
   const sync = () => {
     urlField.style.display = ["api_key_base_url", "local"].includes(kindSel.value) || urlIn.value ? "" : "none";
-    homeField.style.display = kindSel.value === "subscription" ? "" : "none";
+    modeField.style.display = cliInfo && kindSel.value === "subscription" ? "" : "none";
+    upstreamField.style.display = cliInfo && kindSel.value === "subscription" && modeSel.value === "inject" ? "" : "none";
   };
   const secretBox = h("div", { class: "secret" });
   const body = h("div", { class: "form" },
     field(t("creds.adapter"), h("input", { value: c.adapter, disabled: true })),
-    field(t("creds.id"), idIn), field(t("creds.label"), labelIn), field(t("creds.kind"), kindSel), urlField, homeField,
+    field(t("creds.id"), idIn), field(t("creds.label"), labelIn), field(t("creds.kind"), kindSel), modeField, upstreamField, urlField,
     field(platform ? t("creds.egress") : t("creds.proxy"), egressIn),
     h("div", { class: "inline" }, h("span", { class: "lbl" }, t("creds.caps")), field(t("creds.daily"), dailyIn), field(t("creds.monthly"), monthlyIn)),
     h("label", { class: "check" }, enabledIn, t("creds.enabled")),
@@ -178,7 +225,10 @@ async function editCred(existing, preset) {
   const collect = () => {
     const out = { id: idIn.value.trim(), label: labelIn.value.trim(), adapter: c.adapter, kind: kindSel.value, base_url: urlIn.value.trim(), enabled: enabledIn.checked,
       extra: { ...(c.extra || {}) }, caps: {} };
-    if (homeIn.value.trim()) out.extra.home = homeIn.value.trim(); else delete out.extra.home;
+    if (cliInfo && kindSel.value === "subscription") {
+      out.mode = modeSel.value;
+      if (modeSel.value === "inject" && upstreamSel.value) out.extra.upstream = upstreamSel.value; else delete out.extra.upstream;
+    }
     if (dailyIn.value !== "") out.caps.daily_usd = Number(dailyIn.value);
     if (monthlyIn.value !== "") out.caps.monthly_usd = Number(monthlyIn.value);
     if (platform) out.egress = egressIn.value ? { mode: "node", node: egressIn.value } : { mode: "env" };
@@ -200,6 +250,7 @@ async function editCred(existing, preset) {
 
 function renderSecret(box, cred, platform) {
   box.textContent = "";
+  if (cred.kind === "subscription" && (S.clis || []).some((x) => x.adapter === cred.adapter)) { renderSubscription(box, cred, platform); return; }
   const needs = cred.kind !== "local" && !((cred.extra || {}).static_key);
   if (!needs) { box.append(h("p", { class: "muted" }, t("creds.secret.notNeeded"))); return; }
   const set = cred.secret_set || (cred.secret && cred.secret.set);
@@ -230,6 +281,68 @@ function renderSecret(box, cred, platform) {
       if (r && r.ok) { notify(t("common.saved")); renderSecret(box, { ...cred, secret_set: true }, platform); }
     } }, t("creds.secret.localBtn")), h("small", { class: "muted" }, t("creds.secret.localHint")));
   }
+}
+
+function openUrl(url) {
+  request("ui/openUrl", { url }).catch(() => copy(url).then(() => notify(t("common.copied"))));
+}
+
+function renderSubscription(box, cred, platform) {
+  box.textContent = "";
+  const mode = cred.mode;
+  if (cred.token_visible) box.append(h("p", { class: "small" }, h("span", { class: "tag warn" }, t("vis." + cred.token_visible))));
+  if (mode === "official_client") {
+    const out = h("pre", { class: "text small" });
+    const links = h("div", { class: "inline" });
+    const input = h("input", { placeholder: t("sub.loginInput") });
+    let session = null, tick = null;
+    const draw = (v) => {
+      out.textContent = (v.lines || []).join("\n");
+      links.textContent = "";
+      for (const u of v.urls || []) links.append(h("button", { class: "small", onclick: () => openUrl(u) }, `${t("sub.open")} ${new URL(u).host}`));
+      for (const c of v.codes || []) links.append(h("span", { class: "tag" }, c));
+      if (v.done) clearInterval(tick);
+    };
+    box.append(h("div", { class: "inline" },
+      h("button", { class: "primary", onclick: async () => {
+        const v = await guard(() => panel("cli.login_start", { id: cred.id }));
+        if (!v) return;
+        session = v.session; draw(v);
+        clearInterval(tick);
+        tick = setInterval(async () => { const p = await guard(() => panel("cli.login_poll", { session })); if (p) draw(p); else clearInterval(tick); }, 1500);
+      } }, t("sub.login")),
+      h("button", { onclick: async () => {
+        const st = await guard(() => panel("cli.login_status", { id: cred.id }));
+        if (st) notify(st.known ? (st.logged_in ? t("sub.loggedIn") : t("sub.notLoggedIn")) + (st.output ? " — " + st.output.slice(0, 200) : "") : "?");
+      } }, t("sub.loginStatus"))),
+      links, out,
+      h("div", { class: "inline" }, input, h("button", { onclick: async () => {
+        if (!session || !input.value) return;
+        const v = await guard(() => panel("cli.login_input", { session, text: input.value }));
+        input.value = "";
+        if (v) draw(v);
+      } }, t("sub.send"))));
+    return;
+  }
+  if (mode === "inject" && (cred.extra || {}).upstream) { box.append(h("p", { class: "muted" }, t("creds.secret.notNeeded"))); return; }
+  if (mode === "inject") {
+    const st = h("p", { class: "muted small" }, cred.secret_set ? t("sub.oauthDone") : "");
+    box.append(h("button", { class: "primary", onclick: async () => {
+      const r = await guard(() => panel("credentials.oauth_start", { id: cred.id }));
+      if (!r) return;
+      if (r.authorize_url) openUrl(r.authorize_url);
+      st.textContent = t("sub.oauthWaiting");
+      const tick = setInterval(async () => {
+        const s = await guard(() => panel("credentials.oauth_status", { flow: r.flow }));
+        if (!s || s.state === "waiting") return;
+        clearInterval(tick);
+        st.textContent = s.state === "done" ? t("sub.oauthDone") : (s.error || s.state);
+      }, 2000);
+    } }, t("sub.oauth")), st);
+    return;
+  }
+  // release mode: the token itself is entered like a secret
+  renderSecret(box, { ...cred, kind: "api_key" }, platform);
 }
 
 // ---------- page 3: routing groups ----------

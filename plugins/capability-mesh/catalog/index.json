@@ -1,10 +1,12 @@
 {
   "catalog": "capability-mesh-catalog",
   "files": {
+    "clis.json": "727b8d7e08c5114d7527ca85a1ec3a0a4eec28ff35619578138acb73e562e3cd",
     "manifests/tripo3d.json": "1355b38a2080a3602ca203ab36fafa70c4191768ec9f678b7a8189070fdddff2",
     "models.json": "9e7cb0b4781431b399cf9b4ccb6fffb9f99075e21cb47907da38f20680570023",
+    "oauth.json": "6527e5462b321ce7d3821e73967450cb13e661e510e52fec6f9103c560705b6a",
     "presets.json": "db61a4159ff61af443f312200e056408f6c6f3296377f5d73f0a4a1ea9854332"
   },
   "schema": 1,
-  "version": "2026.11.30.1"
+  "version": "2026.11.30.2"
 }

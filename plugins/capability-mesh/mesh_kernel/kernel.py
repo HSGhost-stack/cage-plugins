@@ -25,10 +25,13 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .adapters import Adapter, CallContext, builtin_adapters
+from .adapters import Adapter, CallContext, CliAgentAdapter, builtin_adapters
 from .catalog import Catalog
+from .clis import CliManager
 from .contracts import CONTRACTS, get_contract, list_contracts
 from .convert import ConverterRegistry
+from .gateway import LocalGateway
+from .oauth import OAuthManager
 from .credentials import Credential, CredentialStore
 from .errors import (
     EgressUnavailable,
@@ -102,6 +105,7 @@ class MeshKernel:
         project_dir: str | Path | None = None,
         poll_scale: float = 1.0,
         resume: bool = True,
+        real_home: Path | None = None,
     ) -> None:
         self.state_dir = Path(state_dir)
         self.state_dir.mkdir(parents=True, exist_ok=True)
@@ -117,6 +121,15 @@ class MeshKernel:
         self.sessions = SessionStore(self.state_dir)
         self.settings_store = JsonStore(self.state_dir / "settings.json", DEFAULT_SETTINGS)
         self._builtin = builtin_adapters()
+        self.clis = CliManager(self.state_dir, self.catalog.clis, self.transport, real_home=real_home)
+        self.gateway = LocalGateway(self.transport)
+        self.oauth = OAuthManager(self.state_dir, self.catalog.oauth, self.transport)
+        if self.transport.name == "standalone":
+            self.transport.oauth = self.oauth  # type: ignore[attr-defined]
+        for a in self._builtin.values():
+            if isinstance(a, CliAgentAdapter):
+                a.clis, a.gateway, a.kernel = self.clis, self.gateway, self
+        self._signins: dict[str, dict[str, Any]] = {}
         self.jobs = JobStore(self, self.state_dir, poll_scale=poll_scale)
         self._lock = threading.RLock()
         if resume:
@@ -451,7 +464,15 @@ class MeshKernel:
             if (existing.egress or {}).get("mode") == "proxy" and "egress" not in data:
                 merged["egress"] = existing.egress  # keep the unmasked proxy url
         cred = Credential.from_dict(merged)
-        self.adapter(cred.adapter)
+        a = self.adapter(cred.adapter)
+        if cred.kind == "subscription" and isinstance(a, CliAgentAdapter):
+            spec = self.clis.spec(a.cli_name)
+            if not cred.mode:
+                cred.mode = spec.get("default_mode") or "official_client"
+            if cred.mode not in (spec.get("modes") or []) + ["release"]:
+                raise InvalidRequest(f"{spec.get('title')} supports {spec.get('modes')} modes")
+            if cred.mode == "release" and not (cred.cli or {}).get("env") and not (cred.cli or {}).get("file"):
+                raise InvalidRequest("release mode needs cli.env or cli.file (where the token goes)")
         self.credentials.put(cred)
         sync = self.transport.sync_credential(cred)
         return {"credential": cred.public(), "egress": sync}
@@ -500,6 +521,14 @@ class MeshKernel:
                 except MeshError as exc:
                     d["secret"] = {"error": str(exc)}
             d["usage"] = self.quota.usage(c.id)
+            d["token_visible"] = c.token_visible
+            a = self._builtin.get(c.adapter)
+            if isinstance(a, CliAgentAdapter):
+                d["cli"] = a.cli_name
+                d["oauth_recipe"] = (self.oauth_recipe_for(a.cli_name) or {}).get("id") if c.kind == "subscription" else None
+            om = self.oauth.info(c.id)
+            if om:
+                d["oauth"] = {"recipe": om.get("recipe"), "expires": om.get("expires"), "relogin": om.get("relogin")}
             blocked, why = self.quota.blocked_until(c)
             eg = self.transport.egress_status(c)
             if not c.enabled:
@@ -514,6 +543,68 @@ class MeshKernel:
                 d["state"] = "ok"
             out.append(d)
         return out
+
+    # ---- subscriptions: CLIs, sign-in ----
+    def oauth_recipe_for(self, cli: str) -> dict[str, Any] | None:
+        return self.oauth.recipe_for_cli(cli)
+
+    def _cli_of(self, cred: Credential) -> str:
+        a = self._builtin.get(cred.adapter)
+        if not isinstance(a, CliAgentAdapter):
+            raise InvalidRequest(f"credential {cred.id!r} is not a CLI credential")
+        return a.cli_name
+
+    def cli_login(self, cred_id: str) -> dict[str, Any]:
+        cred = self.credentials.get(cred_id)
+        if cred.kind != "subscription" or cred.mode != "official_client":
+            raise InvalidRequest("the CLI's own login is for official-client credentials")
+        return self.clis.login_start(self._cli_of(cred), cred, self.transport.name == "platform")
+
+    def cli_login_status(self, cred_id: str) -> dict[str, Any]:
+        cred = self.credentials.get(cred_id)
+        return self.clis.login_status(self._cli_of(cred), cred)
+
+    def oauth_start(self, cred_id: str) -> dict[str, Any]:
+        """Sign a subscription in for inject mode. Runs in the background; poll oauth_status."""
+        cred = self.credentials.get(cred_id)
+        if cred.kind != "subscription" or cred.mode != "inject":
+            raise InvalidRequest("sign-in is for subscription credentials in inject mode")
+        recipe = self.oauth_recipe_for(self._cli_of(cred))
+        if not recipe:
+            raise NotSupported("this vendor has no sign-in recipe; use official-client mode")
+        if self.transport.name == "platform":
+            sid = new_id("o")
+            rec: dict[str, Any] = {"state": "waiting", "credential": cred_id, "recipe": recipe["id"]}
+            self._signins[sid] = rec
+
+            def run() -> None:
+                try:
+                    self.transport.oauth_login(cred, recipe["id"], list(recipe.get("api_hosts") or []))  # type: ignore[attr-defined]
+                    self.credentials.mark_secret(cred_id, True)
+                    rec["state"] = "done"
+                except MeshError as exc:
+                    rec["state"], rec["error"] = "failed", str(exc)
+
+            threading.Thread(target=run, daemon=True).start()
+            return {"flow": sid, "where": "host"}
+        def store_extra(cid: str, extra: dict[str, Any]) -> None:
+            if extra:
+                c = self.credentials.get(cid)
+                c.extra = {**(c.extra or {}), **extra}
+                self.credentials.put(c)
+            self.credentials.mark_secret(cid, True)
+
+        res = self.oauth.start(cred, recipe["id"], self.transport.secrets, store_extra)  # type: ignore[attr-defined]
+        self._signins[res["flow"]] = {"oauth_flow": res["flow"]}
+        return {**res, "where": "browser"}
+
+    def oauth_status(self, flow: str) -> dict[str, Any]:
+        rec = self._signins.get(flow)
+        if rec is None:
+            raise NotFound("sign-in not found")
+        if "oauth_flow" in rec:
+            return self.oauth.flow(rec["oauth_flow"])
+        return dict(rec)
 
     def refresh_balance(self, cred_id: str) -> dict[str, Any] | None:
         cred = self.credentials.get(cred_id)

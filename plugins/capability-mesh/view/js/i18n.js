@@ -38,6 +38,17 @@ const zh = {
   "review.drafts": "适配器草稿", "review.hosts": "新出现的主机", "review.empty": "没有待审核的内容。", "review.approve": "批准", "review.reject": "拒绝",
   "review.newHosts": "新主机", "review.replaces": "替换版本 {v}", "review.new": "新增适配器", "review.note": "模型说明", "review.diff": "变更",
   "review.problems": "目录问题",
+  "cli.section": "命令行工具", "cli.none": "未找到", "cli.selected": "使用中", "cli.minVersion": "最低版本 {v}",
+  "cli.outdated": "已安装的版本低于最低版本 {v}。可以安装 Mesh 私有副本（不会改动已有安装）。",
+  "cli.installPrivate": "安装私有副本 {v}", "cli.installing": "正在下载并校验…", "cli.installFailed": "安装失败：{e}",
+  "cli.marketHint": "在插件市场安装「{p}」，由 Cage 安装和校验。", "cli.noHeadless": "暂不支持无界面运行，只用于识别。",
+  "cli.src.desktop_app": "桌面应用", "cli.src.system": "系统", "cli.src.user": "用户目录", "cli.src.npm": "npm 全局", "cli.src.private": "Mesh 私有",
+  "sub.mode": "使用方式", "mode.official_client": "官方客户端", "mode.inject": "注入（令牌不进环境）", "mode.release": "交给命令行（令牌进环境）",
+  "sub.terms": "在官方客户端以外使用订阅令牌，可能违反厂商的服务条款。",
+  "sub.upstream": "改用一条 API 密钥凭据（可空）", "sub.login": "登录（官方客户端）", "sub.loginStatus": "检查登录状态",
+  "sub.loggedIn": "已登录", "sub.notLoggedIn": "未登录", "sub.send": "发送", "sub.open": "打开", "sub.loginInput": "需要时在这里粘贴验证码",
+  "sub.oauth": "登录（OAuth）", "sub.oauthWaiting": "等待在浏览器中完成登录…", "sub.oauthDone": "已登录", "sub.relogin": "需要重新登录",
+  "vis.official_client": "令牌在环境内可见（官方客户端模式）", "vis.released": "令牌在环境内可见",
 };
 
 const en = {
@@ -79,6 +90,17 @@ const en = {
   "review.drafts": "Adapter drafts", "review.hosts": "New hosts", "review.empty": "Nothing to review.", "review.approve": "Approve", "review.reject": "Reject",
   "review.newHosts": "New hosts", "review.replaces": "Replaces version {v}", "review.new": "New adapter", "review.note": "Model's note", "review.diff": "Changes",
   "review.problems": "Catalog problems",
+  "cli.section": "Command-line tools", "cli.none": "not found", "cli.selected": "in use", "cli.minVersion": "minimum {v}",
+  "cli.outdated": "The installed version is older than {v}. Mesh can install a private copy (existing installs stay as they are).",
+  "cli.installPrivate": "Install private copy {v}", "cli.installing": "Downloading and verifying…", "cli.installFailed": "Install failed: {e}",
+  "cli.marketHint": "Install the “{p}” plugin from the market; it is installed and verified by the host.", "cli.noHeadless": "No headless mode yet; detection only.",
+  "cli.src.desktop_app": "desktop app", "cli.src.system": "system", "cli.src.user": "user", "cli.src.npm": "npm global", "cli.src.private": "Mesh private",
+  "sub.mode": "Mode", "mode.official_client": "Official client", "mode.inject": "Inject (token stays outside)", "mode.release": "Hand token to the CLI",
+  "sub.terms": "Using subscription tokens outside the vendor's official client may break its terms.",
+  "sub.upstream": "Use an API-key credential instead (optional)", "sub.login": "Sign in (official client)", "sub.loginStatus": "Check sign-in",
+  "sub.loggedIn": "signed in", "sub.notLoggedIn": "not signed in", "sub.send": "Send", "sub.open": "Open", "sub.loginInput": "Paste a code here when asked",
+  "sub.oauth": "Sign in (OAuth)", "sub.oauthWaiting": "Waiting for the browser sign-in…", "sub.oauthDone": "Signed in", "sub.relogin": "Sign in again",
+  "vis.official_client": "Token visible in the environment (official client)", "vis.released": "Token visible in the environment",
 };
 
 let table = zh;

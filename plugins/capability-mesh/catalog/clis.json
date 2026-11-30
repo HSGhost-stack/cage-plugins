@@ -1,0 +1,320 @@
+{
+  "note": "Code-agent CLIs Mesh can drive. Shared installs are execute-only; Mesh installs its own pinned copy only into its private data folder. Per-credential HOMEs never touch the real ~/.codex, ~/.claude or ~/.gemini.",
+  "clis": {
+    "codex": {
+      "title": "Codex CLI",
+      "adapter": "codex_cli",
+      "binary": "codex",
+      "version_args": [
+        "--version"
+      ],
+      "min_version": "0.50.0",
+      "sources": [
+        {
+          "kind": "desktop_app",
+          "plugin": "codex-app",
+          "path": "/usr/lib/chatgpt/resources/codex"
+        },
+        {
+          "kind": "path"
+        },
+        {
+          "kind": "file",
+          "path": "~/.local/bin/codex"
+        },
+        {
+          "kind": "npm_global",
+          "path": "~/.local/lib/node_modules/@openai/codex/bin/codex.js",
+          "node": true
+        }
+      ],
+      "market_plugin": "codex-app",
+      "private": {
+        "version": "0.172.0",
+        "platforms": {
+          "linux-x64": {
+            "tarballs": [
+              {
+                "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.172.0-linux-x64.tgz",
+                "integrity": "sha512-YJq6Wz3PFXV5LZ0OQc3/o+gpM3pLmQ/8n8uM2zF/m0O/8zED+uSPT8Ln1KGRrqR8Q6eon9YdWlhueAunVTZ+eg==",
+                "dir": "platform"
+              }
+            ],
+            "entry": "platform/vendor/x86_64-unknown-linux-musl/bin/codex"
+          },
+          "linux-arm64": {
+            "tarballs": [
+              {
+                "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.172.0-linux-arm64.tgz",
+                "integrity": "sha512-qLH5VdeTkPlknWgKkU11IlGMyyxKXp9vcj65libT3Zp4P3Kt7gEbK4YDXlDBqWtA09+fGnIUpWERs6BaNo86DA==",
+                "dir": "platform"
+              }
+            ],
+            "entry": "platform/vendor/aarch64-unknown-linux-musl/bin/codex"
+          }
+        }
+      },
+      "home": {
+        "env": {
+          "CODEX_HOME": "{home}/.codex"
+        },
+        "dirs": [
+          ".codex"
+        ]
+      },
+      "modes": [
+        "official_client",
+        "inject"
+      ],
+      "default_mode": "official_client",
+      "terms_note": true,
+      "login": {
+        "argv": [
+          "login",
+          "--device-auth"
+        ],
+        "status": [
+          "login",
+          "status"
+        ]
+      },
+      "gateway": {
+        "protocol": "openai",
+        "args": [
+          "-c",
+          "model_provider=\"mesh\"",
+          "-c",
+          "model_providers.mesh.name=\"mesh\"",
+          "-c",
+          "model_providers.mesh.base_url=\"{base}\"",
+          "-c",
+          "model_providers.mesh.env_key=\"MESH_GATEWAY_KEY\"",
+          "-c",
+          "model_providers.mesh.wire_api=\"responses\""
+        ],
+        "env": {
+          "MESH_GATEWAY_KEY": "{key}"
+        }
+      },
+      "search_client": {
+        "mcpConfig": {
+          "format": "toml",
+          "file": "~/.codex/config.toml",
+          "table": "mcp_servers"
+        },
+        "route": {
+          "instructions": "~/.codex/AGENTS.md"
+        }
+      }
+    },
+    "claude": {
+      "title": "Claude Code",
+      "adapter": "claude_cli",
+      "binary": "claude",
+      "version_args": [
+        "--version"
+      ],
+      "min_version": "2.0.0",
+      "sources": [
+        {
+          "kind": "path"
+        },
+        {
+          "kind": "file",
+          "path": "~/.local/bin/claude"
+        }
+      ],
+      "private": {
+        "version": "2.1.332",
+        "platforms": {
+          "linux-x64": {
+            "tarballs": [
+              {
+                "url": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.332.tgz",
+                "integrity": "sha512-f4JWhzwYutJIHScC7/dYOPX6s28tt7ZADhsOi8zwOHq5fFPEuUeChh2NMfinSg0GrUckYxaeebC4h0DqiKzLcw==",
+                "dir": "platform"
+              }
+            ],
+            "entry": "platform/claude"
+          },
+          "linux-arm64": {
+            "tarballs": [
+              {
+                "url": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-arm64/-/claude-code-linux-arm64-2.1.332.tgz",
+                "integrity": "sha512-BlHNEtK38KBPWU31F4lUSS9sHclCyfWbThT1CErvxxH8+XcljYLZlQwdyXBkTD62rw1TgfE1u1a+quMWS0NSJg==",
+                "dir": "platform"
+              }
+            ],
+            "entry": "platform/claude"
+          }
+        }
+      },
+      "home": {
+        "env": {
+          "CLAUDE_CONFIG_DIR": "{home}/.claude"
+        },
+        "dirs": [
+          ".claude"
+        ]
+      },
+      "modes": [
+        "official_client",
+        "inject"
+      ],
+      "default_mode": "official_client",
+      "terms_note": true,
+      "inject_note": "inject mode is for Anthropic API keys only; the vendor's terms do not allow subscription tokens outside its own client",
+      "login": {
+        "argv": [
+          "auth",
+          "login"
+        ],
+        "status": [
+          "auth",
+          "status"
+        ]
+      },
+      "gateway": {
+        "protocol": "anthropic",
+        "args": [],
+        "env": {
+          "ANTHROPIC_BASE_URL": "{base}",
+          "ANTHROPIC_API_KEY": "{key}"
+        }
+      },
+      "search_client": {
+        "mcpConfig": {
+          "format": "json",
+          "file": "~/.claude/.claude.json",
+          "key": [
+            "mcpServers"
+          ]
+        },
+        "route": {
+          "instructions": "~/.claude/CLAUDE.md"
+        }
+      }
+    },
+    "gemini": {
+      "title": "Gemini CLI",
+      "adapter": "gemini_cli",
+      "binary": "gemini",
+      "version_args": [
+        "--version"
+      ],
+      "min_version": "0.30.0",
+      "sources": [
+        {
+          "kind": "path"
+        },
+        {
+          "kind": "file",
+          "path": "~/.local/bin/gemini"
+        },
+        {
+          "kind": "npm_global",
+          "path": "~/.local/lib/node_modules/@google/gemini-cli/bundle/gemini.js",
+          "node": true
+        }
+      ],
+      "private": {
+        "version": "0.71.1",
+        "platforms": {
+          "any": {
+            "tarballs": [
+              {
+                "url": "https://registry.npmjs.org/@google/gemini-cli/-/gemini-cli-0.71.1.tgz",
+                "integrity": "sha512-FYDTjU+9BFPYKBcFS3vCjJol8pFyV0iHVigUNr2wZqk4vYNFgacGB5ubyrySFGM5jWxCK+1EFdcDJiEQjNomaw==",
+                "dir": "pkg"
+              }
+            ],
+            "entry": "pkg/bundle/gemini.js",
+            "node": true
+          }
+        }
+      },
+      "home": {
+        "env": {},
+        "dirs": [
+          ".gemini"
+        ]
+      },
+      "modes": [
+        "official_client",
+        "inject"
+      ],
+      "default_mode": "official_client",
+      "terms_note": true,
+      "login": {
+        "argv": [],
+        "status": null,
+        "interactive_note": "the CLI signs in on its first interactive start"
+      },
+      "gateway": {
+        "protocol": "gemini",
+        "args": [],
+        "env": {
+          "GOOGLE_GEMINI_BASE_URL": "{base}",
+          "GEMINI_API_KEY": "{key}"
+        }
+      },
+      "search_client": {
+        "mcpConfig": {
+          "format": "json",
+          "file": "~/.gemini/settings.json",
+          "key": [
+            "mcpServers"
+          ]
+        },
+        "route": {
+          "instructions": "~/.gemini/GEMINI.md"
+        }
+      }
+    },
+    "antigravity": {
+      "title": "Antigravity",
+      "adapter": null,
+      "binary": "antigravity",
+      "version_args": [
+        "--version"
+      ],
+      "min_version": "0.0.0",
+      "sources": [
+        {
+          "kind": "path"
+        }
+      ],
+      "market_plugin": "antigravity-app",
+      "home": {
+        "env": {},
+        "dirs": [
+          ".gemini/antigravity"
+        ]
+      },
+      "modes": [
+        "official_client"
+      ],
+      "default_mode": "official_client",
+      "terms_note": true,
+      "login": {
+        "argv": [],
+        "status": null,
+        "interactive_note": "sign in inside the app's own window"
+      },
+      "gateway": null,
+      "search_client": {
+        "mcpConfig": {
+          "format": "json",
+          "file": "~/.gemini/antigravity/mcp_config.json",
+          "key": [
+            "mcpServers"
+          ]
+        },
+        "route": {
+          "instructions": "~/.gemini/GEMINI.md"
+        }
+      },
+      "note": "No headless agent interface is known; Mesh only detects it and keeps a separate HOME. Jobs cannot run on it yet."
+    }
+  }
+}

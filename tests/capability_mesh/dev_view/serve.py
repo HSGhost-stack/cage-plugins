@@ -13,10 +13,11 @@ HERE = Path(__file__).resolve().parent
 VIEW = REPO / "plugins/capability-mesh/view"
 project = Path(tempfile.mkdtemp(prefix="demo-proj-"))
 routes = fal_rodin_routes() + [{"method": "POST", "url": "https://api.example-llm.test/v1/chat/completions", "json": {"choices": [{"message": {"content": "你好！"}}]}}]
-k, _ = standalone_kernel(routes, project=project)
+k, _ = standalone_kernel(routes, project=project, real_home=Path(tempfile.mkdtemp(prefix='demo-home-')))
 add_fal(k)
 k.put_credential({"id": "relay", "label": "OpenAI 兼容中转", "adapter": "openai", "kind": "api_key_base_url", "base_url": "https://api.example-llm.test"})
 k.put_route({"id": "think", "title": "推理", "capability": "chat", "members": [{"credential": "relay", "model": "some-model"}]})
+k.put_credential({"id": "codex-sub", "label": "Codex 订阅 1", "adapter": "codex_cli", "kind": "subscription"})
 k.set_spend_guard(enabled=False)
 j = k.submit_job("3d.generate", {"prompt": "一个带铁角的旧木箱", "format": "glb"}, output_dir="Assets/Props/Crate")
 print(k.job_status(j["job_id"], wait_seconds=20)["status"], flush=True)

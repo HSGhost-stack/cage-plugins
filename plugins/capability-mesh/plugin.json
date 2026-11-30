@@ -4,33 +4,105 @@
   "version": "0.1.0",
   "description": "Lets Claude call other models for chat, coding, images, image understanding, speech, music, video and 3D models. Routing groups mix vendors and accounts with failover, spend limits and per-account network exits; results are saved as files in the project.",
   "icon": "icon.svg",
-  "engines": { "cage": ">=0.2.5" },
+  "engines": {
+    "cage": ">=0.2.5"
+  },
   "kind": "guest",
-  "permissions": ["files", "commands", "network"],
-  "categories": ["developer", "productivity"],
+  "permissions": [
+    "files",
+    "commands",
+    "network"
+  ],
+  "categories": [
+    "developer",
+    "productivity"
+  ],
   "contributes": {
     "mcpServers": [
-      { "id": "mesh", "command": ["python3", "-X", "utf8", "server.py", "--project-dir", "${PROJECT_DIR}"] }
+      {
+        "id": "mesh",
+        "command": [
+          "python3",
+          "-X",
+          "utf8",
+          "server.py",
+          "--project-dir",
+          "${PROJECT_DIR}"
+        ]
+      }
     ],
     "views": [
-      { "id": "panel", "title": "Capability Mesh", "icon": "icon.svg", "entry": "view/index.html", "server": "mesh" }
+      {
+        "id": "panel",
+        "title": "Capability Mesh",
+        "icon": "icon.svg",
+        "entry": "view/index.html",
+        "server": "mesh",
+        "openUrls": [
+          "https://auth.openai.com/*",
+          "https://chatgpt.com/*",
+          "https://claude.ai/*",
+          "https://console.anthropic.com/*",
+          "https://accounts.google.com/*"
+        ]
+      }
     ],
     "platform": {
       "secrets": {
         "hosts": [
-          "queue.fal.run", "fal.run", "*.fal.run",
+          "queue.fal.run",
+          "fal.run",
+          "*.fal.run",
           "api.replicate.com",
-          "api.openai.com", "api.anthropic.com",
+          "api.openai.com",
+          "api.anthropic.com",
           "api.tripo3d.ai",
-          "openrouter.ai", "api.deepseek.com", "generativelanguage.googleapis.com",
-          "api.mistral.ai", "api.x.ai", "api.groq.com", "api.together.xyz",
-          "api.moonshot.cn", "dashscope.aliyuncs.com", "open.bigmodel.cn", "api.siliconflow.cn",
-          "api.elevenlabs.io", "api.stability.ai", "api.lumalabs.ai", "api.meshy.ai",
-          "chatgpt.com", "auth.openai.com"
+          "openrouter.ai",
+          "api.deepseek.com",
+          "generativelanguage.googleapis.com",
+          "api.mistral.ai",
+          "api.x.ai",
+          "api.groq.com",
+          "api.together.xyz",
+          "api.moonshot.cn",
+          "dashscope.aliyuncs.com",
+          "open.bigmodel.cn",
+          "api.siliconflow.cn",
+          "api.elevenlabs.io",
+          "api.stability.ai",
+          "api.lumalabs.ai",
+          "api.meshy.ai",
+          "chatgpt.com",
+          "auth.openai.com"
         ],
         "release": true
       },
-      "egress": true
+      "egress": true,
+      "oauth": [
+        {
+          "id": "openai-codex",
+          "title": "ChatGPT (Codex)",
+          "authorizeUrl": "https://auth.openai.com/oauth/authorize",
+          "tokenUrl": "https://auth.openai.com/oauth/token",
+          "clientId": "app_EMoamEEZ73f0CkXaXp7hrann",
+          "scopes": [
+            "openid",
+            "profile",
+            "email",
+            "offline_access"
+          ],
+          "redirect": {
+            "host": "localhost",
+            "port": 1455,
+            "path": "/auth/callback"
+          },
+          "authorizeParams": {
+            "id_token_add_organizations": "true",
+            "codex_cli_simplified_flow": "true"
+          },
+          "tokenFormat": "form"
+        }
+      ]
     }
   }
 }

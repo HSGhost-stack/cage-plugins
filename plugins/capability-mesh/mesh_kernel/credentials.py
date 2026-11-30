@@ -32,6 +32,11 @@ from .errors import InvalidRequest, NotFound
 from .util import JsonStore
 
 KINDS = ("api_key", "api_key_base_url", "subscription", "local")
+#: how a subscription credential reaches the vendor:
+#:   inject          token kept by the transport (host vault / keyring); CLIs go through the local gateway
+#:   official_client the vendor's own CLI logs in by itself in a per-credential HOME; Mesh never reads the token
+#:   release         the token is handed to the CLI (only for CLIs that cannot change their base URL)
+MODES = ("inject", "official_client", "release")
 EGRESS_MODES = ("env", "node", "proxy")
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,63}$")
 
@@ -56,6 +61,8 @@ class Credential:
     cli: dict[str, Any] = field(default_factory=dict)
     #: adapter specific non-secret settings (organisation id, api version ...)
     extra: dict[str, Any] = field(default_factory=dict)
+    #: subscriptions only, see MODES
+    mode: str = ""
 
     def validate(self) -> "Credential":
         if not ID_RE.fullmatch(self.id or ""):
@@ -64,6 +71,10 @@ class Credential:
             raise InvalidRequest(f"credential kind must be one of {KINDS}")
         if not self.adapter:
             raise InvalidRequest("credential needs an adapter")
+        if self.mode and self.mode not in MODES:
+            raise InvalidRequest(f"mode must be one of {MODES}")
+        if self.mode and self.kind != "subscription":
+            raise InvalidRequest("mode is only for subscription credentials")
         if self.kind == "api_key_base_url" and not self.base_url:
             raise InvalidRequest("api_key_base_url credentials need base_url")
         mode = (self.egress or {}).get("mode", "env")
@@ -84,7 +95,18 @@ class Credential:
 
     @property
     def needs_secret(self) -> bool:
+        if self.kind == "subscription" and self.mode == "official_client":
+            return False  # the vendor's own client keeps its login in the credential's HOME
+        if self.kind == "subscription" and self.mode == "inject" and (self.extra or {}).get("upstream"):
+            return False  # uses another credential's key through the gateway
         return self.kind != "local" and not self.static_key
+
+    @property
+    def token_visible(self) -> str:
+        """'' | 'released' | 'official_client': whether a token lives where the main model's shell can read it."""
+        if self.kind != "subscription":
+            return ""
+        return {"release": "released", "official_client": "official_client"}.get(self.mode, "")
 
     @property
     def static_key(self) -> str:

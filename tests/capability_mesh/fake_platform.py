@@ -33,6 +33,7 @@ class FakePlatform:
         self.pending_values: dict[str, str] = {}  # what "the user" types into the window
         self.nodes = {"node-tokyo": {"id": "node-tokyo", "name": "Tokyo 2", "region": "JP", "online": True, "environment": False}}
         self.approved_nodes: set[str] = set()
+        self.oauth_recipes = {"openai-codex", "test-vendor"}
         self.log: list[dict[str, Any]] = []
         self.dir = Path(tempfile.mkdtemp(prefix="fakeplat-"))
         self.socket = str(self.dir / "p.sock")
@@ -129,11 +130,23 @@ class FakePlatform:
                     rec = plat.vault.setdefault(cid, {"id": cid, "handle": f"capability-mesh/{cid}", "kind": "secret", "node": req.get("node", ""), "node_state": "approved" if req.get("node") else "environment"})
                     rec.update({"kind": "secret", "value": value, "hosts": req.get("hosts") or rec.get("hosts"), "inject": req.get("inject") or rec.get("inject"), "label": req.get("label", "")})
                     return self._json(200, {"handle": rec["handle"], "created": created})
+                if p == "/v1/oauth/login":
+                    req = json.loads(body)
+                    cid = req["id"]
+                    token = plat.pending_values.get(cid)  # what the host's sign-in would obtain
+                    if token is None or req.get("recipe") not in plat.oauth_recipes:
+                        return self._err(404 if token else 409, "not_found" if token else "user_cancelled")
+                    created = cid not in plat.vault
+                    rec = plat.vault.setdefault(cid, {"id": cid, "handle": f"capability-mesh/{cid}", "node": req.get("node", ""), "node_state": "environment"})
+                    rec.update({"kind": "oauth", "recipe": req["recipe"], "value": token, "hosts": req.get("hosts") or rec.get("hosts"),
+                                "inject": req.get("inject") or rec.get("inject") or {"type": "header", "name": "Authorization", "prefix": "Bearer "}})
+                    plat.log.append({"op": "oauth_login", "recipe": req["recipe"], "id": cid})
+                    return self._json(200, {"handle": rec["handle"], "created": created})
                 if p == "/v1/http":
                     env = json.loads(base64.urlsafe_b64decode(self.headers["X-Plugin-Request"] + "=="))
                     plat.log.append({"op": "http", **{k: v for k, v in env.items() if k != "headers"}, "plugin_sent_auth": any(h.lower() == "authorization" for h in env.get("headers") or {})})
                     rec = plat.vault.get(env["credential"])
-                    if not rec or rec.get("kind") != "secret":
+                    if not rec or rec.get("kind") not in ("secret", "oauth"):
                         return self._err(404, "not_found", True)
                     u = urlparse(env["url"])
                     if u.scheme != "https":

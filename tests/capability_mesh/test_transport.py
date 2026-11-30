@@ -57,7 +57,7 @@ class StandaloneTests(unittest.TestCase):
         self.assertFalse(self.t.egress_status(node).available)
 
     def test_cli_token_env_and_proxy(self) -> None:
-        sub = Credential(id="c1", adapter="codex_cli", kind="subscription", secret_ref="mesh/c1", cli={"env": "CODEX_TOKEN"}, egress={"mode": "proxy", "url": "http://127.0.0.1:9"})
+        sub = Credential(id="c1", adapter="codex_cli", kind="subscription", mode="release", secret_ref="mesh/c1", cli={"env": "CODEX_TOKEN"}, egress={"mode": "proxy", "url": "http://127.0.0.1:9"})
         launch = self.t.prepare_cli(sub, ["codex", "exec"], {})
         self.assertEqual(launch.env["CODEX_TOKEN"], FAKE_KEY)
         self.assertEqual(launch.env["HTTPS_PROXY"], "http://127.0.0.1:9")
@@ -153,7 +153,7 @@ class PlatformTests(unittest.TestCase):
             self.t.request(HttpRequest("GET", "https://evil.example/x", auth=AuthSpec()), cred)
 
     def test_cli_release_and_netns_prefix(self) -> None:
-        cred = Credential(id="codex-2", adapter="codex_cli", kind="subscription", cli={"env": "CODEX_TOKEN"}, egress={"mode": "node", "node": "node-tokyo"})
+        cred = Credential(id="codex-2", adapter="codex_cli", kind="subscription", mode="release", cli={"env": "CODEX_TOKEN"}, egress={"mode": "node", "node": "node-tokyo"})
         self.plat.pending_values["codex-2"] = "codex-token-test"
         self.t.secret_request(cred, AuthSpec("header", "Authorization", "Bearer {secret}"), ["chatgpt.com"])
         self.t.sync_credential(cred)
@@ -161,7 +161,7 @@ class PlatformTests(unittest.TestCase):
         self.assertEqual(launch.argv, ["env", "MESH_FAKE_NETNS=1", "codex", "exec", "hi"])
         self.assertEqual(launch.env["CODEX_TOKEN"], "codex-token-test")
         self.assertNotIn("PLUGIN_PLATFORM_TOKEN", launch.env, "child CLIs never get the platform token")
-        net_only = Credential(id="claude-home", adapter="claude_cli", kind="subscription", egress={"mode": "node", "node": "node-tokyo"})
+        net_only = Credential(id="claude-home", adapter="claude_cli", kind="subscription", mode="official_client", egress={"mode": "node", "node": "node-tokyo"})
         self.t.sync_credential(net_only)
         self.assertEqual(self.plat.vault["claude-home"]["kind"], "network")
 

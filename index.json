@@ -723,7 +723,14 @@
             "title": "Capability Mesh",
             "icon": "icon.svg",
             "entry": "view/index.html",
-            "server": "mesh"
+            "server": "mesh",
+            "openUrls": [
+              "https://auth.openai.com/*",
+              "https://chatgpt.com/*",
+              "https://claude.ai/*",
+              "https://console.anthropic.com/*",
+              "https://accounts.google.com/*"
+            ]
           }
         ],
         "platform": {
@@ -756,14 +763,39 @@
             ],
             "release": true
           },
-          "egress": true
+          "egress": true,
+          "oauth": [
+            {
+              "id": "openai-codex",
+              "title": "ChatGPT (Codex)",
+              "authorizeUrl": "https://auth.openai.com/oauth/authorize",
+              "tokenUrl": "https://auth.openai.com/oauth/token",
+              "clientId": "app_EMoamEEZ73f0CkXaXp7hrann",
+              "scopes": [
+                "openid",
+                "profile",
+                "email",
+                "offline_access"
+              ],
+              "redirect": {
+                "host": "localhost",
+                "port": 1455,
+                "path": "/auth/callback"
+              },
+              "authorizeParams": {
+                "id_token_add_organizations": "true",
+                "codex_cli_simplified_flow": "true"
+              },
+              "tokenFormat": "form"
+            }
+          ]
         }
       },
       "runtime": "python3",
       "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/capability-mesh/icon.svg",
       "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/capability-mesh-0.1.0.tar.gz",
-      "sha256": "c6bcc3c289428c4aebc0fca857886d3668950c7f359bdccd98849537cdb948de",
-      "bytes": 103744
+      "sha256": "8c61554ae3f854fb192c899e83b0db8cb00f1ea31b5ab013346695567881bd64",
+      "bytes": 124350
     },
     {
       "name": "chrome-devtools",

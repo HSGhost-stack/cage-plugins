@@ -1,0 +1,21 @@
+{
+  "note": "Sign-in recipes for subscriptions used in inject mode. Fields named by the platform contract are mirrored into plugin.json contributes.platform.oauth; cli, api_base, api_hosts and account_claim are Mesh-only. Values for openai-codex come from the open-source Codex CLI and have not been exercised with a real account. Vendors whose terms forbid tokens outside their own client have no recipe here and run in official-client mode only.",
+  "recipes": [
+    {
+      "id": "openai-codex",
+      "title": "ChatGPT (Codex)",
+      "authorizeUrl": "https://auth.openai.com/oauth/authorize",
+      "tokenUrl": "https://auth.openai.com/oauth/token",
+      "clientId": "app_EMoamEEZ73f0CkXaXp7hrann",
+      "scopes": ["openid", "profile", "email", "offline_access"],
+      "redirect": {"host": "localhost", "port": 1455, "path": "/auth/callback"},
+      "authorizeParams": {"id_token_add_organizations": "true", "codex_cli_simplified_flow": "true"},
+      "tokenFormat": "form",
+      "cli": "codex",
+      "api_base": "https://chatgpt.com/backend-api/codex",
+      "api_hosts": ["chatgpt.com"],
+      "account_claim": "https://api.openai.com/auth.chatgpt_account_id",
+      "account_header": "chatgpt-account-id"
+    }
+  ]
+}

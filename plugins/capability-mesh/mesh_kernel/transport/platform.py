@@ -369,7 +369,9 @@ class PlatformTransport(Transport):
         if not rec:
             return {"set": False, "store": "platform-vault"}
         return {
-            "set": rec.get("kind") == "secret",
+            "set": rec.get("kind") in ("secret", "oauth"),
+            "relogin": bool(rec.get("relogin")),
+            "expires": rec.get("expires"),
             "store": "platform-vault",
             "masked": rec.get("masked", ""),
             "hosts": rec.get("hosts") or [],
@@ -401,6 +403,20 @@ class PlatformTransport(Transport):
         res = self.client.call("POST", "/v1/secrets/request", body, timeout=11 * 60)
         return {"ok": True, **(res or {})}
 
+    def oauth_login(self, credential: Credential, recipe: str, hosts: list[str], inject: dict[str, str] | None = None) -> dict[str, Any]:
+        """Contract §4.9: sign-in, token exchange and refresh all on the host."""
+        body: dict[str, Any] = {"recipe": recipe, "id": credential.id, "label": (credential.label or credential.id)[:80]}
+        existing = self._remote(credential)
+        if not existing:
+            body["hosts"] = hosts[:16]
+            if inject:
+                body["inject"] = inject
+            node = self._node_of(credential)
+            if node:
+                body["node"] = node
+        res = self.client.call("POST", "/v1/oauth/login", body, timeout=13 * 60)
+        return {"ok": True, **(res or {})}
+
     def secret_delete(self, credential: Credential) -> None:
         try:
             self.client.call("DELETE", f"/v1/credentials/{credential.id}")
@@ -426,7 +442,7 @@ class PlatformTransport(Transport):
         if rec is None:
             if not node and credential.needs_secret:
                 return {"ok": True, "pending": "secret"}  # secrets/request will create it with the node
-            if credential.kind in ("subscription", "local") or not credential.needs_secret:
+            if not credential.needs_secret:
                 rec = self.client.call("PUT", f"/v1/credentials/{credential.id}", {"label": (credential.label or credential.id)[:80]})
             else:
                 return {"ok": True, "pending": "secret"}
@@ -499,7 +515,7 @@ class PlatformTransport(Transport):
         prefix = self._netns_prefix(credential) if self._node_of(credential) else []
         cleanup: Callable[[], None] = lambda: None  # noqa: E731
         spec = credential.cli or {}
-        if credential.kind == "subscription" and (spec.get("env") or spec.get("file")):
+        if credential.kind == "subscription" and credential.mode == "release" and (spec.get("env") or spec.get("file")):
             if not self.has("release"):
                 raise SecretMissing("the platform does not allow releasing tokens to this plugin", credential=credential.id)
             res = self.client.call("POST", f"/v1/secrets/{credential.id}/release", {}, timeout=150) or {}

@@ -62,6 +62,8 @@ class StandaloneTransport(Transport):
         self.state_dir = Path(state_dir)
         self.secrets = secrets or select_backend(self.state_dir)
         self.sender: Sender = sender or urllib_send
+        #: OAuthManager for subscriptions signed in here (refresh before expiry / once after 401)
+        self.oauth: Any = None
 
     # ---- HTTP ----
     def _proxy_for(self, credential: Credential | None) -> str | None:
@@ -85,6 +87,17 @@ class StandaloneTransport(Transport):
         cancel: threading.Event | None = None,
     ) -> HttpResponse:
         proxy = self._proxy_for(credential)
+        url, headers, body = req.url, dict(req.headers), req.body
+        oauth = self.oauth if (req.auth is not None and credential is not None and self.oauth and self.oauth.info(credential.id)) else None
+        if oauth and oauth.needs_refresh(credential):
+            oauth.refresh(credential, self.secrets)
+        resp = self._send_once(req, credential, proxy, cancel)
+        if oauth and resp.status == 401:
+            oauth.refresh(credential, self.secrets)  # once, as the platform does
+            resp = self._send_once(req, credential, proxy, cancel)
+        return resp
+
+    def _send_once(self, req: HttpRequest, credential: Credential | None, proxy: str | None, cancel: threading.Event | None) -> HttpResponse:
         url, headers, body = req.url, dict(req.headers), req.body
         if req.auth is not None:
             if credential is None:
@@ -145,7 +158,7 @@ class StandaloneTransport(Transport):
                 e[k] = proxy
         cleanup = lambda: None  # noqa: E731
         spec = credential.cli or {}
-        if credential.kind == "subscription" and (spec.get("env") or spec.get("file")):
+        if credential.kind == "subscription" and credential.mode == "release" and (spec.get("env") or spec.get("file")):
             secret = self.secrets.get(credential.secret_ref) if credential.secret_ref else None
             if not secret:
                 raise SecretMissing(f"credential {credential.id!r} has no login token set", credential=credential.id)

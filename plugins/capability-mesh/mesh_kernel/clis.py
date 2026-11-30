@@ -1,0 +1,463 @@
+"""
+Code-agent CLIs (Codex, Claude Code, Gemini CLI, Antigravity): find them, install
+a private copy when needed, give every credential its own HOME, and run their
+own login flows.
+
+Rules (user decisions):
+  * a shared install (desktop app, system, npm global, ~/.local/bin) is
+    execute-only: never upgraded, modified or deleted;
+  * Mesh's own copy is pinned in the catalog (version + sha512 integrity of each
+    npm tarball), downloaded through the transport, verified, and unpacked into
+    ``<state>/clis/<name>/<version>`` without running any install script; no
+    sudo, no apt — CLIs that come with a desktop-app plugin point to that plugin;
+  * each credential gets ``<state>/homes/<credential>`` as HOME (with the CLI's
+    own config dir inside it); the real ~/.codex, ~/.claude, ~/.gemini, the
+    host's account homes and other plugins' folders are never touched;
+  * with the host platform present, the project search server and its routing
+    instructions are registered in each per-credential HOME, as the accounts
+    framework's ``searchClient`` does.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import io
+import json
+import os
+import platform as pyplatform
+import re
+import shutil
+import subprocess
+import tarfile
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+from .credentials import Credential
+from .errors import IntegrityError, InvalidRequest, NotFound, NotSupported
+from .transport.base import HttpRequest, Transport
+from .util import new_id, read_json, write_json
+
+VERSION_RE = re.compile(r"(\d+)\.(\d+)\.(\d+)")
+URL_RE = re.compile(r"https://[^\s\"'<>]+")
+CODE_RE = re.compile(r"\b([A-Z0-9]{4}-[A-Z0-9]{4,5})\b")
+PASSTHROUGH = (".gitconfig", ".config/git", ".ssh")
+# folders no per-credential HOME may link to or contain (see the accounts rules)
+PROTECTED = (".local/share/cage", ".local/share/keyrings", ".local/share/mcp-relay", ".local/share/plugins",
+             ".config/mcp-relay", ".config/Claude", ".claude", ".claude.json", ".codex", ".gemini")
+BLOCK_BEGIN = "<!-- project-search: kept by the workbench, edits here are replaced -->"
+BLOCK_END = "<!-- /project-search -->"
+
+
+def version_tuple(v: str | None) -> tuple[int, int, int] | None:
+    m = VERSION_RE.search(v or "")
+    return tuple(int(x) for x in m.groups()) if m else None  # type: ignore[return-value]
+
+
+def platform_key() -> str:
+    machine = pyplatform.machine().lower()
+    arch = {"x86_64": "x64", "amd64": "x64", "aarch64": "arm64", "arm64": "arm64"}.get(machine, machine)
+    system = {"linux": "linux", "darwin": "darwin", "windows": "win32"}.get(pyplatform.system().lower(), pyplatform.system().lower())
+    return f"{system}-{arch}"
+
+
+def verify_integrity(data: bytes, integrity: str) -> None:
+    algo, _, want = integrity.partition("-")
+    if algo not in ("sha512", "sha384", "sha256"):
+        raise IntegrityError(f"unsupported integrity algorithm {algo!r}")
+    got = base64.b64encode(hashlib.new(algo, data).digest()).decode("ascii")
+    if got != want:
+        raise IntegrityError("downloaded package does not match its pinned checksum")
+
+
+def safe_extract(data: bytes, dest: Path) -> None:
+    """Unpack an npm tarball (top folder ``package/``) into dest, refusing links and escapes."""
+    dest.mkdir(parents=True, exist_ok=True)
+    root = dest.resolve()
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tf:
+        for m in tf.getmembers():
+            name = m.name.split("/", 1)[1] if "/" in m.name else ""
+            if not name:
+                continue
+            target = (root / name).resolve()
+            if not target.is_relative_to(root) or m.issym() or m.islnk() or m.isdev():
+                raise IntegrityError(f"refusing archive entry {m.name!r}")
+            if m.isdir():
+                target.mkdir(parents=True, exist_ok=True)
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            src = tf.extractfile(m)
+            if src is None:
+                continue
+            with open(target, "wb") as f:
+                shutil.copyfileobj(src, f)
+            os.chmod(target, 0o755 if m.mode & 0o111 else 0o644)
+
+
+class LoginSession:
+    def __init__(self, proc: subprocess.Popen[bytes], cleanup) -> None:
+        self.id = new_id("l")
+        self.proc = proc
+        self.lines: list[str] = []
+        self.urls: list[str] = []
+        self.codes: list[str] = []
+        self.started = time.time()
+        self.cleanup = cleanup
+        self._lock = threading.Lock()
+        threading.Thread(target=self._pump, daemon=True).start()
+
+    def _pump(self) -> None:
+        assert self.proc.stdout is not None
+        for raw in iter(self.proc.stdout.readline, b""):
+            line = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", raw.decode("utf-8", "replace")).rstrip()
+            with self._lock:
+                self.lines = (self.lines + [line])[-200:]
+                for u in URL_RE.findall(line):
+                    if u not in self.urls:
+                        self.urls.append(u)
+                for c in CODE_RE.findall(line):
+                    if c not in self.codes:
+                        self.codes.append(c)
+        self.proc.wait()
+        try:
+            self.cleanup()
+        except Exception:
+            pass
+
+    def view(self) -> dict[str, Any]:
+        with self._lock:
+            rc = self.proc.poll()
+            return {"session": self.id, "done": rc is not None, "exit_code": rc, "lines": list(self.lines[-60:]), "urls": list(self.urls), "codes": list(self.codes)}
+
+
+class CliManager:
+    def __init__(self, state_dir: Path, specs: dict[str, Any], transport: Transport, real_home: Path | None = None) -> None:
+        self.state = Path(state_dir)
+        self.specs = specs
+        self.transport = transport
+        self.real_home = Path(real_home) if real_home else Path.home()
+        self.private_root = self.state / "clis"
+        self.homes_root = self.state / "homes"
+        self._versions: dict[tuple[str, float], str | None] = {}
+        self._logins: dict[str, LoginSession] = {}
+        self._installs: dict[str, dict[str, Any]] = {}
+        self._lock = threading.Lock()
+
+    # ---- specs ----
+    def spec(self, name: str) -> dict[str, Any]:
+        s = self.specs.get(name)
+        if not s:
+            raise NotFound(f"unknown CLI {name!r}")
+        return s
+
+    def name_for_adapter(self, adapter_id: str) -> str | None:
+        return next((n for n, s in self.specs.items() if s.get("adapter") == adapter_id), None)
+
+    # ---- detection ----
+    def _expand(self, p: str) -> Path:
+        return self.real_home / p[2:] if p.startswith("~/") else Path(p)
+
+    def _version(self, argv: list[str], path: Path) -> str | None:
+        try:
+            key = (str(path), path.stat().st_mtime)
+        except OSError:
+            return None
+        if key in self._versions:
+            return self._versions[key]
+        v = None
+        try:
+            env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(self.state / "probe-home"), "NO_COLOR": "1"}
+            (self.state / "probe-home").mkdir(parents=True, exist_ok=True)
+            r = subprocess.run(argv, capture_output=True, timeout=20, env=env, stdin=subprocess.DEVNULL)
+            m = VERSION_RE.search((r.stdout or b"").decode("utf-8", "replace") + (r.stderr or b"").decode("utf-8", "replace"))
+            v = m.group(0) if m else None
+        except (OSError, subprocess.TimeoutExpired):
+            v = None
+        self._versions[key] = v
+        return v
+
+    def _private_installs(self, name: str) -> list[dict[str, Any]]:
+        rec = read_json(self.private_root / name / "installed.json", {}) or {}
+        out = []
+        for ver, info in sorted((rec.get("versions") or {}).items()):
+            entry = self.private_root / name / ver / info["entry"]
+            if entry.is_file():
+                out.append({"path": str(entry), "node": bool(info.get("node")), "source": "private", "version": ver, "managed": True})
+        return out
+
+    def detect(self, name: str) -> list[dict[str, Any]]:
+        s = self.spec(name)
+        found: list[dict[str, Any]] = []
+        seen: set[str] = set()
+
+        def add(path: Path, source: str, node: bool = False, plugin: str = "") -> None:
+            try:
+                real = str(path.resolve())
+            except OSError:
+                return
+            if real in seen or not path.is_file() or not os.access(path, os.X_OK if not node else os.R_OK):
+                return
+            seen.add(real)
+            argv = (["node", str(path)] if node else [str(path)]) + list(s.get("version_args") or ["--version"])
+            found.append({"path": str(path), "node": node, "source": source, "plugin": plugin, "version": self._version(argv, path), "managed": False})
+
+        for src in s.get("sources") or []:
+            kind = src.get("kind")
+            if kind == "desktop_app":
+                add(self._expand(src["path"]), "desktop_app", plugin=src.get("plugin", ""))
+            elif kind == "path":
+                w = shutil.which(s["binary"])
+                if w:
+                    add(Path(w), "system")
+            elif kind == "file":
+                add(self._expand(src["path"]), "user")
+            elif kind == "npm_global" and shutil.which("node"):
+                add(self._expand(src["path"]), "npm", node=True)
+        for p in self._private_installs(name):
+            if p["path"] not in seen:
+                found.append(p)
+        lo = version_tuple(s.get("min_version"))
+        for f in found:
+            vt = version_tuple(f.get("version"))
+            f["meets_minimum"] = bool(vt and (lo is None or vt >= lo)) if f.get("version") else False
+        return found
+
+    def overview(self) -> list[dict[str, Any]]:
+        out = []
+        for name, s in self.specs.items():
+            installs = self.detect(name)
+            best = self.pick(name, installs)
+            priv = (s.get("private") or {}).get("platforms") or {}
+            out.append({
+                "name": name,
+                "title": s.get("title", name),
+                "adapter": s.get("adapter"),
+                "min_version": s.get("min_version"),
+                "installs": installs,
+                "selected": best,
+                "missing": not installs,
+                "outdated": bool(installs) and not any(i["meets_minimum"] for i in installs),
+                "private_version": (s.get("private") or {}).get("version"),
+                "can_install_private": platform_key() in priv or "any" in priv,
+                "market_plugin": s.get("market_plugin", ""),
+                "modes": s.get("modes") or [],
+                "default_mode": s.get("default_mode"),
+                "terms_note": bool(s.get("terms_note")),
+                "headless": s.get("adapter") is not None,
+                "install": self._installs.get(name),
+            })
+        return out
+
+    @staticmethod
+    def pick(name: str, installs: list[dict[str, Any]]) -> dict[str, Any] | None:
+        good = [i for i in installs if i.get("meets_minimum")]
+        if good:
+            shared = [i for i in good if not i.get("managed")]
+            return (shared or good)[0]
+        return installs[0] if installs else None
+
+    def argv_for(self, name: str, cred: Credential) -> list[str]:
+        override = str((cred.extra or {}).get("bin") or "")
+        if override:
+            return [override]
+        best = self.pick(name, self.detect(name))
+        if best is None:
+            s = self.spec(name)
+            hint = f"install the {s['market_plugin']} plugin from the market" if s.get("market_plugin") else "install Mesh's private copy in the panel"
+            raise NotSupported(f"{s.get('title', name)} is not installed; {hint}")
+        return ["node", best["path"]] if best.get("node") else [best["path"]]
+
+    # ---- private install ----
+    def install_private(self, name: str) -> dict[str, Any]:
+        s = self.spec(name)
+        priv = s.get("private") or {}
+        plat = (priv.get("platforms") or {}).get(platform_key()) or (priv.get("platforms") or {}).get("any")
+        if not plat:
+            raise NotSupported(f"no private build of {name} for {platform_key()}")
+        if plat.get("node") and not shutil.which("node"):
+            raise NotSupported(f"{name} needs node, which is not installed")
+        ver = priv["version"]
+        final = self.private_root / name / ver
+        stage = self.private_root / name / f".{ver}.{new_id()}"
+        try:
+            for tb in plat["tarballs"]:
+                r = self.transport.request(HttpRequest("GET", tb["url"], {"Accept": "application/octet-stream"}, None, 900.0, max_bytes=1024 * 1024 * 1024))
+                if not r.ok:
+                    raise IntegrityError(f"download of {tb['url']} failed: HTTP {r.status}")
+                verify_integrity(r.body, tb["integrity"])
+                safe_extract(r.body, stage / tb["dir"])
+            entry = stage / plat["entry"]
+            if not entry.is_file():
+                raise IntegrityError(f"package has no {plat['entry']}")
+            os.chmod(entry, 0o755)
+            if final.exists():
+                shutil.rmtree(final)
+            stage.rename(final)
+        finally:
+            if stage.exists():
+                shutil.rmtree(stage, ignore_errors=True)
+        rec = read_json(self.private_root / name / "installed.json", {}) or {}
+        rec.setdefault("versions", {})[ver] = {"entry": plat["entry"], "node": bool(plat.get("node")), "installed_at": time.time()}
+        write_json(self.private_root / name / "installed.json", rec)
+        self._versions.clear()
+        return {"ok": True, "name": name, "version": ver, "path": str(final / plat["entry"])}
+
+    def install_async(self, name: str) -> dict[str, Any]:
+        with self._lock:
+            cur = self._installs.get(name)
+            if cur and cur.get("state") == "running":
+                return cur
+            self._installs[name] = {"state": "running", "started": time.time()}
+
+        def run() -> None:
+            try:
+                res = self.install_private(name)
+                self._installs[name] = {"state": "done", **res}
+            except Exception as exc:  # reported to the panel
+                self._installs[name] = {"state": "failed", "error": str(exc)}
+
+        threading.Thread(target=run, daemon=True).start()
+        return self._installs[name]
+
+    def remove_private(self, name: str, version: str) -> dict[str, Any]:
+        rec = read_json(self.private_root / name / "installed.json", {}) or {}
+        if version not in (rec.get("versions") or {}):
+            raise InvalidRequest("only copies Mesh installed itself can be removed")
+        shutil.rmtree(self.private_root / name / version, ignore_errors=True)
+        rec["versions"].pop(version)
+        write_json(self.private_root / name / "installed.json", rec)
+        return {"ok": True}
+
+    # ---- per-credential HOME ----
+    def home_of(self, cred: Credential) -> Path:
+        return self.homes_root / cred.id
+
+    def prepare_home(self, name: str, cred: Credential, register_search: bool) -> dict[str, str]:
+        s = self.spec(name)
+        home = self.home_of(cred)
+        home.mkdir(parents=True, exist_ok=True)
+        os.chmod(home, 0o700)
+        for d in (s.get("home") or {}).get("dirs") or []:
+            (home / d).mkdir(parents=True, exist_ok=True)
+        for rel in PASSTHROUGH:
+            src, dst = self.real_home / rel, home / rel
+            if src.exists() and not dst.exists() and not dst.is_symlink():
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.symlink_to(src)
+        env = {"HOME": str(home)}
+        for k, v in ((s.get("home") or {}).get("env") or {}).items():
+            env[k] = v.replace("{home}", str(home))
+        if register_search and s.get("search_client"):
+            self.register_search(home, s["search_client"])
+        return env
+
+    def _home_file(self, home: Path, rel: str) -> Path:
+        if not rel.startswith("~/"):
+            raise InvalidRequest(f"bad client path {rel!r}")
+        p = (home / rel[2:]).resolve()
+        if not p.is_relative_to(home.resolve()):
+            raise InvalidRequest(f"client path {rel!r} leaves the credential HOME")
+        return p
+
+    def relay_entry(self) -> dict[str, Any] | None:
+        relay = self.real_home / ".local/share/mcp-relay/relay.py"
+        if not relay.is_file():
+            return None
+        return {"command": "/usr/bin/python3", "args": [str(relay), str(self.real_home / ".config/mcp-relay/computer.json")]}
+
+    def search_block(self) -> str:
+        status = self.real_home / ".local/share/mcp-relay/search.status.json"
+        return "\n".join([
+            BLOCK_BEGIN,
+            "## Searching shared project folders",
+            "Shared project folders are on another computer and slow to read file by file. To search them, use the tools of the `computer` MCP server: `search_files` (file contents), `find_files` (names or path globs) and `search_excludes` (exclude rules). Do not use your own grep, glob or file search tools, or shell `grep -r`, `rg`, `find`, `fd`, `ag` or `git grep`, on those folders.",
+            f"Use your own tools only when those tools are missing or answer that they are unavailable, or for folders that are not shared projects. Their current state, with the shared folders under `roots`, is in `{status}`.",
+            BLOCK_END,
+        ])
+
+    def register_search(self, home: Path, spec: dict[str, Any]) -> bool:
+        entry = self.relay_entry()
+        if entry is None:
+            return False
+        cfg = spec["mcpConfig"]
+        path = self._home_file(home, cfg["file"])
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if cfg["format"] == "json":
+            data = read_json(path, {}) or {}
+            node = data
+            for k in cfg["key"]:
+                node = node.setdefault(k, {})
+            if node.get("computer") != entry:
+                node["computer"] = entry
+                write_json(path, data, private=True)
+        else:
+            text = path.read_text(encoding="utf-8") if path.exists() else ""
+            header = f"[{cfg['table']}.computer]"
+            if header not in text:
+                body = f"{header}\ncommand = {json.dumps(entry['command'])}\nargs = {json.dumps(entry['args'])}\n"
+                text = (text.rstrip("\n") + "\n\n" if text.strip() else "") + body
+                path.write_text(text, encoding="utf-8")
+                os.chmod(path, 0o600)
+        ipath = self._home_file(home, spec["route"]["instructions"])
+        ipath.parent.mkdir(parents=True, exist_ok=True)
+        text = ipath.read_text(encoding="utf-8") if ipath.exists() else ""
+        b, e = text.find(BLOCK_BEGIN), text.find(BLOCK_END)
+        if b >= 0 and e > b:
+            text = text[:b].rstrip("\n") + ("\n\n" if text[:b].strip() else "") + text[e + len(BLOCK_END):].lstrip("\n")
+        text = (text.rstrip("\n") + "\n\n" if text.strip() else "") + self.search_block() + "\n"
+        ipath.write_text(text, encoding="utf-8")
+        return True
+
+    # ---- official-client login ----
+    def login_start(self, name: str, cred: Credential, register_search: bool) -> dict[str, Any]:
+        s = self.spec(name)
+        login = s.get("login") or {}
+        if not login.get("argv"):
+            raise NotSupported(f"{s.get('title', name)}: {login.get('interactive_note') or 'no login command'}")
+        env = dict(os.environ)
+        env.update(self.prepare_home(name, cred, register_search))
+        env["NO_COLOR"] = "1"
+        argv = self.argv_for(name, cred) + list(login["argv"])
+        launch = self.transport.prepare_cli(cred, argv, env, str(self.home_of(cred)))
+        proc = subprocess.Popen(launch.argv, env=launch.env, cwd=launch.cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        sess = LoginSession(proc, launch.cleanup)
+        self._logins[sess.id] = sess
+        return sess.view()
+
+    def login_view(self, sid: str) -> dict[str, Any]:
+        sess = self._logins.get(sid)
+        if sess is None:
+            raise NotFound("login session not found")
+        return sess.view()
+
+    def login_input(self, sid: str, text: str) -> dict[str, Any]:
+        sess = self._logins.get(sid)
+        if sess is None or sess.proc.stdin is None or sess.proc.poll() is not None:
+            raise NotFound("login session is not running")
+        sess.proc.stdin.write((text.rstrip("\n") + "\n").encode("utf-8"))
+        sess.proc.stdin.flush()
+        return sess.view()
+
+    def login_cancel(self, sid: str) -> dict[str, Any]:
+        sess = self._logins.get(sid)
+        if sess and sess.proc.poll() is None:
+            sess.proc.terminate()
+        return {"ok": True}
+
+    def login_status(self, name: str, cred: Credential) -> dict[str, Any]:
+        s = self.spec(name)
+        status = (s.get("login") or {}).get("status")
+        if not status:
+            return {"known": False}
+        env = dict(os.environ)
+        env.update(self.prepare_home(name, cred, False))
+        launch = self.transport.prepare_cli(cred, self.argv_for(name, cred) + list(status), env, str(self.home_of(cred)))
+        try:
+            r = subprocess.run(launch.argv, env=launch.env, cwd=launch.cwd, capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
+        finally:
+            launch.cleanup()
+        out = (r.stdout + r.stderr).decode("utf-8", "replace")
+        out = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", out).strip()
+        return {"known": True, "logged_in": r.returncode == 0 and "not logged in" not in out.lower(), "output": out[-400:]}

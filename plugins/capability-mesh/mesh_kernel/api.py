@@ -209,6 +209,17 @@ PANEL: dict[str, Callable[[MeshKernel, dict[str, Any]], Any]] = {
     "credentials.models": lambda k, p: k.vendor_models(str(p["id"])),
     "credentials.balance": lambda k, p: k.refresh_balance(str(p["id"])),
     "egress.nodes": lambda k, p: k.transport.egress_nodes(),
+    # code-agent CLIs and subscription sign-in
+    "clis.list": lambda k, p: k.clis.overview(),
+    "clis.install": lambda k, p: k.clis.install_async(str(p["name"])),
+    "clis.remove": lambda k, p: k.clis.remove_private(str(p["name"]), str(p["version"])),
+    "cli.login_start": lambda k, p: k.cli_login(str(p["id"])),
+    "cli.login_poll": lambda k, p: k.clis.login_view(str(p["session"])),
+    "cli.login_input": lambda k, p: k.clis.login_input(str(p["session"]), str(p.get("text") or "")),
+    "cli.login_cancel": lambda k, p: k.clis.login_cancel(str(p["session"])),
+    "cli.login_status": lambda k, p: k.cli_login_status(str(p["id"])),
+    "credentials.oauth_start": lambda k, p: k.oauth_start(str(p["id"])),
+    "credentials.oauth_status": lambda k, p: k.oauth_status(str(p["flow"])),
     # routing
     "routes.list": lambda k, p: {"groups": [g.to_dict() for g in k.routes.list()], "defaults": k.routes.defaults(), "modes": list(MODES), "preferences": list(PREFERENCES), "health": k.routes.health()},
     "routes.put": lambda k, p: k.put_route(p.get("group") or {}, bool(p.get("default"))),
