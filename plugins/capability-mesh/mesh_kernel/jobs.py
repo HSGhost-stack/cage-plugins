@@ -320,7 +320,8 @@ class JobStore:
             "hold_reason": rec.get("hold_reason") or None,
             "estimate_usd": (rec.get("request") or {}).get("estimate_usd"),
             "cost_usd": res.get("cost_usd") if res else None,
-            "cost_unknown": True if res and res.get("cost_usd") is None else None,
+            "cost_unknown": True if res and (res.get("cost_usd") is None or res.get("cost_unpriced")) else None,
+            "cost_unpriced": res.get("cost_unpriced") or None if res else None,
             "route": {"credential": cur.get("member", {}).get("credential"), "adapter": cur.get("adapter"), "model": cur.get("member", {}).get("model")}
             if cur
             else None,
@@ -484,7 +485,8 @@ class JobStore:
                 cost = float(gw["cost_usd"])  # priced per request, by each request's own model
             if cost is None and not gw.get("unpriced") and up is not None and up.kind not in ("subscription", "local"):
                 cost = self.k.token_cost(up.adapter, gw.get("model") or member.model, gw.get("input_tokens") or 0, gw.get("output_tokens") or 0)
-            self.k.quota.record(gw["credential"], job.rec["capability"], cost, gw, adapter=up.adapter if up else adapter_id)
+            unpriced = int(gw.get("unpriced") or 0)
+            self.k.quota.record(gw["credential"], job.rec["capability"], cost, gw, adapter=up.adapter if up else adapter_id, unpriced=unpriced)
         else:
             self.k.quota.record(ctx.credential.id, job.rec["capability"], cost, res.usage, adapter=adapter_id)
         res.session = self.k._after_complete(job.rec, self.k.adapter(adapter_id), res) or res.session
@@ -505,7 +507,8 @@ class JobStore:
             "session": res.session,
             "usage": res.usage,
             "cost_usd": cost,
-            "cost_known": cost is not None,
+            "cost_known": cost is not None and not (gw or {}).get("unpriced"),
+            "cost_unpriced": int((gw or {}).get("unpriced") or 0),
             "vendor_ref": res.vendor_ref,
             "data": {k: v for k, v in res.data.items() if k != "_handle"},
         }

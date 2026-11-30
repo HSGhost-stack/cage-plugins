@@ -215,7 +215,35 @@
           "instructions": "~/.claude/CLAUDE.md"
         }
       },
-      "model_aliases": {}
+      "model_aliases": {
+        "sonnet": [
+          "claude-sonnet-4-5",
+          "claude-sonnet-4-5-20250929"
+        ],
+        "opus": [
+          "claude-opus-4-1",
+          "claude-opus-4-1-20250805"
+        ],
+        "haiku": [
+          "claude-haiku-4-5",
+          "claude-haiku-4-5-20251001"
+        ],
+        "claude-sonnet-4-5": [
+          "claude-sonnet-4-5-20250929"
+        ],
+        "claude-opus-4-1": [
+          "claude-opus-4-1-20250805"
+        ],
+        "claude-haiku-4-5": [
+          "claude-haiku-4-5-20251001"
+        ],
+        "claude-sonnet-4-0": [
+          "claude-sonnet-4-20250514"
+        ],
+        "claude-opus-4-0": [
+          "claude-opus-4-20250514"
+        ]
+      }
     },
     "gemini": {
       "title": "Gemini CLI",
@@ -301,7 +329,17 @@
           "instructions": "~/.gemini/GEMINI.md"
         }
       },
-      "model_aliases": {}
+      "model_aliases": {
+        "pro": [
+          "gemini-2.5-pro"
+        ],
+        "flash": [
+          "gemini-2.5-flash"
+        ],
+        "flash-lite": [
+          "gemini-2.5-flash-lite"
+        ]
+      }
     },
     "antigravity": {
       "title": "Antigravity",

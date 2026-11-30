@@ -73,5 +73,197 @@ class GatewayNaNPoison(unittest.TestCase):
         gw.close()
 
 
+AUTH = None
+
+
+def _auth():
+    from mesh_kernel.transport import AuthSpec
+
+    return AuthSpec("header", "x-api-key", "{secret}")
+
+
+def _path(url):
+    return "/" + url.split("127.0.0.1:")[1].split("/", 1)[1]
+
+
+def _post(port, path, key, body, headers=None):
+    import http.client
+
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    h = {"x-api-key": key, "Content-Type": "application/json"}
+    h.update(headers or {})
+    c.request("POST", path, body=body, headers=h)
+    r = c.getresponse()
+    data = r.read()
+    c.close()
+    return r.status, data
+
+
+class Item3NoUmask(unittest.TestCase):
+    def test_unix_session_never_changes_umask(self):
+        import os
+        import stat
+        from unittest import mock
+
+        gw, cred, _ = gateway([MSG_ROUTE])
+        self.addCleanup(gw.close)
+        d = Path(tempfile.mkdtemp()) / "gw" / "x1"
+        with mock.patch("os.umask", side_effect=AssertionError("os.umask is process-wide")):
+            _prefix, key, sock = gw.open_unix(cred, "https://api.anthropic.com", _auth(), d, allowed_models={"claude-x"}, protocol="anthropic")
+        self.assertEqual(stat.S_IMODE(os.stat(d).st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE(os.stat(sock).st_mode), 0o600)
+        gw.close_session(key)
+
+
+class Item4KnownCostStays(unittest.TestCase):
+    def test_known_sum_and_unpriced_count(self):
+        gw, cred, _ = gateway([MSG_ROUTE] * 4)
+        self.addCleanup(gw.close)
+        url, key = gw.open(cred, "https://api.anthropic.com", _auth(), allowed_models={"claude-x", "claude-fast"}, protocol="anthropic",
+                           pricer=lambda m, i, o: 2.5 if m == "claude-x" else None)
+        for m in ("claude-x", "claude-x", "claude-fast"):
+            self.assertEqual(_post(gw.port, _path(url) + "/v1/messages", key, ('{"model":"%s"}' % m).encode())[0], 200)
+        u = gw.close_session(key)
+        self.assertEqual((u["cost_usd"], u["unpriced"]), (5.0, 1))
+        k, _ = standalone_kernel([])
+        k.quota.record("ak", "code", u["cost_usd"], u, adapter="anthropic", unpriced=u["unpriced"])
+        self.assertAlmostEqual(k.quota.spend_today(), 5.0, msg="the known $5 counts toward the caps")
+        self.assertEqual(k.quota.stats(1)["calls_without_price"], 1)
+
+
+class Item5GatewayPaths(unittest.TestCase):
+    def test_normalise_path(self):
+        from mesh_kernel.gateway import normalise_path
+
+        self.assertEqual(normalise_path("/v1/mess%61ges"), "/v1/messages")
+        for bad in ("/v1/messages/%2e%2e/x", "/v1/%2E/x", "/v1/a%2fb", "/v1/a%5cb", "/v1/%252e%252e/x", "/v1/../x", "/v1/./x",
+                    "/v1//x", "/v1/x;a=1", "/v1/a\\b", "/v1/a%00b", "/v1/a%E2%80%8Bb"):
+            with self.assertRaises(_BadBody, msg=bad):
+                normalise_path(bad)
+
+    def test_gemini_path_shapes(self):
+        from mesh_kernel.gateway import request_model
+
+        ok = {"/v1beta/models/gemini-x:generateContent": "gemini-x", "/v1/models/gemini-x:streamGenerateContent": "gemini-x",
+              "/v1beta/models/gemini-x:countTokens": "gemini-x"}
+        for path, model in ok.items():
+            self.assertEqual(request_model(path, b"{}", "gemini"), model)
+        self.assertIsNone(request_model("/v1beta/models", None, "gemini", "GET"))
+        for path, body in (("/v1beta/tunedModels/foo:generateContent", b'{"model":"gemini-x"}'),
+                           ("/v1beta/models/gemini-x:batchGenerateContent", b"{}"),
+                           ("/v1beta/models/gemini-x:generateContent/", b"{}"),
+                           ("/v1beta/cachedContents", b'{"model":"gemini-x"}'),
+                           ("/v1beta/models", b'{"model":"gemini-x"}')):
+            with self.assertRaises(_BadBody, msg=path):
+                request_model(path, body, "gemini")
+        with self.assertRaises(_BadBody):
+            request_model("/v1beta/models/gemini-x:generateContent", b'{"model":"models/gemini-pro"}', "gemini")
+
+    def test_forwarded_path_is_the_normalised_one(self):
+        gw, cred, sender = gateway([MSG_ROUTE])
+        self.addCleanup(gw.close)
+        url, key = gw.open(cred, "https://api.anthropic.com", _auth(), allowed_models={"claude-x"}, protocol="anthropic")
+        self.assertEqual(_post(gw.port, _path(url) + "/v1/mess%61ges", key, b'{"model":"claude-x"}')[0], 200)
+        self.assertEqual(sender.calls[-1].url, "https://api.anthropic.com/v1/messages")
+        self.assertEqual(_post(gw.port, _path(url) + "/v1/messages/%2e%2e/models", key, b'{"model":"claude-x"}')[0], 400)
+
+
+class DuplicateContentLength(unittest.TestCase):
+    def test_two_different_lengths_are_refused(self):
+        from test_review2_fixes import raw_request
+
+        gw, cred, sender = gateway([MSG_ROUTE])
+        self.addCleanup(gw.close)
+        url, key = gw.open(cred, "https://api.anthropic.com", _auth(), allowed_models={"claude-x"}, protocol="anthropic")
+        body = b'{"model":"claude-x"}'
+        head = (f"POST {_path(url)}/v1/messages HTTP/1.1\r\nHost: x\r\nx-api-key: {key}\r\nContent-Length: {len(body)}\r\n"
+                f"Content-Length: {len(body) + 5}\r\nConnection: close\r\n\r\n").encode()
+        self.assertTrue(raw_request(gw.port, head, body).startswith(b"HTTP/1.1 400"))
+        self.assertEqual(len(sender.calls), 0)
+
+
+class Item10Usage(unittest.TestCase):
+    def test_thinking_and_cache_tokens(self):
+        from mesh_kernel.gateway import cache_usage_of, usage_of
+
+        self.assertEqual(usage_of(b'{"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":5,"thoughtsTokenCount":5000}}'), (10, 5005))
+        body = b'{"usage":{"input_tokens":3,"cache_creation_input_tokens":90000,"cache_read_input_tokens":50000,"output_tokens":5}}'
+        self.assertEqual(cache_usage_of(body), (50000, 90000))
+        self.assertEqual(usage_of(b'{"usage":{"input_tokens":NaN,"output_tokens":-4}}'), (0, 0))
+
+    def test_cache_tokens_are_priced(self):
+        from helpers import seed_models_dev
+
+        k, _ = standalone_kernel([])
+        seed_models_dev(k, {"anthropic": {"models": {"claude-x": {"cost": {"input": 3, "output": 15, "cache_read": 0.3, "cache_write": 3.75}},
+                                                      "claude-y": {"cost": {"input": 2, "output": 10}}}}})
+        self.assertAlmostEqual(k.token_cost("anthropic", "claude-x", 0, 0, cache_read=1e6, cache_write=1e6), 4.05)
+        # no cache prices known: never cheaper than input (read) and 1.25x input (write)
+        self.assertAlmostEqual(k.token_cost("anthropic", "claude-y", 0, 0, cache_read=1e6, cache_write=1e6), 2 + 2.5)
+
+    def test_gateway_books_cache_tokens(self):
+        route = dict(MSG_ROUTE, json={"content": [], "usage": {"input_tokens": 1, "output_tokens": 1, "cache_read_input_tokens": 1000}})
+        gw, cred, _ = gateway([route])
+        self.addCleanup(gw.close)
+        seen = []
+        url, key = gw.open(cred, "https://api.anthropic.com", _auth(), allowed_models={"claude-x"}, protocol="anthropic",
+                           pricer=lambda m, i, o, cache_read=0, cache_write=0: seen.append(cache_read) or 0.01)
+        _post(gw.port, _path(url) + "/v1/messages", key, b'{"model":"claude-x"}')
+        u = gw.close_session(key)
+        self.assertIn(1000, seen)
+        self.assertEqual(u["cache_read_tokens"], 1000)
+
+
+class AuxModelsExact(unittest.TestCase):
+    def test_exact_match_only(self):
+        from mesh_kernel.gateway import model_allowed
+
+        for m in ("gpt-4o-2024-05-13", "gpt-4o-latest", "gpt-4o-mini"):
+            self.assertFalse(model_allowed(m, {"gpt-4o"}), m)
+        self.assertTrue(model_allowed("gpt-4o", {"gpt-4o"}))
+
+    def test_catalog_lists_cli_expansions(self):
+        import json as _json
+        from helpers import PLUGIN
+
+        clis = _json.loads((PLUGIN / "catalog/clis.json").read_text())["clis"]
+        self.assertIn("claude-sonnet-4-5-20250929", clis["claude"]["model_aliases"]["claude-sonnet-4-5"])
+
+    def test_aux_without_upstream_list_needs_a_known_model(self):
+        from helpers import FAKE_KEY, seed_models_dev
+
+        k, _ = standalone_kernel([])
+        seed_models_dev(k, {"anthropic": {"models": {"claude-x": {}, "claude-opus-4-1": {}}}, "openai": {"models": {"gpt-5": {}}}})
+        k.put_credential({"id": "an", "adapter": "anthropic", "kind": "api_key"})
+        k.set_secret("an", FAKE_KEY)
+        k.put_credential({"id": "cn", "adapter": "claude_cli", "kind": "subscription", "mode": "inject", "extra": {"upstream": "an"}})
+        with self.assertRaises(InvalidRequest):
+            k.put_route({"id": "c", "capability": "code", "members": [{"credential": "cn", "model": "claude-x", "aux_models": ["gpt-5"]}]})
+        with self.assertRaises(InvalidRequest):
+            k.put_route({"id": "c", "capability": "code", "members": [{"credential": "cn", "model": "claude-x", "aux_models": ["made-up"]}]})
+        k.put_route({"id": "c", "capability": "code", "members": [{"credential": "cn", "model": "claude-x", "aux_models": ["claude-opus-4-1"]}]})
+
+
+class Item9NoLeakOnSetupFailure(unittest.TestCase):
+    def test_gateway_session_closed_when_settings_fail(self):
+        from unittest import mock
+        from helpers import FAKE_KEY
+        from test_review_fixes import script
+
+        tmp = Path(tempfile.mkdtemp())
+        fake = script(tmp / "bin/claude", "print('{}')")
+        k, _ = standalone_kernel([MSG_ROUTE], project=tmp, real_home=tmp / "home")
+        self.addCleanup(k.gateway.close)
+        k.set_spend_guard(enabled=False)
+        k.put_credential({"id": "ak", "adapter": "anthropic", "kind": "api_key", "models": ["claude-x"]})
+        k.set_secret("ak", FAKE_KEY)
+        k.put_credential({"id": "cc", "adapter": "claude_cli", "kind": "subscription", "mode": "inject", "extra": {"bin": str(fake), "upstream": "ak"}})
+        k.put_route({"id": "c", "capability": "code", "members": [{"credential": "cc", "model": "claude-x"}]})
+        with mock.patch.object(k.clis, "apply_settings", side_effect=OSError("disk full")):
+            done = k.job_status(k.submit_job("code", {"task": "x"})["job_id"], wait_seconds=30)
+        self.assertEqual(done["status"], "failed", done)
+        self.assertEqual(k.gateway.active(), 0, "the gateway session did not outlive the failure")
+
+
 if __name__ == "__main__":
     unittest.main()

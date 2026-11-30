@@ -303,11 +303,30 @@ class MeshKernel:
                 return float(cost["input"]), float(cost.get("output") or cost["input"])
         return None
 
-    def token_cost(self, adapter_id: str, model: str, tokens_in: float, tokens_out: float) -> float | None:
+    def cache_price(self, adapter_id: str, model: str, price_in: float) -> tuple[float, float]:
+        """USD per 1M (cache read, cache write) tokens from models.dev; without data, the
+        input price and 1.25 times it (never cheaper than the vendor bills)."""
+        try:
+            doc = self.schemas.models_dev()
+        except MeshError:
+            doc = {}
+        for p in doc.values() if isinstance(doc, dict) else []:
+            cost = ((((p or {}).get("models") or {}).get(model)) or {}).get("cost") or {}
+            if isinstance(cost.get("input"), (int, float)):
+                r, w = cost.get("cache_read"), cost.get("cache_write")
+                return (float(r) if isinstance(r, (int, float)) else price_in, float(w) if isinstance(w, (int, float)) else price_in * 1.25)
+        return price_in, price_in * 1.25
+
+    def token_cost(self, adapter_id: str, model: str, tokens_in: float, tokens_out: float,
+                   cache_read: float = 0, cache_write: float = 0) -> float | None:
         price = self.token_price(adapter_id, model)
         if price is None:
             return None
-        return (tokens_in * price[0] + tokens_out * price[1]) / 1e6
+        cost = tokens_in * price[0] + tokens_out * price[1]
+        if cache_read or cache_write:
+            r, w = self.cache_price(adapter_id, model, price[0])
+            cost += cache_read * r + cache_write * w
+        return cost / 1e6
 
     def member_estimate(self, capability: str, member: RouteMember, request: dict[str, Any] | None) -> float | None:
         """Best estimate of one member's cost for this request (None = unknown)."""
@@ -1054,6 +1073,9 @@ class MeshKernel:
                     raise InvalidRequest("auxiliary models must be model names")
                 if served.models and aux not in served.models:
                     raise InvalidRequest(f"auxiliary model {aux!r} is not one of credential {served.id!r}'s models {served.models}")
+                if not served.models and aux != m.model and aux not in self.known_models(served):
+                    raise InvalidRequest(f"auxiliary model {aux!r} is not a known model of credential {served.id!r} "
+                                         f"({served.adapter}); add it to that credential's model list first")
             if m.aux_models and a.tier != "code":
                 raise InvalidRequest("auxiliary models are for code agents that call a second model through the gateway")
         self.routes.put(g, make_default)
@@ -1061,6 +1083,19 @@ class MeshKernel:
 
     def presets(self) -> list[dict[str, Any]]:
         return list(self.catalog.presets)
+
+    def known_models(self, cred: Credential) -> set[str]:
+        """Models a credential's vendor is known to offer: the catalog's entries for its
+        adapter and models.dev's list for that provider (no guessing across vendors)."""
+        out = {m["model"] for m in self.catalog.models if m.get("adapter") == cred.adapter and m.get("model")}
+        provider = {"openai": "openai", "anthropic": "anthropic", "claude_cli": "anthropic", "codex_cli": "openai",
+                    "gemini_cli": "google", "gemini": "google"}.get(cred.adapter)
+        if provider:
+            try:
+                out |= set(((self.schemas.models_dev().get(provider) or {}).get("models") or {}).keys())
+            except MeshError:
+                pass
+        return out
 
     def vendor_models(self, cred_id: str) -> list[str]:
         cred = self.credentials.get(cred_id)

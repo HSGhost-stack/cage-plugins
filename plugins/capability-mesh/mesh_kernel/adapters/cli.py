@@ -183,7 +183,8 @@ class CliAgentAdapter(Adapter):
             session_kw = dict(
                 extra_headers=headers, allowed_models=allowed, protocol=g["protocol"],
                 deny_hint=f"add it to the auxiliary models of member {ctx.credential.id}/{ctx.model or '(no model)'} on the routing-group page",
-                pricer=(lambda m, i, o, _a=up.adapter: self.kernel.token_cost(_a, m, i, o)) if billed else None,
+                pricer=(lambda m, i, o, cache_read=0, cache_write=0, _a=up.adapter: self.kernel.token_cost(_a, m, i, o, cache_read, cache_write))
+                if billed else None,
                 guard=(lambda cost, _j=ctx.job_id: self.kernel.job_cost_guard(_j, cost)) if billed else None,
             )
             node_bound = ctx.transport.name == "platform" and (ctx.credential.egress or {}).get("mode") == "node"
@@ -202,18 +203,24 @@ class CliAgentAdapter(Adapter):
                 url, gw_key = self.gateway.open(up, base, auth, **session_kw)
             model = ctx.model or ""
             subst = lambda v: v.replace("{base}", url).replace("{key}", gw_key).replace("{model}", model)  # noqa: E731
-            argv = argv[:1] + [subst(a) for a in g.get("args") or []] + argv[1:]
-            env.update({k: subst(v) for k, v in (g.get("env") or {}).items()})
-            if model:
-                # the CLI's background/small model is the member's model too (catalog data per CLI)
-                env.update({k: subst(v) for k, v in (g.get("model_env") or {}).items()})
-                self.clis.apply_settings(self.cli_name, ctx.credential, {k: v for k, v in (g.get("model_settings") or {}).items()}, model)
-            if node_bound:
-                launch = ctx.transport.prepare_cli(ctx.credential, argv, env, workspace or None)
-                launch_argv, launch_env, cwd, cleanup = launch.argv, launch.env, launch.cwd, launch.cleanup
-            else:
-                cleanup = lambda: None  # noqa: E731
-                launch_argv, launch_env, cwd = argv, env, workspace or None
+            try:  # nothing opened above may outlive a failure here
+                argv = argv[:1] + [subst(a) for a in g.get("args") or []] + argv[1:]
+                env.update({k: subst(v) for k, v in (g.get("env") or {}).items()})
+                if model:
+                    # the CLI's background/small model is the member's model too (catalog data per CLI)
+                    env.update({k: subst(v) for k, v in (g.get("model_env") or {}).items()})
+                    self.clis.apply_settings(self.cli_name, ctx.credential, {k: v for k, v in (g.get("model_settings") or {}).items()}, model)
+                if node_bound:
+                    launch = ctx.transport.prepare_cli(ctx.credential, argv, env, workspace or None)
+                    launch_argv, launch_env, cwd, cleanup = launch.argv, launch.env, launch.cwd, launch.cleanup
+                else:
+                    cleanup = lambda: None  # noqa: E731
+                    launch_argv, launch_env, cwd = argv, env, workspace or None
+            except BaseException:
+                self.gateway.close_session(gw_key)
+                if forwarder is not None:
+                    _stop_group(forwarder)
+                raise
         else:
             launch = ctx.transport.prepare_cli(ctx.credential, argv, env, workspace or None)
             launch_argv, launch_env, cwd, cleanup = launch.argv, launch.env, launch.cwd, launch.cleanup

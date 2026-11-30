@@ -68,6 +68,8 @@ class GatewaySession:
     guard: Any = None
     cost: float = 0.0
     unpriced: int = 0
+    cache_read: int = 0
+    cache_write: int = 0
     stopped: str = ""
     #: served only on its own Unix socket (CLIs inside a credential's namespace), never on TCP
     unix_server: Any = None
@@ -152,14 +154,12 @@ class LocalGateway:
         url, key = self.open(credential, upstream, auth, **kw)
         prefix = urlsplit(url).path
         unix_dir = Path(unix_dir)
-        unix_dir.mkdir(parents=True, exist_ok=True)
+        unix_dir.parent.mkdir(parents=True, exist_ok=True)
+        unix_dir.mkdir(mode=0o700)  # a fresh folder: nobody else can reach the socket before its chmod
         os.chmod(unix_dir, 0o700)
         sock = unix_dir / "gw.sock"
-        old = os.umask(0o177)
-        try:
-            server = _UnixHTTPServer(str(sock), self._handler(True))
-        finally:
-            os.umask(old)
+        # never os.umask: it is process-wide, and other threads create files meanwhile
+        server = _UnixHTTPServer(str(sock), self._handler(True))
         os.chmod(sock, 0o600)
         threading.Thread(target=server.serve_forever, name="mesh-gateway-unix", daemon=True).start()
         with self._lock:
@@ -178,7 +178,9 @@ class LocalGateway:
             s.unix_server.server_close()
             shutil.rmtree(s.unix_dir, ignore_errors=True)
         return {"credential": s.credential.id, "model": s.model, "requests": s.requests, "input_tokens": s.input_tokens,
-                "output_tokens": s.output_tokens, "cost_usd": round(s.cost, 6) if s.pricer and not s.unpriced else None, "unpriced": s.unpriced,
+                "output_tokens": s.output_tokens, "cache_read_tokens": s.cache_read, "cache_write_tokens": s.cache_write,
+                # the known part stays (it counts toward caps); ``unpriced`` says how many requests had no price
+                "cost_usd": round(s.cost, 6) if s.pricer else None, "unpriced": s.unpriced,
                 "stopped": s.stopped}
 
     def stopped(self, key: str) -> str:
@@ -236,9 +238,9 @@ class LocalGateway:
         except _BadBody as exc:
             self._err(h, exc.status, "invalid_request_error", str(exc))
             return
-        rest = parts.path[len(sess.prefix):]
         try:
-            model = request_model(rest, body, sess.protocol)
+            rest = normalise_path(parts.path[len(sess.prefix):])
+            model = request_model(rest, body, sess.protocol, h.command)
         except _BadBody as exc:
             self._err(h, exc.status, "invalid_request_error", str(exc))
             return
@@ -281,6 +283,7 @@ class LocalGateway:
             self._reply(h, 502, ('{"error":{"type":"gateway_error","code":"%s","message":%s}}' % (exc.code, _json_str(str(exc)))).encode())
             return
         tin, tout = usage_of(resp.body)
+        cr, cw = cache_usage_of(resp.body)
         with sess.lock:
             sess.requests += 1
             sess.reserved -= est
@@ -288,8 +291,14 @@ class LocalGateway:
                 sess.model = model
             sess.input_tokens += tin
             sess.output_tokens += tout
+            sess.cache_read += cr
+            sess.cache_write += cw
             if model and sess.pricer is not None:
-                c = sess.pricer(model, tin, tout) if (tin or tout) else 0.0  # each request priced by its own model
+                # each request priced by its own model; cache tokens at the cache prices
+                if cr or cw:
+                    c = sess.pricer(model, tin, tout, cache_read=cr, cache_write=cw)
+                else:
+                    c = sess.pricer(model, tin, tout) if (tin or tout) else 0.0
                 if c is not None and not finite_usd(c):
                     c = None
                     sess.stopped = "a request's price is not a finite amount; the job is stopped"
@@ -323,8 +332,14 @@ class _BadBody(Exception):
 
 def _read_body(h: BaseHTTPRequestHandler) -> bytes | None:
     """Content-Length or chunked, with limits enforced while reading."""
-    te = (h.headers.get("Transfer-Encoding") or "").strip().lower()
-    cl = h.headers.get("Content-Length")
+    tes = h.headers.get_all("Transfer-Encoding") or []
+    cls = h.headers.get_all("Content-Length") or []
+    if len(tes) > 1:
+        raise _BadBody(400, "more than one Transfer-Encoding header")
+    if len({c.strip() for c in cls}) > 1:
+        raise _BadBody(400, "two different Content-Length headers")
+    te = (tes[0] if tes else "").strip().lower()
+    cl = cls[0] if cls else None
     if te and cl is not None:
         raise _BadBody(400, "Transfer-Encoding and Content-Length together are refused")
     if te:
@@ -373,7 +388,33 @@ def _no_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return out
 
 
-def request_model(path: str, body: bytes | None, protocol: str = "") -> str | None:
+_SEG_SAFE = ":@-._~!$&'()*+,="
+GEMINI_METHODS = ("generateContent", "streamGenerateContent", "countTokens", "embedContent")
+GEMINI_CALL = re.compile(r"^/v1[a-z0-9]*/models/([A-Za-z0-9._-]+):(" + "|".join(GEMINI_METHODS) + r")$")
+GEMINI_READ = re.compile(r"^/v1[a-z0-9]*/models(?:/[A-Za-z0-9._-]+)?$")
+
+
+def normalise_path(path: str) -> str:
+    """The path forwarded upstream, rebuilt from decoded segments. Refused: parameters (;),
+    backslashes, empty or dot segments, and any percent-encoded '.', '/', '\\' or '%'
+    (a double encoding), so every parser sees the same path."""
+    from urllib.parse import quote
+
+    if not path.startswith("/") or ";" in path or "\\" in path or "//" in path:
+        raise _BadBody(400, "request path with parameters, backslashes or empty segments")
+    if re.search(r"%(2e|2f|5c|25)", path, re.I):
+        raise _BadBody(400, "request path with encoded dots or separators")
+    segs = path[1:].split("/")
+    out = []
+    for i, seg in enumerate(segs):
+        d = unquote(seg)
+        if d in (".", "..") or (not d and i != len(segs) - 1) or any(c in d for c in "/\\%") or any(not c.isprintable() for c in d):
+            raise _BadBody(400, "request path with dot segments or unprintable characters")
+        out.append(quote(d, safe=_SEG_SAFE))
+    return "/" + "/".join(out)
+
+
+def request_model(path: str, body: bytes | None, protocol: str = "", method: str = "POST") -> str | None:
     """The model a request asks for, by the vendor's shape: Gemini names it in the path
     (``/models/<m>:verb``), OpenAI and Anthropic in the JSON body. Paths with parameters
     (``;``) or encoded separators, bodies with duplicate keys, and requests whose path and
@@ -397,21 +438,25 @@ def request_model(path: str, body: bytes | None, protocol: str = "") -> str | No
     if path_model is not None and body_model is not None and path_model != body_model:
         raise _BadBody(400, "the path and the body name different models")
     if protocol == "gemini":
-        return path_model or body_model
+        # only /v1*/models/<id>:<method> with a known method; read-only model listing by GET
+        call = GEMINI_CALL.match(path)
+        if call is None:
+            if method == "GET" and not body and GEMINI_READ.match(path):
+                return None
+            raise _BadBody(403, "this Gemini request path is not allowed through Mesh")
+        pm = call.group(1)
+        if body_model is not None and body_model.removeprefix("models/") != pm:
+            raise _BadBody(400, "the path and the body name different models")
+        return pm
     if protocol in ("openai", "anthropic") and path_model is not None and body_model is None and body:
         raise _BadBody(400, "this vendor names the model in the body")
     return body_model or path_model
 
 
-DATE_SUFFIX = re.compile(r"-(?:20\d{6}|\d{4}-\d{2}-\d{2}|latest)$")
-
-
 def model_allowed(model: str, allowed: "frozenset[str] | set[str]") -> bool:
-    """Exact, or the same model with a release-date suffix the CLI adds (claude-x-20250929)."""
-    if model in allowed:
-        return True
-    base = DATE_SUFFIX.sub("", model)
-    return base != model and base in allowed
+    """Exact match only. A CLI's own expansions (an alias to a dated id) are added to the
+    allow-list from the catalog's ``model_aliases``, never guessed from the name."""
+    return model in allowed
 
 
 def request_estimate(pricer: Any, model: str, body: bytes | None) -> float:
@@ -445,8 +490,14 @@ def request_estimate(pricer: Any, model: str, body: bytes | None) -> float:
     return float(c) if finite_usd(c) else float("nan")  # the caller refuses a non-finite estimate
 
 
-def usage_of(body: bytes) -> tuple[int, int]:
-    """(input, output) tokens from an OpenAI / Anthropic / Gemini answer, JSON or SSE."""
+def _tok(v: Any) -> int:
+    """A token count from a vendor answer: a finite number, not negative, else 0."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or v < 0 or v > 1e12:
+        return 0
+    return int(v)
+
+
+def _usage_docs(body: bytes) -> list[Any]:
     docs: list[Any] = []
     text = body.decode("utf-8", "replace") if body else ""
     try:
@@ -458,6 +509,26 @@ def usage_of(body: bytes) -> tuple[int, int]:
                     docs.append(json.loads(line[5:].strip()))
                 except ValueError:
                     continue
+    return docs
+
+
+def cache_usage_of(body: bytes) -> tuple[int, int]:
+    """(cache read, cache write) tokens, which Anthropic counts apart from input_tokens."""
+    cr = cw = 0
+    for d in _usage_docs(body):
+        if not isinstance(d, dict):
+            continue
+        for u in (d.get("usage"), (d.get("message") or {}).get("usage") if isinstance(d.get("message"), dict) else None):
+            if isinstance(u, dict):
+                cr = max(cr, _tok(u.get("cache_read_input_tokens")))
+                cw = max(cw, _tok(u.get("cache_creation_input_tokens")))
+    return cr, cw
+
+
+def usage_of(body: bytes) -> tuple[int, int]:
+    """(input, output) tokens from an OpenAI / Anthropic / Gemini answer, JSON or SSE.
+    Gemini's thinking tokens are billed as output and counted so."""
+    docs = _usage_docs(body)
     tin = tout = 0
     for d in docs:
         if not isinstance(d, dict):
@@ -465,10 +536,10 @@ def usage_of(body: bytes) -> tuple[int, int]:
         for u in (d.get("usage"), (d.get("response") or {}).get("usage") if isinstance(d.get("response"), dict) else None,
                   (d.get("message") or {}).get("usage") if isinstance(d.get("message"), dict) else None):
             if isinstance(u, dict):
-                tin = max(tin, int(u.get("input_tokens") or u.get("prompt_tokens") or 0))
-                tout = max(tout, int(u.get("output_tokens") or u.get("completion_tokens") or 0))
+                tin = max(tin, _tok(u.get("input_tokens") or u.get("prompt_tokens")))
+                tout = max(tout, _tok(u.get("output_tokens") or u.get("completion_tokens")))
         g = d.get("usageMetadata")
         if isinstance(g, dict):
-            tin = max(tin, int(g.get("promptTokenCount") or 0))
-            tout = max(tout, int(g.get("candidatesTokenCount") or 0))
+            tin = max(tin, _tok(g.get("promptTokenCount")))
+            tout = max(tout, _tok(g.get("candidatesTokenCount")) + _tok(g.get("thoughtsTokenCount")))
     return tin, tout

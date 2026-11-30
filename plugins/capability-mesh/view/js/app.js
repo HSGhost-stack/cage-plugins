@@ -58,6 +58,16 @@ function renderNav() {
   }
 }
 
+// Blob URLs of played media: revoked once their element has left the page
+function sweepBlobs() {
+  S.blobs = (S.blobs || []).filter((b) => {
+    if (b.el.isConnected) return true;
+    URL.revokeObjectURL(b.url);
+    return false;
+  });
+}
+setInterval(sweepBlobs, 10000);
+
 async function go(page) {
   S.page = page;
   saveState({ page });
@@ -65,6 +75,7 @@ async function go(page) {
   renderNav();
   const main = $main();
   main.textContent = "";
+  sweepBlobs();
   main.append(h("p", { class: "muted" }, t("common.loading")));
   await guard(() => RENDER[page](main));
   refreshCounts();
@@ -552,7 +563,8 @@ async function renderJobs(main) {
     if (j.message && !j.done) detail.append(h("p", { class: "muted" }, j.message));
     const facts = [];
     if (j.route) facts.push(`${t("jobs.route")}: ${j.route.adapter}:${j.route.model} @ ${j.route.credential}`);
-    if (j.cost_usd !== undefined) facts.push(`${t("jobs.cost")}: $${usd(j.cost_usd)}`);
+    if (j.cost_usd !== undefined && j.cost_usd !== null && j.cost_unpriced) facts.push(`${t("jobs.cost")}: ≥ $${usd(j.cost_usd)} + ${t("common.unknown")}`);
+    else if (j.cost_usd !== undefined && j.cost_usd !== null) facts.push(`${t("jobs.cost")}: $${usd(j.cost_usd)}`);
     else if (j.cost_unknown) facts.push(`${t("jobs.cost")}: ${t("common.unknown")}`);
     else facts.push(`${t("jobs.estimate")}: ${j.estimate_usd !== undefined ? "$" + usd(j.estimate_usd) : t("common.unknown")}`);
     if (facts.length) detail.append(h("p", { class: "muted small" }, facts.join(" · ")));
@@ -620,7 +632,10 @@ function fileCard(job, f) {
       }
       status.remove();
       const url = URL.createObjectURL(new Blob(parts, { type: mime || (f.kind === "audio" ? "audio/mpeg" : "video/mp4") }));
-      slot.append(h(f.kind, { src: url, controls: true, class: f.kind === "video" ? "pvideo" : "paudio" }));
+      const el = h(f.kind, { src: url, controls: true, class: f.kind === "video" ? "pvideo" : "paudio" });
+      sweepBlobs();
+      S.blobs.push({ url, el });
+      slot.append(el);
     } }, t("jobs.play"));
     box.append(btn, slot);
   } else if (["audio", "video"].includes(f.kind) || f.kind === "model") {

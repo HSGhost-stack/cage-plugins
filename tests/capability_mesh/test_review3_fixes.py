@@ -171,7 +171,8 @@ print(json.dumps({"result": "ok"}))
         for var in ("ANTHROPIC_SMALL_FAST_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_MODEL"):
             self.assertEqual(env[var], "claude-x", var)
         codes = json.loads((home / "codes.json").read_text())
-        self.assertEqual((codes["claude-x"], codes["claude-x-20250929"], codes["claude-fast"]), (200, 200, 200))
+        # exact match: a dated variant is only allowed through the catalog's model_aliases (round 4)
+        self.assertEqual((codes["claude-x"], codes["claude-x-20250929"][0], codes["claude-fast"]), (200, 403, 200))
         self.assertEqual(codes["claude-opus-other"][0], 403)
         self.assertIn("claude-opus-other", codes["claude-opus-other"][1])
         self.assertIn("auxiliary models", codes["claude-opus-other"][1])
@@ -195,7 +196,7 @@ class Item6UnpricedIsUnknown(unittest.TestCase):
         path = url.split("127.0.0.1:")[1].split("/", 1)[1]
         self.assertEqual(post(gw.port, path + "/v1/messages", key, b'{"model":"claude-x"}')[0], 200)
         u = gw.close_session(key)
-        self.assertEqual((u["cost_usd"], u["unpriced"]), (None, 1))
+        self.assertEqual((u["cost_usd"], u["unpriced"]), (0.0, 1))  # known part kept, unpriced counted
 
     def test_job_shows_unknown_cost(self) -> None:
         tmp = Path(tempfile.mkdtemp())
@@ -215,7 +216,7 @@ print(json.dumps({"result": "ok"}))
         done = k.job_status(k.submit_job("code", {"task": "x"})["job_id"], wait_seconds=30)
         self.assertEqual(done["status"], "succeeded", done)
         self.assertTrue(done.get("cost_unknown"))
-        self.assertNotIn("cost_usd", done)
+        self.assertEqual((done.get("cost_usd"), done.get("cost_unpriced")), (0.0, 1))
         self.assertEqual(k.quota.stats(1)["calls_without_price"], 1, "booked as unknown, not as $0")
 
 

@@ -51,13 +51,16 @@ class QuotaTracker:
         at: float | None = None,
         adapter: str = "",
         estimated: bool = False,
+        unpriced: int = 0,
     ) -> None:
+        """One finished call. ``cost_usd`` is the known part (None: nothing known); a call with
+        ``unpriced`` requests books its known part toward caps and counts as without price."""
         ts = at if at is not None else time.time()
 
         def _upd(d: dict[str, Any]) -> None:
             r = self._rec(d, cid)
             c = float(cost_usd or 0.0)
-            ev = [ts, c if finite_usd(c) else 0.0, capability, adapter, cost_usd is None, bool(estimated)]
+            ev = [ts, c if finite_usd(c) else 0.0, capability, adapter, cost_usd is None or bool(unpriced), bool(estimated)]
             r["events"] = [e for e in r["events"] if ts - e[0] < KEEP] + [ev]
             r["last_used"] = ts
 

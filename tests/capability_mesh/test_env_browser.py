@@ -76,8 +76,12 @@ class HelperTests(unittest.TestCase):
         self.assertNotIn("PLUGIN_PLATFORM_TOKEN", env, "the CLI never sees the platform token")
         self.assertTrue(env["BROWSER"].endswith("bin/mesh-open-url"))
         self.assertFalse(any("TOKEN" in k2 for k2 in env), sorted(env))
-        self.assertFalse((k.state_dir / "homes/cx/.mesh-login").exists() and any((k.state_dir / "homes/cx/.mesh-login").iterdir()),
-                         "the sign-in folder is removed afterwards")
+        folder = k.state_dir / "homes/cx/.mesh-login"
+        for _ in range(100):  # removed when the login thread finishes, which may trail the view
+            if not (folder.exists() and any(folder.iterdir())):
+                break
+            time.sleep(0.05)
+        self.assertFalse(folder.exists() and any(folder.iterdir()), "the sign-in folder is removed afterwards")
 
     def test_panel_button_refuses_foreign_hosts(self) -> None:
         k, _ = standalone_kernel([], real_home=self.tmp / "home")
