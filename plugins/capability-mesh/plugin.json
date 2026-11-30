@@ -1,0 +1,36 @@
+{
+  "name": "capability-mesh",
+  "displayName": "Capability Mesh",
+  "version": "0.1.0",
+  "description": "Lets Claude call other models for chat, coding, images, image understanding, speech, music, video and 3D models. Routing groups mix vendors and accounts with failover, spend limits and per-account network exits; results are saved as files in the project.",
+  "icon": "icon.svg",
+  "engines": { "cage": ">=0.2.5" },
+  "kind": "guest",
+  "permissions": ["files", "commands", "network"],
+  "categories": ["developer", "productivity"],
+  "contributes": {
+    "mcpServers": [
+      { "id": "mesh", "command": ["python3", "-X", "utf8", "server.py", "--project-dir", "${PROJECT_DIR}"] }
+    ],
+    "views": [
+      { "id": "panel", "title": "Capability Mesh", "icon": "icon.svg", "entry": "view/index.html", "server": "mesh" }
+    ],
+    "platform": {
+      "secrets": {
+        "hosts": [
+          "queue.fal.run", "fal.run", "*.fal.run",
+          "api.replicate.com",
+          "api.openai.com", "api.anthropic.com",
+          "api.tripo3d.ai",
+          "openrouter.ai", "api.deepseek.com", "generativelanguage.googleapis.com",
+          "api.mistral.ai", "api.x.ai", "api.groq.com", "api.together.xyz",
+          "api.moonshot.cn", "dashscope.aliyuncs.com", "open.bigmodel.cn", "api.siliconflow.cn",
+          "api.elevenlabs.io", "api.stability.ai", "api.lumalabs.ai", "api.meshy.ai",
+          "chatgpt.com", "auth.openai.com"
+        ],
+        "release": true
+      },
+      "egress": true
+    }
+  }
+}

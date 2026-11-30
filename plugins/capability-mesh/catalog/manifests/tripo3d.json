@@ -1,0 +1,47 @@
+{
+  "id": "tripo3d",
+  "version": "0.1.0",
+  "title": "Tripo 3D",
+  "notes": "Written from the vendor's public API docs; not yet exercised with a real key.",
+  "base_url": "https://api.tripo3d.ai",
+  "hosts": ["api.tripo3d.ai"],
+  "auth": {"location": "header", "name": "Authorization", "template": "Bearer {secret}"},
+  "capabilities": {
+    "3d.generate": {
+      "models": ["v2.5-20250123", "v2.0-20240919"],
+      "formats": ["glb"],
+      "submit": {
+        "method": "POST",
+        "path": "/v2/openapi/task",
+        "body": {
+          "type": "text_to_model",
+          "prompt": "{{inputs.prompt}}",
+          "negative_prompt": "{{inputs.negative_prompt}}",
+          "model_version": "{{model}}",
+          "texture": "{{options.texture}}",
+          "pbr": "{{options.pbr}}",
+          "face_limit": "{{options.face_limit}}",
+          "model_seed": "{{options.seed}}"
+        },
+        "passthrough": true,
+        "id": "$.data.task_id"
+      },
+      "poll": {
+        "method": "GET",
+        "path": "/v2/openapi/task/{{handle.id}}",
+        "state": "$.data.status",
+        "states": {"succeeded": ["success"], "failed": ["failed", "banned", "expired", "unknown"], "cancelled": ["cancelled"]},
+        "progress": "$.data.progress"
+      },
+      "result": {
+        "source": "poll",
+        "files": [
+          {"url": "$.data.output.pbr_model", "kind": "model", "format": "glb", "role": "primary"},
+          {"url": "$.data.output.model", "kind": "model", "format": "glb", "role": "primary"},
+          {"url": "$.data.output.base_model", "kind": "model", "format": "glb"},
+          {"url": "$.data.output.rendered_image", "kind": "preview"}
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,559 @@
+"""
+The capability kernel.
+
+Everything the main model or the panel can do goes through ``MeshKernel``:
+
+  capabilities() / model_detail()        what can be called, with which models
+  submit_job() / job_status() / cancel_job()
+  propose_adapter()                      a manifest draft for the user to approve
+
+plus configuration used only by the panel (credentials, routing groups, spend
+guard, catalog approvals) — see api.py for the dispatch table.
+
+Rules enforced here:
+  * model choice is limited to the routing groups the user configured for the
+    capability; a preference naming anything else is refused;
+  * the spend guard can hold a job as ``needs_confirmation`` until the user
+    confirms it in the panel;
+  * every vendor call goes through one Transport (secrets, egress).
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+from .adapters import Adapter, CallContext, builtin_adapters
+from .catalog import Catalog
+from .contracts import CONTRACTS, get_contract, list_contracts
+from .convert import ConverterRegistry
+from .credentials import Credential, CredentialStore
+from .errors import (
+    EgressUnavailable,
+    FailoverError,
+    InvalidRequest,
+    MeshError,
+    NotFound,
+    NotSupported,
+    QuotaExceeded,
+)
+from .jobs import JobStore
+from .quota import QuotaTracker
+from .routing import PREFERENCES, RouteMember, Router, RouteStore, RoutingGroup
+from .schema import SchemaCache
+from .transport import Transport, select_transport
+from .util import JsonStore, iso, new_id
+
+PLUGIN_NAME = "capability-mesh"
+VERSION = "0.1.0"
+FAST_CAPABILITIES = ("chat", "vision")
+FAST_WAIT_SECONDS = 20.0
+
+DEFAULT_SETTINGS = {
+    "spend_guard": {"enabled": True, "per_call_usd": 1.0, "per_day_usd": 10.0},
+}
+
+
+class RouteUnsuitable(FailoverError):
+    """This member cannot serve the call (disabled, wrong capability, unapproved host)."""
+
+    code = "route_unsuitable"
+    cooldown = 0.0
+
+
+class SessionStore:
+    """Conversation memory for chat/code jobs, so session_id can continue them."""
+
+    def __init__(self, state_dir: Path) -> None:
+        self._store = JsonStore(Path(state_dir) / "sessions.json", {"sessions": {}})
+
+    def get(self, sid: str) -> dict[str, Any]:
+        s = (self._store.load().get("sessions") or {}).get(sid)
+        if not s:
+            raise NotFound(f"session {sid!r} not found")
+        return s
+
+    def create(self, capability: str) -> str:
+        sid = new_id("s")
+        self._store.update(lambda d: d.setdefault("sessions", {}).__setitem__(sid, {"capability": capability, "history": [], "vendor": {}, "created_at": iso()}))
+        return sid
+
+    def append(self, sid: str, messages: list[dict[str, Any]], vendor: dict[str, str] | None = None) -> None:
+        def _upd(d: dict[str, Any]) -> None:
+            s = d.setdefault("sessions", {}).setdefault(sid, {"history": [], "vendor": {}})
+            s["history"] = (s.get("history") or []) + messages
+            s["history"] = s["history"][-200:]
+            if vendor:
+                s.setdefault("vendor", {}).update(vendor)
+            s["updated_at"] = iso()
+
+        self._store.update(_upd)
+
+
+class MeshKernel:
+    def __init__(
+        self,
+        state_dir: Path,
+        *,
+        transport: Transport | None = None,
+        catalog_dir: Path | None = None,
+        project_dir: str | Path | None = None,
+        poll_scale: float = 1.0,
+        resume: bool = True,
+    ) -> None:
+        self.state_dir = Path(state_dir)
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        self.project_dir = Path(project_dir).resolve() if project_dir else None
+        self.transport = transport or select_transport(self.state_dir)
+        self.credentials = CredentialStore(self.state_dir / "credentials.json")
+        self.schemas = SchemaCache(self.state_dir, self.transport)
+        self.catalog = Catalog(self.state_dir, catalog_dir or Path(__file__).resolve().parent.parent / "catalog", self.transport)
+        self.quota = QuotaTracker(self.state_dir)
+        self.routes = RouteStore(self.state_dir)
+        self.router = Router(self.routes, self.quota.usage, self._reset_of)
+        self.converters = ConverterRegistry(self.state_dir)
+        self.sessions = SessionStore(self.state_dir)
+        self.settings_store = JsonStore(self.state_dir / "settings.json", DEFAULT_SETTINGS)
+        self._builtin = builtin_adapters()
+        self.jobs = JobStore(self, self.state_dir, poll_scale=poll_scale)
+        self._lock = threading.RLock()
+        if resume:
+            self.jobs.resume_incomplete()
+
+    # ------------------------------------------------------------------
+    # adapters
+    # ------------------------------------------------------------------
+    def adapter(self, adapter_id: str) -> Adapter:
+        a = self._builtin.get(adapter_id) or self.catalog.manifests.get(adapter_id)
+        if a is None:
+            raise NotFound(f"adapter {adapter_id!r} is not known (built-in or catalog)")
+        return a
+
+    def adapters(self) -> list[dict[str, Any]]:
+        return [a.describe() for a in list(self._builtin.values()) + list(self.catalog.manifests.values())]
+
+    def _reset_of(self, cred_id: str) -> float | None:
+        c = self.credentials.find(cred_id)
+        return self.quota.reset_hint(c) if c else None
+
+    # ------------------------------------------------------------------
+    # settings / spend guard
+    # ------------------------------------------------------------------
+    def settings(self) -> dict[str, Any]:
+        s = self.settings_store.load()
+        for k, v in DEFAULT_SETTINGS.items():
+            s.setdefault(k, dict(v))
+        return s
+
+    def set_spend_guard(self, enabled: bool | None = None, per_call_usd: float | None = None, per_day_usd: float | None = None) -> dict[str, Any]:
+        def _upd(d: dict[str, Any]) -> dict[str, Any]:
+            g = d.setdefault("spend_guard", dict(DEFAULT_SETTINGS["spend_guard"]))
+            if enabled is not None:
+                g["enabled"] = bool(enabled)
+            for key, val in (("per_call_usd", per_call_usd), ("per_day_usd", per_day_usd)):
+                if val is not None:
+                    if float(val) < 0:
+                        raise InvalidRequest(f"{key} must be >= 0")
+                    g[key] = float(val)
+            return dict(g)
+
+        return self.settings_store.update(_upd)
+
+    def _estimate(self, capability: str, group: RoutingGroup) -> float | None:
+        prices = []
+        for m in group.members:
+            c = self.credentials.find(m.credential)
+            if c is None:
+                continue
+            hint = self.catalog.model_hints(m.adapter or c.adapter, m.model, capability)
+            p = (m.params or {}).get("_price_usd", hint.get("price_usd"))
+            if isinstance(p, (int, float)):
+                prices.append(float(p))
+        return max(prices) if prices else None
+
+    def _guard(self, capability: str, group: RoutingGroup) -> tuple[str | None, float | None]:
+        g = self.settings()["spend_guard"]
+        est = self._estimate(capability, group)
+        if not g.get("enabled"):
+            return None, est
+        today = self.quota.spend_today()
+        if est is not None and est > float(g.get("per_call_usd") or 0):
+            return f"estimated ${est:.2f} for this job is above the per-call limit ${float(g['per_call_usd']):.2f}", est
+        if today + (est or 0.0) > float(g.get("per_day_usd") or 0):
+            return f"today's spend ${today:.2f} plus this job would pass the daily limit ${float(g['per_day_usd']):.2f}", est
+        return None, est
+
+    # ------------------------------------------------------------------
+    # routing
+    # ------------------------------------------------------------------
+    def groups_for(self, capability: str) -> list[RoutingGroup]:
+        return [g for g in self.routes.list() if g.capability == capability]
+
+    def resolve_group(self, capability: str, preference: str | None) -> RoutingGroup:
+        groups = self.groups_for(capability)
+        if not groups:
+            raise NotSupported(f"no routing group is set up for {capability}; add one in the Mesh panel")
+        pref = (preference or "").strip()
+        names = [g.id for g in groups]
+        if not pref:
+            return self.routes.default_for(capability) or groups[0]
+        for g in groups:
+            if pref in (g.id, g.title):
+                return g
+        if pref in PREFERENCES:
+            tagged = [g for g in groups if pref in g.tags]
+            if tagged:
+                return tagged[0]
+            base = self.routes.default_for(capability) or groups[0]
+            return self._reorder(capability, base, pref)
+        raise InvalidRequest(
+            f"preference {pref!r} is not one of your routing groups for {capability} ({names}) "
+            f"nor one of {list(PREFERENCES)}; models outside your groups cannot be used"
+        )
+
+    def _reorder(self, capability: str, group: RoutingGroup, pref: str) -> RoutingGroup:
+        def key(m: RouteMember) -> tuple[int, float]:
+            c = self.credentials.find(m.credential)
+            hint = self.catalog.model_hints((m.adapter or (c.adapter if c else "")), m.model, capability)
+            v = {"cost": hint.get("price_usd"), "quality": hint.get("quality_rank"), "speed": hint.get("speed_rank")}[pref]
+            return (0, float(v)) if isinstance(v, (int, float)) else (1, 0.0)
+
+        g = RoutingGroup.from_dict(group.to_dict())
+        g.members.sort(key=key)
+        g.mode = "order"
+        return g
+
+    # ------------------------------------------------------------------
+    # model-facing API
+    # ------------------------------------------------------------------
+    def capabilities(self, with_params: bool = True) -> dict[str, Any]:
+        out = []
+        defaults = self.routes.defaults()
+        for c in list_contracts():
+            groups = []
+            for g in self.groups_for(c["name"]):
+                models = []
+                for m in g.members:
+                    cred = self.credentials.find(m.credential)
+                    if cred is None:
+                        continue
+                    aid = m.adapter or cred.adapter
+                    hint = self.catalog.model_hints(aid, m.model, c["name"])
+                    entry: dict[str, Any] = {"model": m.model, "vendor": aid, "credential": cred.id, "available": True}
+                    if hint.get("price_usd") is not None:
+                        entry["price_usd"] = hint["price_usd"]
+                    blocked, why = self.quota.blocked_until(cred)
+                    if blocked:
+                        entry.update(available=False, reason=why, until=iso(blocked))
+                    elif not cred.enabled:
+                        entry.update(available=False, reason="disabled")
+                    if with_params:
+                        try:
+                            d = self.adapter(aid).describe_model(m.model, cred, self.schemas)
+                            if d.get("params"):
+                                entry["params"] = sorted(d["params"])
+                        except MeshError:
+                            pass
+                    models.append(entry)
+                groups.append({"group": g.id, "title": g.title, "mode": g.mode, "tags": g.tags, "default": defaults.get(c["name"]) == g.id, "models": models})
+            item = {k: c[k] for k in ("name", "title", "description", "mode", "status")}
+            item["inputs"] = {k: v.get("type") for k, v in c["inputs"]["properties"].items()}
+            item["options"] = {k: ({"type": v.get("type"), "enum": v["enum"]} if v.get("enum") else v.get("type")) for k, v in c["options"]["properties"].items()}
+            item["required"] = c["inputs"]["required"]
+            if c["one_of"]:
+                item["one_of"] = c["one_of"]
+            item["groups"] = groups
+            out.append(item)
+        g = self.settings()["spend_guard"]
+        return {
+            "capabilities": out,
+            "preferences": list(PREFERENCES) + ["<routing group name>"],
+            "spend_guard": {**g, "spent_today_usd": round(self.quota.spend_today(), 4)},
+            "conversions": self.converters.targets(),
+        }
+
+    def _member_in_groups(self, model: str, capability: str | None) -> tuple[RouteMember, Credential, str]:
+        caps = [capability] if capability else list(CONTRACTS)
+        for cap in caps:
+            for g in self.groups_for(cap):
+                for m in g.members:
+                    if m.model == model:
+                        c = self.credentials.find(m.credential)
+                        if c:
+                            return m, c, cap
+        raise InvalidRequest(f"model {model!r} is not in any of your routing groups; only those models can be used")
+
+    def model_detail(self, model: str, capability: str | None = None) -> dict[str, Any]:
+        member, cred, cap = self._member_in_groups(model, capability)
+        aid = member.adapter or cred.adapter
+        a = self.adapter(aid)
+        detail = a.describe_model(model, cred, self.schemas)
+        if aid == "fal":
+            try:
+                detail = self.schemas.fal(model).to_dict(brief=False)
+            except MeshError as exc:
+                detail = {"model": model, "schema": "unavailable", "error": str(exc)}
+        hint = self.catalog.model_hints(aid, model, cap)
+        return {"capability": cap, "vendor": aid, "model": model, "schema": detail, "catalog": {k: v for k, v in hint.items() if k not in ("adapter", "model")}}
+
+    def submit_job(
+        self,
+        capability: str,
+        inputs: dict[str, Any] | None = None,
+        params: dict[str, Any] | None = None,
+        preference: str | None = None,
+        output_dir: str | None = None,
+        session_id: str | None = None,
+        project_dir: str | None = None,
+        wait_seconds: float | None = None,
+    ) -> dict[str, Any]:
+        contract = get_contract(capability)
+        if isinstance(params, dict) and "model" in params:
+            raise InvalidRequest("choose models through preference (a routing group or quality|cost|speed), not params.model")
+        raw_in = dict(inputs or {})
+        raw_params = dict(params or {})
+        options = {k: raw_in.pop(k) for k in list(raw_in) if k in contract.options}
+        options.update({k: raw_params.pop(k) for k in list(raw_params) if k in contract.options})
+        if output_dir:
+            options["out_dir"] = output_dir
+        if session_id:
+            self.sessions.get(session_id)  # must exist
+        ins, opts, extra, notes = contract.normalize(raw_in, options, raw_params)
+        group = self.resolve_group(capability, preference)
+        hold, estimate = self._guard(capability, group)
+        if capability in ("chat", "code") and not session_id:
+            session_id = self.sessions.create(capability)
+        pdir = project_dir or (str(self.project_dir) if self.project_dir else "")
+        request = {
+            "inputs": ins,
+            "options": opts,
+            "params": extra,
+            "preference": preference or "",
+            "session_id": session_id or "",
+            "project_dir": pdir,
+            "estimate_usd": estimate,
+            "notes": notes,
+        }
+        job = self.jobs.create(capability, request, group, hold=hold)
+        if hold:
+            return self.jobs.get(job.id)
+        wait = FAST_WAIT_SECONDS if wait_seconds is None and capability in FAST_CAPABILITIES else float(wait_seconds or 0)
+        if wait > 0:
+            return self.jobs.wait(job.id, wait)
+        return self.jobs.get(job.id)
+
+    def job_status(self, job_id: str, wait_seconds: float = 0, detail: bool = False) -> dict[str, Any]:
+        if wait_seconds and wait_seconds > 0:
+            return self.jobs.wait(job_id, wait_seconds, detail)
+        return self.jobs.get(job_id, detail)
+
+    def cancel_job(self, job_id: str) -> dict[str, Any]:
+        return self.jobs.cancel(job_id)
+
+    def propose_adapter(self, manifest: dict[str, Any], note: str = "") -> dict[str, Any]:
+        res = self.catalog.propose(manifest, note)
+        res["message"] = "Saved as a draft. It has no effect until the user approves it in the Mesh panel."
+        return res
+
+    # ------------------------------------------------------------------
+    # hooks used by the job runner
+    # ------------------------------------------------------------------
+    def _context_for_job(self, rec: dict[str, Any], member: RouteMember, cancel: threading.Event, preflight: bool = False) -> CallContext:
+        cap = rec["capability"]
+        cred = self.credentials.find(member.credential)
+        if cred is None:
+            raise RouteUnsuitable(f"credential {member.credential!r} no longer exists")
+        adapter = self.adapter(member.adapter or cred.adapter)
+        req = rec["request"]
+        hints = self.catalog.model_hints(adapter.id, member.model, cap)
+        params = dict(hints.get("defaults") or {})
+        params.update({k: v for k, v in (member.params or {}).items() if not k.startswith("_")})
+        params.update(req.get("params") or {})
+        inputs = dict(req.get("inputs") or {})
+        notes: list[str] = []
+        sid = req.get("session_id") or ""
+        if sid:
+            try:
+                sess = self.sessions.get(sid)
+            except NotFound:
+                sess = {"history": [], "vendor": {}}
+            if adapter.tier == "code":
+                vendor_sid = (sess.get("vendor") or {}).get(adapter.id)
+                if vendor_sid:
+                    inputs["session"] = vendor_sid
+                elif sess.get("history"):
+                    notes.append(f"{adapter.id} has not seen this session before; it starts without the earlier turns")
+            elif cap == "chat" and sess.get("history"):
+                new = list(inputs.get("messages") or [])
+                if inputs.get("prompt") and not new:
+                    new = [{"role": "user", "content": inputs.pop("prompt")}]
+                inputs["messages"] = list(sess["history"]) + new
+        ctx = CallContext(
+            capability=cap,
+            contract=get_contract(cap),
+            inputs=inputs,
+            options=dict(req.get("options") or {}),
+            params=params,
+            model=member.model,
+            credential=cred,
+            transport=self.transport,
+            schemas=self.schemas,
+            project_dir=Path(req["project_dir"]) if req.get("project_dir") else None,
+            cancel=cancel,
+            notes=notes,
+            route_hints=hints,
+        )
+        if preflight:
+            if not cred.enabled:
+                raise RouteUnsuitable(f"credential {cred.id!r} is disabled")
+            sup = adapter.supports(cap, member.model, ctx.options, cred, self.schemas)
+            if not sup.get("ok"):
+                raise RouteUnsuitable(f"{adapter.id}:{member.model} cannot serve {cap}: {sup.get('reason')}")
+            self.quota.check(cred)
+            eg = self.transport.egress_status(cred)
+            if not eg.available:
+                raise EgressUnavailable(f"egress for {cred.id!r} is unavailable: {eg.detail}", credential=cred.id)
+        return ctx
+
+    def _note_failure(self, cred: Credential, exc: MeshError) -> None:
+        if isinstance(exc, QuotaExceeded):
+            self.quota.mark_exhausted(cred.id, exc.reset_at, str(exc))
+
+    def _after_complete(self, rec: dict[str, Any], adapter: Adapter, res: Any) -> str:
+        sid = rec["request"].get("session_id") or ""
+        if not sid:
+            return ""
+        ins = rec["request"].get("inputs") or {}
+        turn: list[dict[str, Any]] = []
+        if rec["capability"] == "chat":
+            turn = list(ins.get("messages") or [])
+            if ins.get("prompt") and not turn:
+                turn = [{"role": "user", "content": ins["prompt"]}]
+        elif ins.get("task"):
+            turn = [{"role": "user", "content": ins["task"]}]
+        if res.text:
+            turn.append({"role": "assistant", "content": res.text})
+        self.sessions.append(sid, turn, {adapter.id: res.session} if res.session else None)
+        return sid
+
+    # ------------------------------------------------------------------
+    # configuration (panel only)
+    # ------------------------------------------------------------------
+    def put_credential(self, data: dict[str, Any]) -> dict[str, Any]:
+        existing = self.credentials.find(str(data.get("id") or ""))
+        merged = existing.public() if existing else {}
+        merged.update({k: v for k, v in data.items() if k not in ("secret", "secret_set", "secret_ref")})
+        if existing:
+            merged["secret_ref"] = existing.secret_ref
+            merged["secret_set"] = existing.secret_set
+            if (existing.egress or {}).get("mode") == "proxy" and "egress" not in data:
+                merged["egress"] = existing.egress  # keep the unmasked proxy url
+        cred = Credential.from_dict(merged)
+        self.adapter(cred.adapter)
+        self.credentials.put(cred)
+        sync = self.transport.sync_credential(cred)
+        return {"credential": cred.public(), "egress": sync}
+
+    def set_secret(self, cred_id: str, value: str) -> dict[str, Any]:
+        cred = self.credentials.get(cred_id)
+        res = self.transport.secret_put(cred, value)
+        if res.get("ok"):
+            self.credentials.mark_secret(cred_id, True)
+        return res
+
+    def request_secret(self, cred_id: str, hint: str = "") -> dict[str, Any]:
+        cred = self.credentials.get(cred_id)
+        a = self.adapter(cred.adapter)
+        res = self.transport.secret_request(cred, a.auth(cred), a.hosts(cred), hint)
+        if res.get("ok") and res.get("handle"):
+            self.credentials.mark_secret(cred_id, True)
+        return res
+
+    def secret_hosts(self, cred_id: str) -> dict[str, Any]:
+        """What the panel passes to the host's add-secret dialog."""
+        from .transport.platform import auth_to_inject
+
+        cred = self.credentials.get(cred_id)
+        a = self.adapter(cred.adapter)
+        return {"id": cred.id, "label": cred.label or cred.id, "hosts": a.hosts(cred), "inject": auth_to_inject(a.auth(cred))}
+
+    def delete_credential(self, cred_id: str) -> dict[str, Any]:
+        cred = self.credentials.get(cred_id)
+        try:
+            self.transport.forget_credential(cred)
+        except MeshError:
+            pass
+        self.credentials.delete(cred_id)
+        return {"ok": True}
+
+    def list_credentials(self, with_secret_status: bool = True) -> list[dict[str, Any]]:
+        out = []
+        for c in self.credentials.list():
+            d = c.public()
+            if with_secret_status and c.needs_secret:
+                try:
+                    st = self.transport.secret_status(c)
+                    d["secret"] = st
+                    d["secret_set"] = bool(st.get("set"))
+                except MeshError as exc:
+                    d["secret"] = {"error": str(exc)}
+            d["usage"] = self.quota.usage(c.id)
+            blocked, why = self.quota.blocked_until(c)
+            eg = self.transport.egress_status(c)
+            if not c.enabled:
+                d["state"] = "disabled"
+            elif blocked:
+                d["state"], d["state_detail"] = "quota_exhausted", why
+            elif not eg.available:
+                d["state"], d["state_detail"] = ("node_pending" if "approv" in eg.detail else "egress_unavailable"), eg.detail
+            elif c.needs_secret and not d.get("secret_set"):
+                d["state"] = "secret_missing"
+            else:
+                d["state"] = "ok"
+            out.append(d)
+        return out
+
+    def refresh_balance(self, cred_id: str) -> dict[str, Any] | None:
+        cred = self.credentials.get(cred_id)
+        bal = self.adapter(cred.adapter).balance(cred, self.transport)
+        if bal:
+            self.quota.set_balance(cred_id, bal)
+        return bal
+
+    def put_route(self, data: dict[str, Any], make_default: bool = False) -> dict[str, Any]:
+        g = RoutingGroup.from_dict(data)
+        if g.capability not in CONTRACTS:
+            raise InvalidRequest(f"unknown capability {g.capability!r}")
+        for m in g.members:
+            c = self.credentials.get(m.credential)
+            a = self.adapter(m.adapter or c.adapter)
+            if g.capability not in a.capabilities:
+                raise InvalidRequest(f"{a.id} does not offer {g.capability}")
+            if not m.model and a.tier != "code":
+                raise InvalidRequest("each member needs a model")
+        self.routes.put(g, make_default)
+        return g.to_dict()
+
+    def presets(self) -> list[dict[str, Any]]:
+        return list(self.catalog.presets)
+
+    def vendor_models(self, cred_id: str) -> list[str]:
+        cred = self.credentials.get(cred_id)
+        a = self.adapter(cred.adapter)
+        fn = getattr(a, "list_models", None)
+        if fn is None:
+            return [m["model"] for m in self.catalog.models if m.get("adapter") == a.id]
+        return fn(cred, self.transport)
+
+    def status(self) -> dict[str, Any]:
+        return {
+            "plugin": PLUGIN_NAME,
+            "version": VERSION,
+            "transport": self.transport.describe(),
+            "catalog": {k: v for k, v in self.catalog.active.items()},
+            "credentials": len(self.credentials.list()),
+            "groups": len(self.routes.list()),
+            "time": time.time(),
+        }

@@ -348,7 +348,7 @@ def valid_setting_value(value):
 def contributes(folder, data):
     """Check the second manifest format: what the plugin adds."""
     name, c = folder.name, data["contributes"]
-    only(f"{name}: contributes", c, {"mcpServers", "views", "uriHandlers", "settings", "desktopApps", "accounts"})
+    only(f"{name}: contributes", c, {"mcpServers", "views", "uriHandlers", "settings", "desktopApps", "accounts", "platform"})
     if "command" in data:
         fail(f"{name}: command belongs in contributes.mcpServers")
     engines = data.get("engines")
@@ -461,10 +461,41 @@ def contributes(folder, data):
         desktop_apps(folder, data, schemes)
     if "accounts" in c or "accounts" in data.get("roles", []):
         accounts(data)
+    if "platform" in c:
+        platform(data)
     for event in data.get("activationEvents", []):
         kind, _, target = str(event).partition(":")
         if not (event == "onStartupFinished" or kind == "onView" and target in views or kind == "onUri" and target in schemes):
             fail(f"{name}: unknown activation event {event!r}")
+
+
+# The host platform's vault and node egress (plugin platform contract v1).
+PLATFORM_SINCE = (0, 2, 5)
+HOST_PATTERN = re.compile(r"^(\*\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+(:\d{1,5})?$")
+
+
+def platform(data):
+    """Check contributes.platform as the application does: a ceiling of hosts
+    secrets may be sent to, optional release, optional node egress."""
+    name, p = data["name"], data["contributes"]["platform"]
+    only(f"{name}: platform", p, {"secrets", "egress"})
+    floor = tuple(int(part) for part in re.sub(r"^(>=|\^)", "", data["engines"]["cage"]).split("."))
+    if floor < PLATFORM_SINCE:
+        fail(f"{name}: platform needs engines.cage of at least {'.'.join(map(str, PLATFORM_SINCE))}")
+    if "secrets" in p:
+        only(f"{name}: platform.secrets", p["secrets"], {"hosts", "release"})
+        hosts = p["secrets"].get("hosts")
+        if not isinstance(hosts, list) or not 0 < len(hosts) <= 64 or len(set(hosts)) != len(hosts):
+            fail(f"{name}: platform.secrets.hosts must list one to sixty-four distinct host patterns")
+        for host in hosts:
+            bare = str(host).split(":")[0].removeprefix("*.")
+            if (not isinstance(host, str) or not HOST_PATTERN.match(host) or bare == "localhost"
+                    or re.fullmatch(r"[0-9.]+", bare)):
+                fail(f"{name}: platform.secrets.hosts {host!r} must be a named host or *.domain, not an address or localhost")
+        if "release" in p["secrets"] and not isinstance(p["secrets"]["release"], bool):
+            fail(f"{name}: platform.secrets.release must be true or false")
+    if "egress" in p and not isinstance(p["egress"], bool):
+        fail(f"{name}: platform.egress must be true or false")
 
 
 def https_ok(address):

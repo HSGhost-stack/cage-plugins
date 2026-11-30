@@ -1,0 +1,240 @@
+"""
+The kernel's small internal API: the six model tools and the panel's methods.
+
+Model tools (what the main model sees):
+  capabilities, submit_job, job_status, cancel_job, model_detail, propose_adapter
+
+Panel methods (configuration; reachable only through the app-only ``panel`` tool,
+never offered to the model): see ``PANEL``.
+
+Tool text describes what the tools do and never where they run.
+"""
+
+from __future__ import annotations
+
+import base64
+from pathlib import Path
+from typing import Any, Callable
+
+from .contracts import CONTRACTS
+from .errors import InvalidRequest, NotFound
+from .kernel import MeshKernel
+from .routing import MODES, PREFERENCES
+from .util import guess_mime
+
+PREVIEW_MAX_BYTES = 25 * 1024 * 1024
+
+_CAPS = sorted(c for c, v in CONTRACTS.items() if v.status == "ready")
+
+MODEL_TOOLS: list[dict[str, Any]] = [
+    {
+        "name": "capabilities",
+        "description": (
+            "List what other models can do for you: chat, code, image generation and editing, image understanding, "
+            "speech, music, video and 3D model generation. For each capability it shows the inputs and options, the "
+            "routing groups the user set up with their models, price hints, availability and today's spend."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"capability": {"type": "string", "enum": _CAPS, "description": "Only this capability."}},
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "submit_job",
+        "description": (
+            "Run a capability on another model. Returns a job id; outputs are saved as files in the project and only "
+            "paths and a one-line summary come back. Chat and image understanding usually finish within the call. "
+            "Inputs are text and project-relative file paths; options from the capability (format, count, size, seed ...) "
+            "may go in inputs or params; any other params pass straight to the vendor. Model choice: preference is one "
+            "of the user's routing group names for the capability, or quality, cost or speed."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "required": ["capability", "inputs"],
+            "properties": {
+                "capability": {"type": "string", "enum": _CAPS},
+                "inputs": {"type": "object", "description": "Contract inputs, e.g. {\"prompt\": \"...\", \"images\": [\"refs/a.png\"]}."},
+                "params": {"type": "object", "description": "Vendor parameters passed through unchanged (see model_detail)."},
+                "preference": {"type": "string", "description": "A routing group name, or quality | cost | speed."},
+                "output_dir": {"type": "string", "description": "Project-relative folder for output files."},
+                "session_id": {"type": "string", "description": "Continue an earlier chat or code conversation."},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "job_status",
+        "description": "Status of a job: progress, output file paths, a one-line summary, the model and credential used, and cost. Can wait up to 120 seconds for it to finish.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["job_id"],
+            "properties": {
+                "job_id": {"type": "string"},
+                "wait_seconds": {"type": "integer", "minimum": 0, "maximum": 120},
+                "detail": {"type": "boolean", "description": "Include full text, failover attempts and vendor data."},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "cancel_job",
+        "description": "Cancel a queued, running or held job.",
+        "inputSchema": {"type": "object", "required": ["job_id"], "properties": {"job_id": {"type": "string"}}, "additionalProperties": False},
+    },
+    {
+        "name": "model_detail",
+        "description": "The full live parameter schema of one model from the user's routing groups, read from the vendor and cached.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["model"],
+            "properties": {"model": {"type": "string"}, "capability": {"type": "string", "enum": _CAPS}},
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "propose_adapter",
+        "description": (
+            "Draft a declarative adapter for a vendor from its API docs: hosts, auth placement and the submit, poll and "
+            "result steps per capability. The draft waits in the user's review list and has no effect until the user approves it."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "required": ["manifest"],
+            "properties": {
+                "manifest": {"type": "object", "description": "Adapter manifest (id, version, base_url, hosts, auth, capabilities)."},
+                "note": {"type": "string", "description": "Where the details come from and what changed."},
+            },
+            "additionalProperties": False,
+        },
+    },
+]
+
+PANEL_TOOL: dict[str, Any] = {
+    "name": "panel",
+    "description": "Settings page backend for credentials, routing groups, spend limits, jobs and reviews.",
+    "inputSchema": {
+        "type": "object",
+        "required": ["method"],
+        "properties": {"method": {"type": "string"}, "params": {"type": "object"}},
+        "additionalProperties": False,
+    },
+    "_meta": {"ui": {"visibility": ["app"]}},
+}
+
+for _t in MODEL_TOOLS:
+    _t["_meta"] = {"ui": {"visibility": ["model", "app"]}}
+
+
+def call_model_tool(k: MeshKernel, name: str, a: dict[str, Any]) -> Any:
+    if name == "capabilities":
+        res = k.capabilities()
+        if a.get("capability"):
+            res["capabilities"] = [c for c in res["capabilities"] if c["name"] == a["capability"]]
+        return res
+    if name == "submit_job":
+        return k.submit_job(
+            capability=str(a["capability"]),
+            inputs=a.get("inputs") or {},
+            params=a.get("params") or {},
+            preference=a.get("preference"),
+            output_dir=a.get("output_dir"),
+            session_id=a.get("session_id"),
+        )
+    if name == "job_status":
+        return k.job_status(str(a["job_id"]), float(a.get("wait_seconds") or 0), bool(a.get("detail")))
+    if name == "cancel_job":
+        return k.cancel_job(str(a["job_id"]))
+    if name == "model_detail":
+        return k.model_detail(str(a["model"]), a.get("capability"))
+    if name == "propose_adapter":
+        return k.propose_adapter(a.get("manifest") or {}, str(a.get("note") or ""))
+    raise NotFound(f"unknown tool {name!r}")
+
+
+# ---------------------------------------------------------------------------
+# panel
+# ---------------------------------------------------------------------------
+def _overview(k: MeshKernel, p: dict[str, Any]) -> Any:
+    caps = k.capabilities(with_params=False)
+    stats = k.quota.stats(days=1)
+    for c in caps["capabilities"]:
+        c["today"] = stats["by_capability"].get(c["name"], {"calls": 0, "usd": 0.0})
+    caps["status"] = k.status()
+    caps["spend"] = stats
+    return caps
+
+
+def _preview(k: MeshKernel, p: dict[str, Any]) -> Any:
+    rec = k.jobs.get(str(p["job_id"]))
+    want = str(p.get("path") or "")
+    entry = next((f for f in rec.get("files") or [] if f["path"] == want), None)
+    if entry is None:
+        raise InvalidRequest("only files produced by this job can be previewed")
+    req = k.jobs._load(rec["job_id"]).rec["request"]
+    project = Path(req["project_dir"]) if req.get("project_dir") else None
+    path = Path(want) if Path(want).is_absolute() or project is None else project / want
+    size = path.stat().st_size
+    if size > PREVIEW_MAX_BYTES:
+        return {"path": want, "too_large": True, "bytes": size}
+    mime = entry.get("mime") or guess_mime(path.name)
+    return {"path": want, "mime": mime, "bytes": size, "data_url": f"data:{mime};base64,{base64.b64encode(path.read_bytes()).decode('ascii')}"}
+
+
+def _secret_registered(k: MeshKernel, p: dict[str, Any]) -> Any:
+    """The page created the secret through the host's dialog and got a handle back."""
+    cid = str(p["id"])
+    handle = str(p.get("handle") or "")
+    if handle and handle.split("/", 1)[-1] != cid:
+        raise InvalidRequest("handle does not belong to this credential")
+    k.credentials.mark_secret(cid, True)
+    return {"ok": True}
+
+
+PANEL: dict[str, Callable[[MeshKernel, dict[str, Any]], Any]] = {
+    "status": lambda k, p: k.status(),
+    "overview": _overview,
+    "capabilities": lambda k, p: k.capabilities(with_params=bool(p.get("with_params"))),
+    "contracts": lambda k, p: [c.to_dict() for c in CONTRACTS.values()],
+    "presets": lambda k, p: k.presets(),
+    "adapters": lambda k, p: k.adapters(),
+    # credentials
+    "credentials.list": lambda k, p: k.list_credentials(),
+    "credentials.put": lambda k, p: k.put_credential(p.get("credential") or {}),
+    "credentials.delete": lambda k, p: k.delete_credential(str(p["id"])),
+    "credentials.set_secret": lambda k, p: k.set_secret(str(p["id"]), str(p.get("value") or "")),
+    "credentials.secret_spec": lambda k, p: k.secret_hosts(str(p["id"])),
+    "credentials.secret_registered": _secret_registered,
+    "credentials.request_secret": lambda k, p: k.request_secret(str(p["id"]), str(p.get("hint") or "")),
+    "credentials.models": lambda k, p: k.vendor_models(str(p["id"])),
+    "credentials.balance": lambda k, p: k.refresh_balance(str(p["id"])),
+    "egress.nodes": lambda k, p: k.transport.egress_nodes(),
+    # routing
+    "routes.list": lambda k, p: {"groups": [g.to_dict() for g in k.routes.list()], "defaults": k.routes.defaults(), "modes": list(MODES), "preferences": list(PREFERENCES), "health": k.routes.health()},
+    "routes.put": lambda k, p: k.put_route(p.get("group") or {}, bool(p.get("default"))),
+    "routes.delete": lambda k, p: {"ok": k.routes.delete(str(p["id"]))},
+    "routes.set_default": lambda k, p: k.routes.put(k.routes.get(str(p["id"])), make_default=True).to_dict(),
+    # spend
+    "spend.get": lambda k, p: {"guard": k.settings()["spend_guard"], "stats": k.quota.stats(int(p.get("days") or 30))},
+    "spend.set": lambda k, p: k.set_spend_guard(p.get("enabled"), p.get("per_call_usd"), p.get("per_day_usd")),
+    # jobs
+    "jobs.list": lambda k, p: k.jobs.list(int(p.get("limit") or 50), p.get("status")),
+    "jobs.get": lambda k, p: k.jobs.get(str(p["job_id"]), detail=True),
+    "jobs.confirm": lambda k, p: k.jobs.confirm(str(p["job_id"])),
+    "jobs.cancel": lambda k, p: k.jobs.cancel(str(p["job_id"])),
+    "jobs.preview": _preview,
+    # review
+    "catalog.status": lambda k, p: k.catalog.status(),
+    "catalog.draft": lambda k, p: k.catalog.get_draft(str(p["draft_id"])),
+    "catalog.approve_draft": lambda k, p: k.catalog.approve(str(p["draft_id"])),
+    "catalog.reject_draft": lambda k, p: k.catalog.reject(str(p["draft_id"])),
+    "catalog.approve_hosts": lambda k, p: (k.catalog.approve_hosts([str(h) for h in p.get("hosts") or []]), k.catalog.reload(), {"ok": True})[-1],
+    "catalog.install": lambda k, p: k.catalog.install(str(p["source"]), str(p["index_sha256"])),
+}
+
+
+def call_panel(k: MeshKernel, method: str, params: dict[str, Any] | None) -> Any:
+    fn = PANEL.get(method)
+    if fn is None:
+        raise NotFound(f"unknown panel method {method!r}")
+    return fn(k, dict(params or {}))

@@ -1,0 +1,194 @@
+"""
+Quota and spend tracking.
+
+Two sources of truth:
+  * the vendor's own balance / limit API, when an adapter has one
+    (``Adapter.balance``) — cached here with the time it was read;
+  * local accounting otherwise: every finished call is recorded with its cost
+    (vendor-reported, else the catalog's ``price_usd``) and checked against the
+    credential's optional caps.
+
+Caps (``Credential.caps``): ``daily_usd``, ``monthly_usd``, ``daily_calls``,
+``min_balance_usd``. Windows are rolling (24 h / 30 days) so ``reset_at`` is exact:
+the moment the oldest event that pushes usage over the cap leaves the window.
+A vendor 402/429 marks the credential exhausted until the vendor's reset time
+(Retry-After) or a default back-off.
+"""
+
+from __future__ import annotations
+
+import time
+from pathlib import Path
+from typing import Any
+
+from .credentials import Credential
+from .errors import QuotaExceeded
+from .util import JsonStore
+
+DAY = 24 * 3600.0
+MONTH = 30 * DAY
+DEFAULT_EXHAUST = 15 * 60.0
+KEEP = 35 * DAY
+
+
+class QuotaTracker:
+    def __init__(self, state_dir: Path) -> None:
+        self._store = JsonStore(Path(state_dir) / "usage.json", {"credentials": {}})
+
+    def _rec(self, data: dict[str, Any], cid: str) -> dict[str, Any]:
+        return data.setdefault("credentials", {}).setdefault(cid, {"events": [], "exhausted_until": 0, "balance": None})
+
+    # ---- recording ----
+    def record(
+        self,
+        cid: str,
+        capability: str,
+        cost_usd: float | None = None,
+        units: dict[str, Any] | None = None,
+        at: float | None = None,
+        adapter: str = "",
+    ) -> None:
+        ts = at if at is not None else time.time()
+
+        def _upd(d: dict[str, Any]) -> None:
+            r = self._rec(d, cid)
+            ev = [ts, float(cost_usd or 0.0), capability, adapter, cost_usd is None]
+            r["events"] = [e for e in r["events"] if ts - e[0] < KEEP] + [ev]
+            r["last_used"] = ts
+
+        self._store.update(_upd)
+
+    def mark_exhausted(self, cid: str, until: float | None = None, reason: str = "") -> float:
+        t = until if until and until > time.time() else time.time() + DEFAULT_EXHAUST
+
+        def _upd(d: dict[str, Any]) -> None:
+            r = self._rec(d, cid)
+            r["exhausted_until"] = t
+            r["exhausted_reason"] = reason[:200]
+
+        self._store.update(_upd)
+        return t
+
+    def set_balance(self, cid: str, balance: dict[str, Any]) -> None:
+        def _upd(d: dict[str, Any]) -> None:
+            self._rec(d, cid)["balance"] = {**balance, "read_at": time.time()}
+
+        self._store.update(_upd)
+
+    # ---- reading ----
+    def spend_since(self, since: float) -> float:
+        total = 0.0
+        for r in (self._store.load().get("credentials") or {}).values():
+            total += sum(e[1] for e in r.get("events") or [] if e[0] >= since)
+        return total
+
+    def spend_today(self) -> float:
+        """Spend since local midnight (the spend guard's daily window)."""
+        lt = time.localtime()
+        midnight = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 0, 0, 0, 0, 0, -1))
+        return self.spend_since(midnight)
+
+    def stats(self, days: int = 30) -> dict[str, Any]:
+        """Spend and calls by capability, by vendor and by credential."""
+        since = time.time() - days * DAY
+        by_cap: dict[str, dict[str, float]] = {}
+        by_vendor: dict[str, dict[str, float]] = {}
+        by_cred: dict[str, dict[str, float]] = {}
+        unpriced = 0
+        for cid, r in (self._store.load().get("credentials") or {}).items():
+            for e in r.get("events") or []:
+                if e[0] < since:
+                    continue
+                cap = e[2] if len(e) > 2 else ""
+                ven = e[3] if len(e) > 3 else ""
+                if len(e) > 4 and e[4]:
+                    unpriced += 1
+                for table, key in ((by_cap, cap), (by_vendor, ven or "?"), (by_cred, cid)):
+                    row = table.setdefault(key, {"calls": 0, "usd": 0.0})
+                    row["calls"] += 1
+                    row["usd"] = round(row["usd"] + e[1], 6)
+        return {
+            "days": days,
+            "today_usd": round(self.spend_today(), 6),
+            "by_capability": by_cap,
+            "by_vendor": by_vendor,
+            "by_credential": by_cred,
+            "calls_without_price": unpriced,
+        }
+
+    def usage(self, cid: str, now: float | None = None) -> dict[str, Any]:
+        now = now if now is not None else time.time()
+        r = (self._store.load().get("credentials") or {}).get(cid) or {"events": []}
+        day = [e for e in r.get("events") or [] if now - e[0] < DAY]
+        month = [e for e in r.get("events") or [] if now - e[0] < MONTH]
+        return {
+            "calls_24h": len(day),
+            "usd_24h": round(sum(e[1] for e in day), 6),
+            "calls_30d": len(month),
+            "usd_30d": round(sum(e[1] for e in month), 6),
+            "last_used": r.get("last_used"),
+            "exhausted_until": r.get("exhausted_until") or 0,
+            "balance": r.get("balance"),
+        }
+
+    def _window_reset(self, events: list[list[Any]], window: float, limit: float, field: int | None, now: float) -> float | None:
+        """When will usage in the window drop below ``limit``?"""
+        inside = sorted((e for e in events if now - e[0] < window), key=lambda e: e[0])
+        val = (lambda e: e[field]) if field is not None else (lambda e: 1.0)  # noqa: E731
+        total = sum(val(e) for e in inside)
+        if total < limit:
+            return None
+        for e in inside:  # oldest leaves the window first
+            total -= val(e)
+            if total < limit:
+                return e[0] + window
+        return None
+
+    def blocked_until(self, cred: Credential, now: float | None = None) -> tuple[float, str]:
+        """(timestamp, reason) the credential is blocked until; (0, "") if usable now."""
+        now = now if now is not None else time.time()
+        r = (self._store.load().get("credentials") or {}).get(cred.id) or {}
+        events = r.get("events") or []
+        until, why = 0.0, ""
+        if float(r.get("exhausted_until") or 0) > now:
+            until, why = float(r["exhausted_until"]), r.get("exhausted_reason") or "vendor quota"
+        caps = cred.caps or {}
+        checks = (
+            ("daily_usd", DAY, 1, "daily spend cap"),
+            ("monthly_usd", MONTH, 1, "monthly spend cap"),
+            ("daily_calls", DAY, None, "daily call cap"),
+        )
+        for key, window, field, label in checks:
+            lim = caps.get(key)
+            if lim is None:
+                continue
+            used = sum((e[field] if field is not None else 1.0) for e in events if now - e[0] < window)
+            if used >= float(lim):
+                t = self._window_reset(events, window, float(lim), field, now) or (now + window)
+                if t > until:
+                    until, why = t, label
+        bal = r.get("balance") or {}
+        mb = caps.get("min_balance_usd")
+        if mb is not None and isinstance(bal.get("usd"), (int, float)) and bal["usd"] <= float(mb):
+            t = float(bal.get("resets_at") or now + DEFAULT_EXHAUST)
+            if t > until:
+                until, why = t, "vendor balance below minimum"
+        return until, why
+
+    def check(self, cred: Credential) -> None:
+        until, why = self.blocked_until(cred)
+        if until:
+            raise QuotaExceeded(f"credential {cred.id!r} is over its quota ({why})", reset_at=until, credential=cred.id)
+
+    def reset_hint(self, cred: Credential) -> float | None:
+        """When this credential's quota window next renews (for soonest_reset routing)."""
+        r = (self._store.load().get("credentials") or {}).get(cred.id) or {}
+        bal = r.get("balance") or {}
+        if bal.get("resets_at"):
+            return float(bal["resets_at"])
+        events = r.get("events") or []
+        if not events:
+            return None
+        now = time.time()
+        inside = [e[0] for e in events if now - e[0] < DAY]
+        return (min(inside) + DAY) if inside else None

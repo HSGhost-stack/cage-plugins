@@ -1,0 +1,15 @@
+{
+  "presets": [
+    {"id": "openai", "title": "OpenAI", "adapter": "openai", "kind": "api_key", "base_url": "", "hint": "Key from the vendor's API keys page"},
+    {"id": "openai-compatible", "title": "OpenAI-compatible URL", "adapter": "openai", "kind": "api_key_base_url", "base_url": "https://", "hint": "Any relay or vendor that speaks the OpenAI API"},
+    {"id": "anthropic", "title": "Anthropic", "adapter": "anthropic", "kind": "api_key", "base_url": ""},
+    {"id": "anthropic-compatible", "title": "Anthropic-compatible URL", "adapter": "anthropic", "kind": "api_key_base_url", "base_url": "https://"},
+    {"id": "fal", "title": "fal.ai", "adapter": "fal", "kind": "api_key", "hint": "Key from fal.ai → Dashboard → Keys"},
+    {"id": "replicate", "title": "Replicate", "adapter": "replicate", "kind": "api_key", "hint": "API token from replicate.com"},
+    {"id": "tripo3d", "title": "Tripo 3D (manifest)", "adapter": "manifest:tripo3d", "kind": "api_key"},
+    {"id": "magpie", "title": "magpie gateway (local)", "adapter": "openai", "kind": "api_key_base_url", "base_url": "http://127.0.0.1:3425", "extra": {"static_key": "magpie"}, "list_models": true, "hint": "A running magpie gateway is used as an OpenAI-compatible endpoint; its models come from /v1/models"},
+    {"id": "ollama", "title": "Local model (Ollama)", "adapter": "openai", "kind": "local", "base_url": "http://127.0.0.1:11434/v1", "list_models": true},
+    {"id": "codex", "title": "Codex CLI login", "adapter": "codex_cli", "kind": "subscription", "hint": "Uses the codex CLI and its login; pick a separate config folder per account"},
+    {"id": "claude", "title": "Claude CLI login", "adapter": "claude_cli", "kind": "subscription"}
+  ]
+}

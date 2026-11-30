@@ -1,0 +1,10 @@
+{
+  "note": "Curated hints. Prices are approximate list prices for the spend guard; vendors change them. Parameters always come from the live vendor schema.",
+  "models": [
+    {"adapter": "fal", "model": "fal-ai/hyper3d/rodin", "capability": "3d.generate", "title": "Rodin (text or image to textured 3D)", "price_usd": 0.4, "quality_rank": 1, "speed_rank": 2, "defaults": {}, "field_map": {}},
+    {"adapter": "fal", "model": "fal-ai/trellis", "capability": "3d.generate", "title": "TRELLIS (image to 3D)", "price_usd": 0.02, "quality_rank": 2, "speed_rank": 1},
+    {"adapter": "fal", "model": "fal-ai/flux/dev", "capability": "image.generate", "title": "FLUX.1 dev", "price_usd": 0.025, "quality_rank": 2, "speed_rank": 2},
+    {"adapter": "fal", "model": "fal-ai/flux/schnell", "capability": "image.generate", "title": "FLUX.1 schnell", "price_usd": 0.003, "quality_rank": 3, "speed_rank": 1},
+    {"adapter": "manifest:tripo3d", "model": "v2.5-20250123", "capability": "3d.generate", "title": "Tripo v2.5", "price_usd": 0.3, "quality_rank": 1, "speed_rank": 2}
+  ]
+}

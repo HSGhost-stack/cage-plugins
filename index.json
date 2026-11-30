@@ -620,6 +620,152 @@
       "bytes": 7899
     },
     {
+      "name": "capability-mesh",
+      "version": "0.1.0",
+      "description": "Lets Claude call other models for chat, coding, images, image understanding, speech, music, video and 3D models. Routing groups mix vendors and accounts with failover, spend limits and per-account network exits; results are saved as files in the project.",
+      "permissions": [
+        "files",
+        "commands",
+        "network"
+      ],
+      "author": {
+        "name": "HSGhost-stack",
+        "official": true
+      },
+      "i18n": {
+        "zh-CN": {
+          "displayName": "能力网格",
+          "description": "让 Claude 调用其他模型完成对话、编程、图像生成与编辑、看图、语音、音乐、视频和 3D 模型。路由组可混用多家厂商和多个账号，支持故障切换、花费上限和按账号选择出口节点；结果以文件保存在项目中。"
+        },
+        "zh-TW": {
+          "displayName": "能力網格",
+          "description": "讓 Claude 呼叫其他模型完成對話、程式設計、影像生成與編輯、看圖、語音、音樂、影片和 3D 模型。路由組可混用多家廠商和多個帳號，支援故障切換、花費上限和按帳號選擇出口節點；結果以檔案保存在專案中。"
+        },
+        "ru": {
+          "displayName": "Capability Mesh",
+          "description": "Позволяет Claude вызывать другие модели для чата, программирования, создания и правки изображений, анализа изображений, речи, музыки, видео и 3D-моделей. Группы маршрутов объединяют поставщиков и учётные записи, с переключением при сбоях, лимитами расходов и выбором сетевого выхода; результаты сохраняются файлами в проекте."
+        },
+        "ar": {
+          "displayName": "Capability Mesh",
+          "description": "يتيح لـ Claude استدعاء نماذج أخرى للمحادثة والبرمجة وإنشاء الصور وتحريرها وفهمها والكلام والموسيقى والفيديو والنماذج ثلاثية الأبعاد. تجمع مجموعات التوجيه بين المزودين والحسابات مع التبديل عند الأعطال وحدود الإنفاق، وتُحفظ النتائج ملفاتٍ في المشروع."
+        },
+        "fa": {
+          "displayName": "Capability Mesh",
+          "description": "به Claude امکان می‌دهد مدل‌های دیگر را برای گفت‌وگو، برنامه‌نویسی، ساخت و ویرایش تصویر، درک تصویر، گفتار، موسیقی، ویدیو و مدل سه‌بعدی فرا بخواند. گروه‌های مسیریابی چند ارائه‌دهنده و حساب را با جایگزینی هنگام خطا و سقف هزینه ترکیب می‌کنند و نتایج به صورت فایل در پروژه ذخیره می‌شوند."
+        },
+        "ko": {
+          "displayName": "Capability Mesh",
+          "description": "Claude가 대화, 코딩, 이미지 생성·편집, 이미지 이해, 음성, 음악, 동영상, 3D 모델을 위해 다른 모델을 호출하게 합니다. 라우팅 그룹은 여러 업체와 계정을 섞어 장애 시 전환, 지출 한도, 계정별 출구 노드를 지원하며 결과는 프로젝트에 파일로 저장됩니다."
+        },
+        "es": {
+          "displayName": "Capability Mesh",
+          "description": "Permite que Claude llame a otros modelos para chat, programación, generación y edición de imágenes, comprensión de imágenes, voz, música, vídeo y modelos 3D. Los grupos de enrutamiento combinan proveedores y cuentas con conmutación por error, límites de gasto y salida de red por cuenta; los resultados se guardan como archivos en el proyecto."
+        },
+        "my": {
+          "displayName": "Capability Mesh",
+          "description": "Claude ကို စကားပြော၊ ကုဒ်ရေး၊ ပုံဖန်တီး/ပြင်ဆင်၊ ပုံနားလည်၊ အသံ၊ ဂီတ၊ ဗီဒီယိုနှင့် 3D မော်ဒယ်များအတွက် အခြားမော်ဒယ်များကို ခေါ်သုံးနိုင်စေသည်။ ရလဒ်များကို ပရောဂျက်ထဲတွင် ဖိုင်အဖြစ် သိမ်းဆည်းသည်။"
+        },
+        "be": {
+          "displayName": "Capability Mesh",
+          "description": "Дазваляе Claude выклікаць іншыя мадэлі для чата, праграмавання, стварэння і праўкі выяў, аналізу выяў, маўлення, музыкі, відэа і 3D-мадэляў. Групы маршрутаў аб'ядноўваюць пастаўшчыкоў і ўліковыя запісы з пераключэннем пры збоях і лімітамі выдаткаў; вынікі захоўваюцца файламі ў праекце."
+        },
+        "ps": {
+          "displayName": "Capability Mesh",
+          "description": "Claude ته اجازه ورکوي چې د خبرو، کوډ لیکلو، انځور جوړولو او سمولو، انځور پوهېدو، غږ، موسیقۍ، ویډیو او درې اړخیزو ماډلونو لپاره نور ماډلونه وکاروي. پایلې په پروژه کې د فایلونو په توګه ساتل کېږي."
+        },
+        "prs": {
+          "displayName": "Capability Mesh",
+          "description": "به Claude اجازه می‌دهد مدل‌های دیگر را برای گفتگو، برنامه‌نویسی، ساخت و ویرایش تصویر، درک تصویر، گفتار، موسیقی، ویدیو و مدل سه‌بعدی فرا بخواند. نتایج به شکل فایل در پروژه ذخیره می‌شوند."
+        },
+        "am": {
+          "displayName": "Capability Mesh",
+          "description": "Claude ለውይይት፣ ለኮድ፣ ምስል ለመፍጠርና ለማስተካከል፣ ምስል ለመረዳት፣ ለንግግር፣ ለሙዚቃ፣ ለቪዲዮና ለ3D ሞዴሎች ሌሎች ሞዴሎችን እንዲጠራ ያስችላል። ውጤቶቹ በፕሮጀክቱ ውስጥ እንደ ፋይል ይቀመጣሉ።"
+        },
+        "so": {
+          "displayName": "Capability Mesh",
+          "description": "Waxay u oggolaanaysaa Claude inuu u yeedho moodallo kale oo loogu talagalay sheekeysi, koodh, samaynta iyo tafatirka sawirada, fahamka sawirada, hadal, muusig, muuqaal iyo moodallo 3D ah. Natiijooyinka waxaa loo kaydiyaa faylal ahaan mashruuca gudihiisa."
+        },
+        "ti": {
+          "displayName": "Capability Mesh",
+          "description": "Claude ንዝርርብ፣ ኮድ፣ ምስሊ ምፍጣርን ምእራምን፣ ምስሊ ምርዳእ፣ ድምጺ፣ ሙዚቃ፣ ቪድዮን 3D ሞዴላትን ካልኦት ሞዴላት ክጽውዕ የኽእሎ። ውጽኢታት ኣብ ፕሮጀክት ከም ፋይል ይዕቀቡ።"
+        },
+        "fr": {
+          "displayName": "Capability Mesh",
+          "description": "Permet à Claude d'appeler d'autres modèles pour le chat, le code, la génération et la retouche d'images, la compréhension d'images, la voix, la musique, la vidéo et les modèles 3D. Les groupes de routage combinent fournisseurs et comptes avec bascule en cas d'échec, plafonds de dépense et sortie réseau par compte ; les résultats sont enregistrés comme fichiers dans le projet."
+        }
+      },
+      "displayName": "Capability Mesh",
+      "categories": [
+        "developer",
+        "productivity"
+      ],
+      "kind": "guest",
+      "engines": {
+        "cage": ">=0.2.5"
+      },
+      "contributes": {
+        "mcpServers": [
+          {
+            "id": "mesh",
+            "command": [
+              "python3",
+              "-X",
+              "utf8",
+              "server.py",
+              "--project-dir",
+              "${PROJECT_DIR}"
+            ]
+          }
+        ],
+        "views": [
+          {
+            "id": "panel",
+            "title": "Capability Mesh",
+            "icon": "icon.svg",
+            "entry": "view/index.html",
+            "server": "mesh"
+          }
+        ],
+        "platform": {
+          "secrets": {
+            "hosts": [
+              "queue.fal.run",
+              "fal.run",
+              "*.fal.run",
+              "api.replicate.com",
+              "api.openai.com",
+              "api.anthropic.com",
+              "api.tripo3d.ai",
+              "openrouter.ai",
+              "api.deepseek.com",
+              "generativelanguage.googleapis.com",
+              "api.mistral.ai",
+              "api.x.ai",
+              "api.groq.com",
+              "api.together.xyz",
+              "api.moonshot.cn",
+              "dashscope.aliyuncs.com",
+              "open.bigmodel.cn",
+              "api.siliconflow.cn",
+              "api.elevenlabs.io",
+              "api.stability.ai",
+              "api.lumalabs.ai",
+              "api.meshy.ai",
+              "chatgpt.com",
+              "auth.openai.com"
+            ],
+            "release": true
+          },
+          "egress": true
+        }
+      },
+      "runtime": "python3",
+      "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/capability-mesh/icon.svg",
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/capability-mesh-0.1.0.tar.gz",
+      "sha256": "ee92cb9bc2aff3abafb8a90fe59d8b7080c3269a0db541c77bd44c0854116654",
+      "bytes": 81721
+    },
+    {
       "name": "chrome-devtools",
       "version": "0.1.1",
       "description": "Debugs web pages in a headless Chromium with DevTools: console messages, network requests, performance traces, Lighthouse audits, CSS styles, memory snapshots, device emulation and page input.",

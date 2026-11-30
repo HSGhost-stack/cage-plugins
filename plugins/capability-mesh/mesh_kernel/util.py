@@ -1,0 +1,273 @@
+"""
+Small stdlib helpers shared by kernel modules: atomic JSON files, JSON paths,
+value templates and redaction.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import mimetypes
+import os
+import re
+import threading
+import time
+import uuid
+from pathlib import Path
+from typing import Any, Iterable
+
+_FILE_LOCKS: dict[str, threading.RLock] = {}
+_FILE_LOCKS_GUARD = threading.Lock()
+
+
+def now() -> float:
+    return time.time()
+
+
+def iso(ts: float | None = None) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ts if ts is not None else time.time()))
+
+
+def new_id(prefix: str = "") -> str:
+    return f"{prefix}{uuid.uuid4().hex[:16]}" if prefix else str(uuid.uuid4())
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with Path(path).open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 16), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def file_lock(path: Path) -> threading.RLock:
+    key = str(Path(path).resolve())
+    with _FILE_LOCKS_GUARD:
+        lock = _FILE_LOCKS.get(key)
+        if lock is None:
+            lock = _FILE_LOCKS[key] = threading.RLock()
+        return lock
+
+
+def read_json(path: Path, default: Any = None) -> Any:
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return default
+    except (OSError, ValueError):
+        return default
+
+
+def write_json(path: Path, data: Any, private: bool = False) -> None:
+    """Atomic write (tmp + replace). ``private`` creates the file 0600 on POSIX."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    raw = (json.dumps(data, indent=2, ensure_ascii=False, sort_keys=False) + "\n").encode("utf-8")
+    write_bytes_atomic(path, raw, private=private, tmp=tmp)
+
+
+def write_bytes_atomic(path: Path, raw: bytes, private: bool = False, tmp: Path | None = None) -> None:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = tmp or path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    flags = os.O_CREAT | os.O_WRONLY | os.O_TRUNC
+    fd = os.open(str(tmp), flags, 0o600 if private else 0o644)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(raw)
+            f.flush()
+            try:
+                os.fsync(f.fileno())
+            except OSError:
+                pass
+        for attempt in range(5):
+            try:
+                os.replace(tmp, path)
+                break
+            except PermissionError:
+                if attempt == 4:
+                    raise
+                time.sleep(0.05)
+    finally:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+
+
+class JsonStore:
+    """A JSON document on disk guarded by an in-process lock. Read-modify-write via ``update``."""
+
+    def __init__(self, path: Path, default: Any, private: bool = False) -> None:
+        self.path = Path(path)
+        self._default = default
+        self.private = private
+        self.lock = file_lock(self.path)
+
+    def load(self) -> Any:
+        with self.lock:
+            data = read_json(self.path, None)
+            if data is None:
+                return json.loads(json.dumps(self._default))
+            return data
+
+    def save(self, data: Any) -> None:
+        with self.lock:
+            write_json(self.path, data, private=self.private)
+
+    def update(self, fn) -> Any:
+        with self.lock:
+            data = self.load()
+            result = fn(data)
+            self.save(data)
+            return result
+
+
+# ---- JSON paths: "$.a.b[0].c" or "a.b.0.c" ----
+_PATH_TOKEN = re.compile(r"\.?([^.\[\]]+)|\[(\d+)\]")
+
+
+def _path_parts(path: str) -> list[str | int]:
+    p = (path or "").strip()
+    if p.startswith("$"):
+        p = p[1:]
+    parts: list[str | int] = []
+    for m in _PATH_TOKEN.finditer(p):
+        if m.group(2) is not None:
+            parts.append(int(m.group(2)))
+        else:
+            tok = m.group(1)
+            parts.append(int(tok) if tok.isdigit() else tok)
+    return parts
+
+
+_MISSING = object()
+
+
+def jget(obj: Any, path: str, default: Any = None) -> Any:
+    cur = obj
+    for part in _path_parts(path):
+        if isinstance(part, int) and isinstance(cur, list):
+            if -len(cur) <= part < len(cur):
+                cur = cur[part]
+                continue
+            return default
+        if isinstance(cur, dict) and str(part) in cur:
+            cur = cur[str(part)]
+            continue
+        return default
+    return cur
+
+
+# ---- value templates ----
+_WHOLE = re.compile(r"^\{\{\s*([^{}]+?)\s*\}\}$")
+_INLINE = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}")
+
+
+def render_template(tpl: Any, ctx: dict[str, Any]) -> Any:
+    """
+    Render a JSON-ish template. A string that is exactly ``{{ path }}`` becomes the
+    raw value (keeping its type); dict keys whose value renders to ``None`` are
+    dropped, so optional inputs disappear instead of being sent as null.
+    ``{{ a | default }}`` gives a literal JSON default.
+    """
+    if isinstance(tpl, str):
+        m = _WHOLE.match(tpl)
+        if m:
+            return _lookup(m.group(1), ctx)
+
+        def _sub(mm: re.Match[str]) -> str:
+            v = _lookup(mm.group(1), ctx)
+            return "" if v is None else str(v)
+
+        return _INLINE.sub(_sub, tpl)
+    if isinstance(tpl, list):
+        out = [render_template(v, ctx) for v in tpl]
+        return [v for v in out if v is not None]
+    if isinstance(tpl, dict):
+        out: dict[str, Any] = {}
+        for k, v in tpl.items():
+            rv = render_template(v, ctx)
+            if rv is not None:
+                out[k] = rv
+        return out
+    return tpl
+
+
+def _lookup(expr: str, ctx: dict[str, Any]) -> Any:
+    name, _, default = expr.partition("|")
+    v = jget(ctx, name.strip(), _MISSING)
+    if v is _MISSING or v is None:
+        d = default.strip()
+        if not d:
+            return None
+        try:
+            return json.loads(d)
+        except ValueError:
+            return d
+    return v
+
+
+# ---- misc ----
+def guess_mime(name: str, fallback: str = "application/octet-stream") -> str:
+    ext = Path(name).suffix.lower()
+    special = {
+        ".glb": "model/gltf-binary",
+        ".gltf": "model/gltf+json",
+        ".obj": "model/obj",
+        ".fbx": "application/octet-stream",
+        ".usdz": "model/vnd.usdz+zip",
+        ".stl": "model/stl",
+        ".webp": "image/webp",
+    }
+    if ext in special:
+        return special[ext]
+    return mimetypes.guess_type(name)[0] or fallback
+
+
+def ext_for_mime(mime: str) -> str:
+    table = {
+        "model/gltf-binary": ".glb",
+        "model/gltf+json": ".gltf",
+        "model/obj": ".obj",
+        "model/vnd.usdz+zip": ".usdz",
+        "model/stl": ".stl",
+        "image/png": ".png",
+        "image/jpeg": ".jpg",
+        "image/webp": ".webp",
+        "audio/mpeg": ".mp3",
+        "audio/wav": ".wav",
+        "audio/x-wav": ".wav",
+        "video/mp4": ".mp4",
+    }
+    m = (mime or "").split(";")[0].strip().lower()
+    return table.get(m) or mimetypes.guess_extension(m) or ".bin"
+
+
+def data_uri(path: Path) -> str:
+    raw = Path(path).read_bytes()
+    return f"data:{guess_mime(str(path))};base64,{base64.b64encode(raw).decode('ascii')}"
+
+
+def redact(text: str, secrets: Iterable[str]) -> str:
+    out = text or ""
+    for s in secrets:
+        if s and len(s) >= 4:
+            out = out.replace(s, "[redacted]")
+    return out
+
+
+def deep_merge(base: dict[str, Any], extra: dict[str, Any]) -> dict[str, Any]:
+    out = dict(base)
+    for k, v in (extra or {}).items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = deep_merge(out[k], v)
+        else:
+            out[k] = v
+    return out
