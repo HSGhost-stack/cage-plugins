@@ -24,7 +24,7 @@ from .util import guess_mime
 
 PREVIEW_MAX_BYTES = 25 * 1024 * 1024
 
-_CAPS = sorted(c for c, v in CONTRACTS.items() if v.status == "ready")
+_CAPS = sorted(CONTRACTS)
 
 MODEL_TOOLS: list[dict[str, Any]] = [
     {

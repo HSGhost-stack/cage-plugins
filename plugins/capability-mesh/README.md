@@ -2,7 +2,7 @@
 
 Gives the main chat model the ability to call other models: chat and reasoning,
 code agents, image generation and editing, image understanding, speech, music,
-video and 3D model generation (office documents are planned). It is a set of
+video and 3D model generation. It is a set of
 capabilities, not a workflow: formats, paths and the number of steps are call
 parameters chosen by the main model.
 

@@ -90,10 +90,8 @@ async function renderCaps(main) {
     h("span", { class: "muted" }, `${t("caps.transport")}: ${t("caps.transport." + (tr.name === "platform" ? "platform" : "standalone"))} · ${t("spend.today")} $${usd(data.spend_guard.spent_today_usd)}`)));
   const grid = h("div", { class: "cards" });
   for (const c of data.capabilities) {
-    const card = h("div", { class: "card" + (c.status !== "ready" ? " dim" : "") }, h("h3", {}, capName(c.name)));
-    if (c.status !== "ready") {
-      card.append(h("p", { class: "muted" }, t("caps.comingSoon")));
-    } else if (!c.groups.length) {
+    const card = h("div", { class: "card" }, h("h3", {}, capName(c.name)));
+    if (!c.groups.length) {
       card.append(h("p", { class: "muted" }, t("caps.noGroup")));
     } else {
       for (const g of c.groups) {
@@ -104,7 +102,7 @@ async function renderCaps(main) {
             m.available ? null : h("span", { class: "badge quota_exhausted" }, m.reason || t("caps.unavailable")))))));
       }
     }
-    if (c.status === "ready") card.append(h("p", { class: "foot muted" }, t("caps.today", { calls: c.today.calls, usd: usd(c.today.usd) })));
+    card.append(h("p", { class: "foot muted" }, t("caps.today", { calls: c.today.calls, usd: usd(c.today.usd) })));
     grid.append(card);
   }
   main.append(grid);

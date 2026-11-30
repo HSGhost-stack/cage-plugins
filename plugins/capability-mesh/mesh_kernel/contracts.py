@@ -57,7 +57,6 @@ class Contract:
     inputs: dict[str, Field]
     options: dict[str, Field] = field(default_factory=dict)
     outputs: dict[str, Field] = field(default_factory=dict)
-    status: str = "ready"  # ready | planned
     #: at least one of these inputs must be present (e.g. prompt or image)
     one_of: tuple[str, ...] = ()
 
@@ -74,7 +73,6 @@ class Contract:
             "title": self.title,
             "description": self.description,
             "mode": self.mode,
-            "status": self.status,
             "inputs": obj(self.inputs),
             "options": obj(self.options),
             "outputs": obj(self.outputs),
@@ -93,8 +91,6 @@ class Contract:
         Split a call into (inputs, options, passthrough params, notes).
         Unknown keys in ``inputs``/``options`` are moved into params, never dropped.
         """
-        if self.status != "ready":
-            raise NotFound(f"capability {self.name!r} is planned but not available yet")
         ins = dict(inputs or {})
         opts = dict(options or {})
         extra = dict(params or {})
@@ -351,14 +347,6 @@ _add(Contract(
     one_of=("prompt", "images"),
 ))
 
-_add(Contract(
-    name="office",
-    title="Office documents",
-    description="Documents, slides and team workspace integrations. Not designed yet.",
-    mode="async",
-    inputs={},
-    status="planned",
-))
 
 
 def get_contract(name: str) -> Contract:

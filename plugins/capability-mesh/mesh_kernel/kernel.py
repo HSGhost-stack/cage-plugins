@@ -258,7 +258,7 @@ class MeshKernel:
                             pass
                     models.append(entry)
                 groups.append({"group": g.id, "title": g.title, "mode": g.mode, "tags": g.tags, "default": defaults.get(c["name"]) == g.id, "models": models})
-            item = {k: c[k] for k in ("name", "title", "description", "mode", "status")}
+            item = {k: c[k] for k in ("name", "title", "description", "mode")}
             item["inputs"] = {k: v.get("type") for k, v in c["inputs"]["properties"].items()}
             item["options"] = {k: ({"type": v.get("type"), "enum": v["enum"]} if v.get("enum") else v.get("type")) for k, v in c["options"]["properties"].items()}
             item["required"] = c["inputs"]["required"]
