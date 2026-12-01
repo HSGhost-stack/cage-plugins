@@ -63,7 +63,9 @@ function vendorCard(v, onpick) {
     more.length ? h("span", { class: "chip", title: more.join("、") }, "+" + more.length) : null);
   let mark = null;
   if (v.cli) {
-    if (v.cli.installed) mark = badge("ok", t("wiz.detected"));
+    if (v.cli.installed && v.cli.existing_login && !v.cli.shared_account) mark = badge("ok", t("wiz.detectedLoggedIn"));
+    else if (v.cli.installed && v.cli.shared_account) mark = badge("info", t("wiz.sharedInUse"));
+    else if (v.cli.installed) mark = badge("ok", t("wiz.detected"));
     else if (v.cli.install && v.cli.install.state === "running") mark = badge("info", t("cli.installingShort"));
     else mark = badge("", t("wiz.needsCli"));
   } else if (v.accounts) mark = badge("info", t("wiz.hasAccounts", { n: v.accounts }));
@@ -107,16 +109,35 @@ async function step2(m, W, vendors) {
     body.append(cliInstallBox(v, () => step2(m, W, vendors)));
     return;
   }
+  const egressOf = () => platform() ? (egress.value ? { mode: "node", node: egress.value } : { mode: "env" })
+    : (egress.value.trim() ? { mode: "proxy", url: egress.value.trim() } : { mode: "env" });
+  if (v.cli && v.cli.existing_login && !v.cli.shared_account) {
+    label.value = t("wiz.sharedName", { v: vendorTitle(v) });
+    const use = btn(t("wiz.useThis"), async () => {
+      const r = await guard(() => panel("accounts.add", { vendor: v.id, label: label.value.trim(), egress: egressOf(), shared_login: true }));
+      if (!r) return;
+      W.cred = { ...r.credential, vendor: v.id, shared_login: true };
+      choice.replaceWith(h("div", { class: "note small" }, t("wiz.created", { name: W.cred.label })));
+      form.remove();
+      body.append(connectBox(W, { onReady: (ok) => enableNext(ok), vendor: v, start: true }));
+    }, { kind: "primary", icon: "check" });
+    const separate = btn(t("wiz.separate"), () => { choice.remove(); label.value = t("wiz.autoName", { v: vendorTitle(v), n }); body.append(h("div", {}, go)); }, { kind: "ghost" });
+    const choice = h("div", { class: "note ok stack tight" }, h("div", { class: "row" }, icon("terminal"), h("b", {}, t("wiz.foundLogin", { cli: v.cli.title || v.cli.name }))),
+      h("div", { class: "small" }, t("wiz.sharedExplain")),
+      v.id === "claude" ? h("div", { class: "small", style: "color:var(--warn)" }, t("wiz.sharedClaude")) : null,
+      platform() ? h("div", { class: "small muted" }, t("wiz.sharedEgress")) : null,
+      h("div", { class: "row wrap" }, use, separate));
+    body.append(choice);
+  }
   const go = btn(v.group === "subscription" ? t("wiz.createSub") : v.group === "local" ? t("wiz.connect") : t("wiz.createKey"), async () => {
-    const eg = platform() ? (egress.value ? { mode: "node", node: egress.value } : { mode: "env" }) : (egress.value.trim() ? { mode: "proxy", url: egress.value.trim() } : { mode: "env" });
-    const r = await guard(() => panel("accounts.add", { vendor: v.id, label: label.value.trim(), egress: eg, base_url: url ? url.value.trim() : "" }));
+    const r = await guard(() => panel("accounts.add", { vendor: v.id, label: label.value.trim(), egress: egressOf(), base_url: url ? url.value.trim() : "" }));
     if (!r) return;
     W.cred = { ...r.credential, vendor: v.id };
     form.replaceWith(h("div", { class: "note small" }, t("wiz.created", { name: W.cred.label })));
     go.remove();
     body.append(connectBox(W, { onReady: (ok) => enableNext(ok), vendor: v, start: true }));
   }, { kind: "primary" });
-  body.append(h("div", {}, go));
+  if (!(v.cli && v.cli.existing_login && !v.cli.shared_account)) body.append(h("div", {}, go));
 }
 
 function cliInstallBox(v, onInstalled) {
@@ -179,7 +200,10 @@ function connectBox(W, { onReady, start }) {
       btn(t("wiz.retest"), test, { size: "sm" })));
     onReady(r.ok !== false);
   };
-  if (cred.kind === "subscription") {
+  if (cred.shared_login || (cred.extra || {}).shared_login) {
+    box.append(h("div", { class: "row small muted" }, icon("terminal"), t("wiz.sharedManage")));
+    if (start) setTimeout(test, 0);
+  } else if (cred.kind === "subscription") {
     box.append(loginBox(cred, () => test()));
   } else if (cred.kind === "local" || !needsSecret(cred)) {
     if (start) setTimeout(test, 0);

@@ -52,7 +52,7 @@ from .transport import Transport, select_transport
 from .util import JsonStore, iso, new_id
 
 PLUGIN_NAME = "capability-mesh"
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 FAST_CAPABILITIES = ("chat", "vision")
 FAST_WAIT_SECONDS = 20.0
 
@@ -760,6 +760,8 @@ class MeshKernel:
                 cred.mode = spec.get("default_mode") or "official_client"
             if cred.mode not in (spec.get("modes") or []) + ["release"]:
                 raise InvalidRequest(f"{spec.get('title')} supports {spec.get('modes')} modes")
+            if self.clis.shares_login(cred) and cred.mode != "official_client":
+                raise InvalidRequest("an account using the tool's own sign-in runs the official client")
             if cred.mode == "release" and not (cred.cli or {}).get("env") and not (cred.cli or {}).get("file"):
                 raise InvalidRequest("release mode needs cli.env or cli.file (where the token goes)")
         cred.hosts = self.hosts_for(cred, a)
@@ -858,11 +860,12 @@ class MeshKernel:
         except MeshError:
             pass
         home = self.clis.home_of(cred)
-        if home.is_dir() and home.resolve().is_relative_to(self.clis.homes_root.resolve()):
+        if not self.clis.shares_login(cred) and home.is_dir() and home.resolve().is_relative_to(self.clis.homes_root.resolve()):
             shutil.rmtree(home, ignore_errors=True)
         self.credentials.delete(cred_id)
         return {"ok": True, "console_url": console,
-                "revoke_reminder": cred.kind == "subscription" and cred.mode in ("release", "official_client")}
+                # a shared sign-in stays the tool's own: nothing of Mesh's to revoke
+                "revoke_reminder": cred.kind == "subscription" and cred.mode in ("release", "official_client") and not self.clis.shares_login(cred)}
 
     def list_credentials(self, with_secret_status: bool = True) -> list[dict[str, Any]]:
         out = []
@@ -879,7 +882,9 @@ class MeshKernel:
             d["token_visible"] = c.token_visible
             d["console_url"] = self.console_url_for(c)
             # standalone: the platform cannot remind the user, so the panel does when this is deleted or replaced
-            d["revoke_reminder"] = self.transport.name == "standalone" and c.kind == "subscription" and c.mode in ("release", "official_client")
+            d["revoke_reminder"] = self.transport.name == "standalone" and c.kind == "subscription" and c.mode in ("release", "official_client") \
+                and not self.clis.shares_login(c)
+            d["shared_login"] = self.clis.shares_login(c)
             a = self._builtin.get(c.adapter)
             if isinstance(a, CliAgentAdapter):
                 d["cli"] = a.cli_name

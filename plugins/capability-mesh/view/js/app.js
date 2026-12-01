@@ -248,11 +248,18 @@ function cliSection(clis, accounts) {
     } else if (inst.state === "cancelled") {
       card.append(h("div", { class: "muted small" }, t("cli.cancelled")));
     }
+    const vc = vendor && vendor.cli;
+    if (ok && vc && vc.shared_account) card.append(h("div", { class: "small" }, badge("info", t("cli.sharedInUse"))));
+    else if (ok && vc && vc.existing_login) card.append(h("div", { class: "small" }, badge("ok", t("cli.loggedIn"))));
     if (ok) card.append(h("div", { class: "muted small" }, added ? t("cli.addedN", { n: added }) : t("cli.notAdded")));
     else if (!c.missing && c.outdated) card.append(h("div", { class: "muted small" }, t("cli.needVersion", { v: c.min_version })));
     else card.append(h("div", { class: "muted small" }, t("cli.missingHint")));
     const actions = h("div", { class: "row wrap" });
-    if (ok && vendor) actions.append(btn(added ? t("cli.addAnother") : t("cli.addAsAccount"), () => openWizard({ vendor: vendor.id, onFinish: refresh }), { kind: added ? "" : "primary", size: "sm", icon: "plus" }));
+    if (ok && vendor && vc && vc.existing_login && !vc.shared_account) {
+      actions.append(btn(t("wiz.useThis"), () => openWizard({ vendor: vendor.id, onFinish: refresh }), { kind: "primary", size: "sm", icon: "check" }));
+    } else if (ok && vendor) {
+      actions.append(btn(added ? t("cli.addAnother") : t("cli.addAsAccount"), () => openWizard({ vendor: vendor.id, onFinish: refresh }), { kind: added ? "" : "primary", size: "sm", icon: "plus" }));
+    }
     if (!ok && c.can_install_private && inst.state !== "running") {
       actions.append(btn(inst.state === "failed" ? t("cli.retry") : t("cli.install", { v: c.private_version }), async () => {
         await guard(() => panel("clis.install", { name: c.name }));
@@ -298,7 +305,7 @@ function accountState(a) {
 
 function accountCard(a, vendor, index, ctl, nodes) {
   const card = h("div", { class: "acct" + (a.enabled === false ? " off" : ""), id: "acct-" + a.id });
-  const way = a.kind === "subscription" ? t("way.subShort") : a.kind === "local" ? t("way.localShort") : t("way.keyShort");
+  const way = a.shared_login ? t("way.sharedShort") : a.kind === "subscription" ? t("way.subShort") : a.kind === "local" ? t("way.localShort") : t("way.keyShort");
   const nameEl = h("b", {}, a.label || a.id);
   const rename = h("button", { class: "btn ghost icon", type: "button", title: t("acct.rename"), onclick: async () => {
     const input = h("input", { value: a.label || "", style: "width:220px" });
@@ -346,7 +353,7 @@ function accountCard(a, vendor, index, ctl, nodes) {
       if (r) { S.tests[a.id] = r; refresh(); }
     }, { size: "sm", icon: "plug" }),
     btn(t("acct.manageModels"), () => openWizard({ account: a, onFinish: refresh }), { size: "sm", icon: "layers" }),
-    btn(a.kind === "subscription" ? t("acct.relogin") : a.kind === "local" ? t("acct.address") : t("acct.rekey"), () => openConnect(a, { onFinish: refresh }), { size: "sm", icon: a.kind === "subscription" ? "user" : "key" }),
+    a.shared_login ? null : btn(a.kind === "subscription" ? t("acct.relogin") : a.kind === "local" ? t("acct.address") : t("acct.rekey"), () => openConnect(a, { onFinish: refresh }), { size: "sm", icon: a.kind === "subscription" ? "user" : "key" }),
     platform() ? egressPicker(a, nodes) : null,
     h("span", { class: "grow" }),
     btn(t("common.delete"), () => deleteAccount(a), { size: "sm", kind: "ghost danger", icon: "trash" }));
@@ -358,6 +365,8 @@ function accountCard(a, vendor, index, ctl, nodes) {
       h("div", { class: "title" }, nameEl, rename, h("span", { class: "chip" }, way), index === 0 ? h("span", { class: "rank" }, t("acct.first")) : h("span", { class: "rank backup" }, t("acct.nth", { n: index + 1 })),
         stateBadge(st)),
       a.state_detail && a.state !== "ok" ? h("div", { class: "muted small" }, a.state_detail) : null,
+      a.shared_login ? h("div", { class: "small muted row" }, icon("terminal"), t("acct.sharedNote")) : null,
+      a.shared_login && a.vendor === "claude" ? h("div", { class: "small", style: "color:var(--warn)" }, t("wiz.sharedClaude")) : null,
       models, meta, sw, testEl, actions));
   return card;
 }

@@ -289,6 +289,7 @@ class CliManager:
         self._logins: dict[str, LoginSession] = {}
         self._installs: dict[str, dict[str, Any]] = {}
         self._cancels: dict[str, threading.Event] = {}
+        self._shared_cache: dict[str, tuple[float, dict[str, Any]]] = {}
         self._lock = threading.Lock()
 
     # ---- specs ----
@@ -523,12 +524,62 @@ class CliManager:
         write_json(self.private_root / name / "installed.json", rec)
         return {"ok": True}
 
+    # ---- the tool's own sign-in (shared login, by the user's decision of 2026-12-01) ----
+    @staticmethod
+    def shares_login(cred: Credential) -> bool:
+        """An account that uses the command-line tool's existing sign-in in the real HOME
+        instead of a Mesh-owned one. Mesh never reads or copies that sign-in: it only starts
+        the tool with the user's own HOME, as a shell would."""
+        return cred.kind == "subscription" and bool((cred.extra or {}).get("shared_login"))
+
+    def shared_env(self, name: str) -> dict[str, str]:
+        """The tool's own configuration: the real HOME, plus the tool's config variables
+        (CODEX_HOME, CLAUDE_CONFIG_DIR, ...) only when the user's environment sets them."""
+        s = self.spec(name)
+        env = {"HOME": str(self.real_home)}
+        for k in ((s.get("home") or {}).get("env") or {}):
+            if os.environ.get(k):
+                env[k] = os.environ[k]
+        return env
+
+    def existing_login(self, name: str) -> dict[str, Any]:
+        """Is the installed tool signed in on its own (real HOME)? Answered by its status
+        command, or by its sign-in file existing; cached for a minute. Only whether: the
+        sign-in itself is never read."""
+        now = time.time()
+        hit = self._shared_cache.get(name)
+        if hit and now - hit[0] < 60:
+            return hit[1]
+        s = self.spec(name)
+        login = s.get("login") or {}
+        res: dict[str, Any] = {"supported": bool(login.get("shared")), "logged_in": False, "known": False}
+        best = self.pick(name, self.detect(name)) if res["supported"] else None
+        if best and best.get("meets_minimum"):
+            files = [self._expand(f) for f in login.get("shared_files") or []]
+            if login.get("status"):
+                argv = (["node", best["path"]] if best.get("node") else [best["path"]]) + list(login["status"])
+                env = child_env({**self.shared_env(name), "NO_COLOR": "1"})
+                try:
+                    r = subprocess.run(argv, env=env, cwd=str(self.real_home), capture_output=True, timeout=20, stdin=subprocess.DEVNULL)
+                    out = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", (r.stdout + r.stderr).decode("utf-8", "replace")).lower()
+                    res.update(known=True, logged_in=r.returncode == 0 and "not logged in" not in out and "not signed in" not in out)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
+            elif files:
+                res.update(known=True, logged_in=any(f.is_file() and f.stat().st_size > 0 for f in files))
+        self._shared_cache[name] = (now, res)
+        return res
+
     # ---- per-credential HOME ----
     def home_of(self, cred: Credential) -> Path:
-        return self.homes_root / cred.id
+        return self.real_home if self.shares_login(cred) else self.homes_root / cred.id
 
     def prepare_home(self, name: str, cred: Credential, register_search: bool) -> dict[str, str]:
         s = self.spec(name)
+        if self.shares_login(cred):
+            # the tool runs exactly as in the user's shell: nothing is created, linked or
+            # written in the user's own configuration (no search-tool registration either)
+            return self.shared_env(name)
         home = self.home_of(cred)
         real = self.real_home.resolve()
         for prot in PROTECTED:
@@ -557,7 +608,7 @@ class CliManager:
         """Merge catalog-declared settings into the CLI's own settings file in the
         credential's HOME, e.g. Gemini's model so its background calls use the member's model.
         ``spec``: {"file": "~/.gemini/settings.json", "set": {"model.name": "{model}"}}."""
-        if not spec or not spec.get("file"):
+        if not spec or not spec.get("file") or self.shares_login(cred):
             return
         path = self._home_file(self.home_of(cred), spec["file"])
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -637,6 +688,8 @@ class CliManager:
         session's spool; ``on_open`` decides what happens to it."""
         s = self.spec(name)
         login = s.get("login") or {}
+        if self.shares_login(cred):
+            raise InvalidRequest(f"this account uses {s.get('title', name)}'s own sign-in; sign in or out with the tool itself")
         if not login.get("argv"):
             raise NotSupported(f"{s.get('title', name)}: {login.get('interactive_note') or 'no login command'}")
         home = self.home_of(cred)

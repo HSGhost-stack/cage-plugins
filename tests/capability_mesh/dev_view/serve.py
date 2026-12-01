@@ -27,7 +27,15 @@ routes += [  # a DeepSeek account for the add-model wizard (recorded shapes, no 
     {"method": "GET", "url": "https://api.deepseek.com/user/balance", "json": {"balance_infos": [{"currency": "CNY", "total_balance": "42.50"}]}},
     {"method": "GET", "url": "https://api.example-llm.test/v1/models", "json": {"data": [{"id": "some-model"}, {"id": "tts-demo"}]}},
 ]
-k, _ = standalone_kernel(routes, project=project, real_home=Path(tempfile.mkdtemp(prefix='demo-home-')))
+DEMO_HOME = Path(tempfile.mkdtemp(prefix='demo-home-'))
+k, _ = standalone_kernel(routes, project=project, real_home=DEMO_HOME)
+# a fake, signed-in Codex CLI in the demo HOME: shows "use this account" (the tool's own sign-in)
+_tool = DEMO_HOME / "bin/codex"
+_tool.parent.mkdir(parents=True)
+_tool.write_text('#!/bin/sh\nif [ "$1" = "--version" ]; then echo "codex-cli 0.172.0"; exit 0; fi\n'
+                 'if [ "$1" = "login" ] && [ "$2" = "status" ]; then echo "Logged in using ChatGPT"; exit 0; fi\n')
+_tool.chmod(0o755)
+k.clis.specs["codex"] = {**k.clis.specs["codex"], "sources": [{"kind": "file", "path": "~/bin/codex"}]}
 k.schemas.seed("models.dev", "api", "https://models.dev/api.json", {"deepseek": {"models": {
     "deepseek-chat": {"cost": {"input": 0.27, "output": 1.1}, "modalities": {"input": ["text"], "output": ["text"]}},
     "deepseek-reasoner": {"cost": {"input": 0.55, "output": 2.19}, "modalities": {"input": ["text"], "output": ["text"]}}}}})

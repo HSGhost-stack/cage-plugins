@@ -288,6 +288,105 @@ class CliInstaller(unittest.TestCase):
                     self.assertTrue(tb.get("mirrors"), name)
 
 
+FAKE_CODEX = """#!/bin/sh
+if [ "$1" = "--version" ]; then echo "codex-cli 0.172.0"; exit 0; fi
+if [ "$1" = "login" ] && [ "$2" = "status" ]; then
+  if [ -f "$HOME/.codex/auth.json" ]; then echo "Logged in using ChatGPT"; exit 0; fi
+  echo "Not logged in"; exit 1
+fi
+echo "HOME=$HOME CODEX_HOME=${CODEX_HOME:-}"
+"""
+
+
+class SharedSignIn(unittest.TestCase):
+    """Subscription accounts that use the command-line tool's own sign-in (0.2.1)."""
+
+    def setUp(self):
+        import os
+        import stat
+
+        self.home = Path(tempfile.mkdtemp())
+        self.k, _ = standalone_kernel([], real_home=self.home)
+        tool = self.home / "bin/codex"
+        tool.parent.mkdir(parents=True)
+        tool.write_text(FAKE_CODEX)
+        tool.chmod(tool.stat().st_mode | stat.S_IXUSR)
+        spec = dict(self.k.clis.specs["codex"])
+        spec["sources"] = [{"kind": "file", "path": "~/bin/codex"}]
+        self.k.clis.specs["codex"] = spec
+        self.before = sorted(str(x.relative_to(self.home)) for x in self.home.rglob("*"))
+        os.environ.pop("CODEX_HOME", None)
+
+    def _sign_in(self):
+        (self.home / ".codex").mkdir(exist_ok=True)
+        (self.home / ".codex/auth.json").write_text("{}")
+        self.k.clis._shared_cache.clear()
+        self.before = sorted(str(x.relative_to(self.home)) for x in self.home.rglob("*"))
+
+    def test_offered_only_when_the_tool_is_signed_in(self):
+        v = {x["id"]: x for x in call(self.k, "vendors")}["codex"]["cli"]
+        self.assertTrue(v["installed"])
+        self.assertFalse(v["existing_login"])
+        with self.assertRaises(InvalidRequest):
+            call(self.k, "accounts.add", vendor="codex", shared_login=True)
+        self._sign_in()
+        v = {x["id"]: x for x in call(self.k, "vendors")}["codex"]["cli"]
+        self.assertTrue(v["existing_login"])
+        a = call(self.k, "accounts.add", vendor="codex", label="Codex · 命令行登录", shared_login=True)
+        self.assertEqual((a["next"], a["credential"]["mode"], a["credential"]["extra"]["shared_login"]), ("test", "official_client", True))
+        with self.assertRaises(InvalidRequest):  # one account per tool sign-in
+            call(self.k, "accounts.add", vendor="codex", shared_login=True)
+        v = {x["id"]: x for x in call(self.k, "vendors")}["codex"]["cli"]
+        self.assertEqual(v["shared_account"], a["credential"]["id"])
+
+    def test_runs_with_the_users_home_and_writes_nothing(self):
+        self._sign_in()
+        cid = call(self.k, "accounts.add", vendor="codex", shared_login=True)["credential"]["id"]
+        cred = self.k.credentials.get(cid)
+        env = self.k.clis.prepare_home("codex", cred, True)
+        self.assertEqual(env, {"HOME": str(self.home)}, "no CODEX_HOME of Mesh's, no per-account HOME")
+        self.assertFalse((self.k.clis.homes_root / cid).exists())
+        self.assertEqual(call(self.k, "accounts.test", id=cid)["state"], "ok")
+        after = sorted(str(x.relative_to(self.home)) for x in self.home.rglob("*"))
+        self.assertEqual(after, self.before, "nothing created, linked or written in the user's HOME")
+        with self.assertRaises(InvalidRequest):
+            self.k.clis.login_start("codex", cred, False)
+        acct = next(x for x in call(self.k, "accounts.list")["accounts"] if x["id"] == cid)
+        self.assertTrue(acct["shared_login"])
+        r = call(self.k, "accounts.delete", id=cid)
+        self.assertFalse(r["revoke_reminder"])
+        self.assertTrue((self.home / ".codex/auth.json").is_file(), "deleting the account leaves the tool's sign-in alone")
+
+    def test_users_own_config_variable_is_kept(self):
+        import os
+
+        self._sign_in()
+        cid = call(self.k, "accounts.add", vendor="codex", shared_login=True)["credential"]["id"]
+        os.environ["CODEX_HOME"] = str(self.home / ".codex")
+        self.addCleanup(os.environ.pop, "CODEX_HOME", None)
+        self.assertEqual(self.k.clis.prepare_home("codex", self.k.credentials.get(cid), False)["CODEX_HOME"], str(self.home / ".codex"))
+
+    def test_sign_in_file_check_without_a_status_command(self):
+        spec = dict(self.k.clis.specs["codex"])
+        spec["login"] = {**spec["login"], "status": None, "shared_files": ["~/.codex/auth.json"]}
+        self.k.clis.specs["codex"] = spec
+        self.assertFalse(self.k.clis.existing_login("codex")["logged_in"])
+        self._sign_in()
+        self.assertTrue(self.k.clis.existing_login("codex")["logged_in"])
+
+    def test_the_node_runner_keeps_home(self):
+        from mesh_kernel.credentials import Credential
+        from mesh_kernel.transport.platform import PlatformTransport
+
+        t = PlatformTransport.__new__(PlatformTransport)
+        t._node_of = lambda c: "node-1"
+        t._netns_prefix = lambda c: ["/usr/local/lib/plugin-routes/run", "a" * 24, "--"]
+        cred = Credential(id="c", adapter="codex_cli", kind="subscription", mode="official_client", extra={"shared_login": True})
+        launch = t.prepare_cli(cred, ["codex", "exec"], {"HOME": str(self.home)}, None)
+        self.assertEqual(launch.argv[:3], ["/usr/local/lib/plugin-routes/run", "a" * 24, "--"])
+        self.assertEqual(launch.env["HOME"], str(self.home), "the tool's own sign-in is found inside the node's network")
+
+
 class PanelScripts(unittest.TestCase):
     """The page's scripts parse, and every string key they use exists in zh-CN and en."""
 

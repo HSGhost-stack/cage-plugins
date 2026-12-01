@@ -114,6 +114,12 @@ class Accounts:
         """The wizard's vendor cards, with what each can do; subscription vendors carry the
         detected command-line tool, if any."""
         clis = {c["name"]: c for c in self.k.clis.overview()}
+        # each installed tool's own sign-in, checked side by side (each answer is cached)
+        from concurrent.futures import ThreadPoolExecutor
+
+        names = [n for n, c in clis.items() if (c.get("selected") or {}).get("meets_minimum")]
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            list(pool.map(self.k.clis.existing_login, names))
         added = {}
         for c in self.k.credentials.list():
             v = self.vendor_of(c)
@@ -133,11 +139,18 @@ class Accounts:
             if p.get("cli"):
                 cli = clis.get(p["cli"]) or {}
                 best = cli.get("selected") or {}
+                installed = bool(best) and bool(best.get("meets_minimum"))
                 item["cli"] = {
-                    "name": p["cli"], "title": cli.get("title"), "installed": bool(best) and bool(best.get("meets_minimum")),
+                    "name": p["cli"], "title": cli.get("title"), "installed": installed,
                     "version": best.get("version"), "outdated": bool(cli.get("outdated")), "missing": bool(cli.get("missing")),
                     "can_install": bool(cli.get("can_install_private")), "install": cli.get("install"),
                 }
+                if installed:
+                    # the tool's own sign-in: offered as "use this account" when it is there
+                    ex = self.k.clis.existing_login(p["cli"])
+                    shared = [c.id for c in self.k.credentials.list() if self.k.clis.shares_login(c) and self.vendor_of(c) == p["id"]]
+                    item["cli"]["existing_login"] = bool(ex.get("logged_in"))
+                    item["cli"]["shared_account"] = shared[0] if shared else None
             out.append(item)
         return out
 
@@ -167,8 +180,17 @@ class Accounts:
     # ------------------------------------------------------------------
     # adding an account (wizard step 2)
     # ------------------------------------------------------------------
-    def add(self, vendor: str, label: str = "", egress: dict[str, Any] | None = None, base_url: str = "") -> dict[str, Any]:
+    def add(self, vendor: str, label: str = "", egress: dict[str, Any] | None = None, base_url: str = "", shared: bool = False) -> dict[str, Any]:
+        """A new account of a vendor. ``shared``: a subscription account that uses the
+        command-line tool's existing sign-in (only when the tool is signed in, one per tool)."""
         p = self.preset(vendor)
+        if shared:
+            if not p.get("cli"):
+                raise InvalidRequest("only a subscription through a command-line tool can use the tool's own sign-in")
+            if not self.k.clis.existing_login(p["cli"]).get("logged_in"):
+                raise InvalidRequest("the command-line tool is not signed in; sign in with the tool, or add a separate account")
+            if any(self.k.clis.shares_login(c) and self.vendor_of(c) == vendor for c in self.k.credentials.list()):
+                raise InvalidRequest("an account already uses this tool's own sign-in")
         same = [c for c in self.k.credentials.list() if self.vendor_of(c) == vendor]
         n = len(same) + 1
         ids = {c.id for c in self.k.credentials.list()}
@@ -187,13 +209,19 @@ class Accounts:
             extra["balance"] = dict(p["balance"])
         if p.get("console_url"):
             extra["console_url"] = p["console_url"]
+        if shared:
+            extra["shared_login"] = True
         extra["order"] = max([int((c.extra or {}).get("order") or 0) for c in same] + [0]) + 1
         data: dict[str, Any] = {"id": cid, "label": label.strip() or f"{p.get('title') or vendor} · {n}", "adapter": p["adapter"],
                                 "kind": p.get("kind") or "api_key", "base_url": url, "extra": extra, "enabled": True,
                                 "egress": egress or {"mode": "env"}}
+        if shared:
+            data["mode"] = "official_client"
         res = self.k.put_credential(data)
         cred = self.k.credentials.get(cid)
-        if cred.kind == "subscription":
+        if self.k.clis.shares_login(cred):
+            nxt = "test"
+        elif cred.kind == "subscription":
             nxt = "login" if cred.mode == "official_client" else "oauth"
         elif cred.needs_secret:
             nxt = "secret"

@@ -92,7 +92,8 @@
         ],
         "authorize_urls": [
           "https://auth.openai.com/oauth/authorize"
-        ]
+        ],
+        "shared": true
       },
       "gateway": {
         "protocol": "openai",
@@ -204,7 +205,8 @@
         "authorize_urls": [
           "https://claude.ai/oauth/authorize",
           "https://console.anthropic.com/oauth/authorize"
-        ]
+        ],
+        "shared": true
       },
       "gateway": {
         "protocol": "anthropic",
@@ -327,7 +329,11 @@
         "authorize_urls": [
           "https://accounts.google.com/o/oauth2/v2/auth",
           "https://accounts.google.com/o/oauth2/auth"
-        ]
+        ],
+        "shared_files": [
+          "~/.gemini/oauth_creds.json"
+        ],
+        "shared": true
       },
       "gateway": {
         "protocol": "gemini",
