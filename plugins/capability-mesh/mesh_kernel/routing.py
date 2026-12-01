@@ -188,6 +188,16 @@ class RouteStore:
 
         self._store.update(_upd)
 
+    def log_switch(self, entry: dict[str, Any]) -> None:
+        """A call moved on from one member to the next (kept: the last 100)."""
+        def _upd(d: dict[str, Any]) -> None:
+            d["switches"] = (list(d.get("switches") or []) + [entry])[-100:]
+
+        self._store.update(_upd)
+
+    def switches(self) -> list[dict[str, Any]]:
+        return list(self._store.load().get("switches") or [])
+
     def health(self) -> dict[str, Any]:
         now = time.time()
         return {k: v for k, v in (self._store.load().get("health") or {}).items() if float(v.get("until", 0)) > now}
@@ -227,9 +237,14 @@ class Router:
     def run(self, group: RoutingGroup, attempt: Callable[[RouteMember], T], attempts: list[dict[str, Any]] | None = None) -> tuple[T, RouteMember]:
         log = attempts if attempts is not None else []
         last: BaseException | None = None
+        failed: tuple[RouteMember, str, dict[str, Any]] | None = None
         tried = 0
         for member in self.order(group):
             tried += 1
+            if failed is not None:
+                from .accounts import note_switch
+
+                note_switch(self.routes, group, failed[0], failed[1], failed[2], member)
             try:
                 result = attempt(member)
                 self.routes.clear_health(member.key)
@@ -240,6 +255,7 @@ class Router:
                 if kind is None or kind not in group.failover_on:
                     raise
                 last = exc
+                failed = (member, kind, exc.to_dict())
                 self.cool_down(member, exc)
                 continue
         if last is None:

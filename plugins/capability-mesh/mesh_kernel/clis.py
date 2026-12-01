@@ -34,9 +34,10 @@ import threading
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from .credentials import Credential
-from .errors import IntegrityError, InvalidRequest, NotFound, NotSupported
+from .errors import Cancelled, IntegrityError, InvalidRequest, MeshError, NotFound, NotSupported
 from .transport.base import HttpRequest, Transport
 from .util import child_env, new_id, read_json, write_json
 
@@ -287,6 +288,7 @@ class CliManager:
         self._versions: dict[tuple[str, float], str | None] = {}
         self._logins: dict[str, LoginSession] = {}
         self._installs: dict[str, dict[str, Any]] = {}
+        self._cancels: dict[str, threading.Event] = {}
         self._lock = threading.Lock()
 
     # ---- specs ----
@@ -414,7 +416,47 @@ class CliManager:
         return ["node", best["path"]] if best.get("node") else [best["path"]]
 
     # ---- private install ----
-    def install_private(self, name: str) -> dict[str, Any]:
+    def _download(self, name: str, tb: dict[str, Any], cancel: threading.Event | None) -> bytes:
+        """One pinned tarball: from its URL, else its mirrors, with progress for the panel
+        and a stall timeout (a connection that sends nothing for 2 minutes is given up)."""
+        prog = self._installs.setdefault(name, {})
+        errors = []
+        for url in [tb["url"]] + [str(m) for m in tb.get("mirrors") or []]:
+            host = urlsplit(url).hostname or ""
+            prog.update(phase="download", host=host, downloaded=0, total=int(tb.get("bytes") or 0))
+
+            class Progress:
+                keep_copy = True
+
+                def head(self, status: int, headers: dict[str, str]) -> None:
+                    try:
+                        prog["total"] = int(headers.get("content-length") or prog.get("total") or 0)
+                    except ValueError:
+                        pass
+
+                def write(self, data: bytes) -> None:
+                    prog["downloaded"] = prog.get("downloaded", 0) + len(data)
+
+                def end(self) -> None:
+                    pass
+
+            try:
+                r = self.transport.request(HttpRequest("GET", url, {"Accept": "application/octet-stream"}, None, 120.0,
+                                                       max_bytes=1024 * 1024 * 1024, sink=Progress()), None, cancel)
+                if not r.ok:
+                    raise IntegrityError(f"HTTP {r.status}")
+                prog.update(phase="verify", downloaded=len(r.body))
+                verify_integrity(r.body, tb["integrity"])
+                return r.body
+            except Cancelled:
+                raise
+            except MeshError as exc:
+                if cancel is not None and cancel.is_set():
+                    raise Cancelled("installation cancelled") from None
+                errors.append(f"{host}: {exc}")
+        raise IntegrityError("download failed: " + "; ".join(errors))
+
+    def install_private(self, name: str, cancel: threading.Event | None = None) -> dict[str, Any]:
         s = self.spec(name)
         priv = s.get("private") or {}
         plat = (priv.get("platforms") or {}).get(platform_key()) or (priv.get("platforms") or {}).get("any")
@@ -427,11 +469,9 @@ class CliManager:
         stage = self.private_root / name / f".{ver}.{new_id()}"
         try:
             for tb in plat["tarballs"]:
-                r = self.transport.request(HttpRequest("GET", tb["url"], {"Accept": "application/octet-stream"}, None, 900.0, max_bytes=1024 * 1024 * 1024))
-                if not r.ok:
-                    raise IntegrityError(f"download of {tb['url']} failed: HTTP {r.status}")
-                verify_integrity(r.body, tb["integrity"])
-                safe_extract(r.body, stage / tb["dir"])
+                body = self._download(name, tb, cancel)
+                self._installs.setdefault(name, {})["phase"] = "extract"
+                safe_extract(body, stage / tb["dir"])
             entry = stage / plat["entry"]
             if not entry.is_file():
                 raise IntegrityError(f"package has no {plat['entry']}")
@@ -453,17 +493,26 @@ class CliManager:
             cur = self._installs.get(name)
             if cur and cur.get("state") == "running":
                 return cur
-            self._installs[name] = {"state": "running", "started": time.time()}
+            self._installs[name] = {"state": "running", "started": time.time(), "phase": "download", "downloaded": 0, "total": 0}
+            self._cancels[name] = cancel = threading.Event()
 
         def run() -> None:
             try:
-                res = self.install_private(name)
+                res = self.install_private(name, cancel)
                 self._installs[name] = {"state": "done", **res}
+            except Cancelled:
+                self._installs[name] = {"state": "cancelled"}
             except Exception as exc:  # reported to the panel
                 self._installs[name] = {"state": "failed", "error": str(exc)}
 
         threading.Thread(target=run, daemon=True).start()
         return self._installs[name]
+
+    def install_cancel(self, name: str) -> dict[str, Any]:
+        ev = self._cancels.get(name)
+        if ev is not None:
+            ev.set()
+        return {"ok": True}
 
     def remove_private(self, name: str, version: str) -> dict[str, Any]:
         rec = read_json(self.private_root / name / "installed.json", {}) or {}

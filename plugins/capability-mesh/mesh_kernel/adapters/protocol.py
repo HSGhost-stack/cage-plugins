@@ -18,7 +18,7 @@ from ..transport.base import BEARER, AuthSpec, HttpRequest
 from ..transport.sender import is_loopback
 from .base import Adapter, AdapterResult, CallContext, OutputFile
 
-_VERSIONED = re.compile(r"/v\d+(beta\d*|alpha\d*)?$")
+_VERSIONED = re.compile(r"/v\d+(beta\d*|alpha\d*)?(/|$)")
 
 
 def check_base_url(url: str) -> str:
@@ -70,6 +70,43 @@ def chat_messages(ctx: CallContext) -> list[dict[str, Any]]:
     return msgs
 
 
+def parse_balance(fmt: str, doc: Any) -> dict[str, Any] | None:
+    """{"amount", "currency"} (+ "usd" when in dollars) from a vendor's balance answer."""
+    def num(v: Any) -> float | None:
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            return None
+        return f if f == f and abs(f) < 1e12 else None
+
+    if not isinstance(doc, dict):
+        return None
+    if fmt == "deepseek":
+        infos = [i for i in doc.get("balance_infos") or [] if isinstance(i, dict)]
+        info = next((i for i in infos if i.get("currency") == "CNY"), infos[0] if infos else None)
+        if not info or num(info.get("total_balance")) is None:
+            return None
+        out = {"amount": num(info["total_balance"]), "currency": str(info.get("currency") or "CNY")}
+    elif fmt == "openrouter":
+        data = doc.get("data") if isinstance(doc.get("data"), dict) else {}
+        rem = num(data.get("limit_remaining"))
+        if rem is None:  # a key without a limit: show what it used instead
+            used = num(data.get("usage"))
+            return {"used": used, "currency": "USD", "unlimited": True} if used is not None else None
+        out = {"amount": rem, "currency": "USD"}
+    elif fmt == "siliconflow":
+        data = doc.get("data") if isinstance(doc.get("data"), dict) else {}
+        amt = num(data.get("totalBalance") if data.get("totalBalance") is not None else data.get("balance"))
+        if amt is None:
+            return None
+        out = {"amount": amt, "currency": "CNY"}
+    else:
+        return None
+    if out["currency"] == "USD":
+        out["usd"] = out["amount"]
+    return out
+
+
 # ---------------------------------------------------------------------------
 # OpenAI-compatible
 # ---------------------------------------------------------------------------
@@ -94,6 +131,8 @@ class OpenAIAdapter(Adapter):
     def list_models(self, credential: Credential, transport) -> list[str]:
         """GET /models — used by the panel to offer a gateway's models."""
         r = transport.request(HttpRequest("GET", self.base(credential) + "/models", {"Accept": "application/json", **self.headers(credential)}, None, 20.0, auth=self.auth(credential)), credential)
+        if r.status in (401, 403):
+            raise VendorError(f"the vendor refused the key (HTTP {r.status})")
         if not r.ok:
             return []
         return sorted(str(m.get("id")) for m in (r.json() or {}).get("data") or [] if isinstance(m, dict) and m.get("id"))
@@ -102,9 +141,21 @@ class OpenAIAdapter(Adapter):
         b = check_base_url(credential.base_url or self.DEFAULT_BASE)
         if b.endswith("/chat/completions"):
             b = b[: -len("/chat/completions")]
-        if not _VERSIONED.search(b):
+        if not _VERSIONED.search(urlparse(b).path + "/"):
             b += "/v1"
         return b
+
+    def balance(self, credential: Credential, transport) -> dict[str, Any] | None:
+        """A key-scoped balance where the vendor has an endpoint for it (catalog preset
+        ``balance``: DeepSeek, OpenRouter, SiliconFlow), on the credential's own host."""
+        spec = (credential.extra or {}).get("balance") or {}
+        url, fmt = str(spec.get("url") or ""), str(spec.get("format") or "")
+        if not url or urlparse(url).scheme != "https" or host_with_port(url) not in self.hosts(credential):
+            return None
+        r = transport.request(HttpRequest("GET", url, {"Accept": "application/json"}, None, 20.0, auth=self.auth(credential)), credential)
+        if not r.ok:
+            raise VendorError(f"balance query failed: HTTP {r.status}")
+        return parse_balance(fmt, r.json() or {})
 
     def hosts(self, credential: Credential) -> list[str]:
         try:
@@ -268,6 +319,16 @@ class AnthropicAdapter(Adapter):
     def base(self, credential: Credential) -> str:
         b = check_base_url(credential.base_url or self.DEFAULT_BASE)
         return b[:-3] if b.endswith("/v1") else b
+
+    def list_models(self, credential: Credential, transport) -> list[str]:
+        """GET /v1/models (Anthropic's list, paged; the first page is enough for the wizard)."""
+        h = {"Accept": "application/json", "anthropic-version": str((credential.extra or {}).get("anthropic_version") or "2023-06-01")}
+        r = transport.request(HttpRequest("GET", self.base(credential) + "/v1/models?limit=100", h, None, 20.0, auth=self.auth(credential)), credential)
+        if r.status in (401, 403):
+            raise VendorError(f"the vendor refused the key (HTTP {r.status})")
+        if not r.ok:
+            return []
+        return sorted(str(m.get("id")) for m in (r.json() or {}).get("data") or [] if isinstance(m, dict) and m.get("id"))
 
     def hosts(self, credential: Credential) -> list[str]:
         return [host_with_port(self.base(credential))]

@@ -17,6 +17,12 @@ parameters chosen by the main model.
   soonest-reset modes and failover on quota, errors or an unavailable network exit.
 - **Async jobs** save results as files in the project and return a one-line summary.
 - **Spend guard** can hold expensive jobs until the user confirms them.
+- **Panel**, centred on models: a Models page by capability (preferred and backup
+  models, with an "order & switching" area replacing the routing-group dialog), an
+  add-model wizard (vendor → connect and test → pick models → done) with presets for
+  common vendors, an Accounts page (accounts per vendor in drag order, detected
+  command-line tools with install progress, status, spend, balance where the vendor
+  reports it, the last automatic switch), Spend and Jobs. Light and dark themes.
 - **Secrets**: with the host platform's vault (engines >= 0.2.5) keys stay outside
   the plugin and are injected per request through the chosen exit node; without it
   they go to the OS keyring or a local encrypted file.

@@ -51,7 +51,7 @@ from .transport import Transport, select_transport
 from .util import JsonStore, iso, new_id
 
 PLUGIN_NAME = "capability-mesh"
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 FAST_CAPABILITIES = ("chat", "vision")
 FAST_WAIT_SECONDS = 20.0
 
@@ -201,6 +201,9 @@ class MeshKernel:
         self.quota = QuotaTracker(self.state_dir)
         self.routes = RouteStore(self.state_dir)
         self.router = Router(self.routes, self.quota.usage, self._reset_of)
+        from .accounts import Accounts
+
+        self.accounts = Accounts(self)
         self.converters = ConverterRegistry(self.state_dir)
         self.sessions = SessionStore(self.state_dir)
         self.settings_store = JsonStore(self.state_dir / "settings.json", DEFAULT_SETTINGS)

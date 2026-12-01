@@ -1,7 +1,7 @@
 {
   "name": "capability-mesh",
   "displayName": "Capability Mesh",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Lets Claude call other models for chat, coding, images, image understanding, speech, music, video and 3D models. Routing groups mix vendors and accounts with failover, spend limits and per-account network exits; results are saved as files in the project.",
   "icon": "icon.svg",
   "engines": {

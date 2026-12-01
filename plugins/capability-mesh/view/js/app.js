@@ -1,63 +1,43 @@
 import { applyTheme, confirm, copy, notify, on, panel, request, saveState } from "./rpc.js";
-import { setLocale, t } from "./i18n.js";
+import { isZh, setLocale, t } from "./i18n.js";
+import { CAP_ICON, badge, btn, empty, field, flash, guard, h, help, icon, pageHead, priceText, select, sortable, switchEl, usd, vendorMark, when } from "./ui.js";
+import { openConnect, openWizard } from "./wizard.js";
+import { orderEditor } from "./order.js";
 import { dataUrlToBytes, mountViewer } from "./viewer3d.js";
 
-const PAGES = ["caps", "creds", "routes", "spend", "jobs", "review"];
-const CAPS = ["chat", "code", "image.generate", "image.edit", "vision", "audio.speech", "audio.transcribe", "audio.music", "video.generate", "3d.generate"];
+const PAGES = ["models", "accounts", "spend", "jobs", "review"];
+const LEGACY_PAGE = { caps: "models", routes: "models", creds: "accounts" };
+const NAV_ICON = { models: "layers", accounts: "user", spend: "wallet", jobs: "list", review: "inbox" };
 const VIEWABLE_3D = ["glb", "gltf", "obj"];
-const S = { page: "jobs", status: null, jobFilter: "all", selectedJob: null, timer: null, media: false,
-  hostVisible: true, docVisible: true, onVisible: null };
-// the page counts as visible only when neither the host window nor the document is hidden
+export const S = { page: "models", jobFilter: "all", selectedJob: null, timer: null, media: false, status: null, vendors: null,
+  hostVisible: true, docVisible: true, onVisible: null, reviewCount: 0, heldCount: 0, openOrder: new Set(), tests: {}, focus: null };
 const visible = () => S.hostVisible && S.docVisible;
+export const capName = (c) => t("cap." + c);
+export const platform = () => (S.status && S.status.transport && S.status.transport.name) === "platform";
 
-// ---------- tiny DOM helpers ----------
-function h(tag, props, ...kids) {
-  const el = document.createElement(tag);
-  for (const [k, v] of Object.entries(props || {})) {
-    if (v === undefined || v === null || v === false) continue;
-    if (k === "class") el.className = v;
-    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
-    else if (k === "value") el.value = v;
-    else if (k === "checked") el.checked = !!v;
-    else el.setAttribute(k, v === true ? "" : v);
-  }
-  for (const kid of kids.flat()) if (kid !== null && kid !== undefined && kid !== false) el.append(kid instanceof Node ? kid : String(kid));
-  return el;
+export async function loadVendors(force) {
+  if (!S.vendors || force) S.vendors = await panel("vendors");
+  return S.vendors;
 }
-const $main = () => document.getElementById("main");
-const usd = (n) => (Number(n) || 0).toFixed(2);
-const capName = (c) => t("cap." + c);
-async function guard(fn) {
-  try { return await fn(); } catch (e) { notify(e.message || String(e), "error"); return undefined; }
+export function vendorTitle(v) {
+  if (!v) return "";
+  return (isZh() && v.title_zh) || v.title || v.id;
 }
-function badge(state) {
-  return h("span", { class: "badge " + (state || "") }, t("state." + state));
-}
-function statusBadge(st) {
-  return h("span", { class: "badge s-" + st }, t("status." + st));
-}
-function field(label, input, hint) {
-  return h("label", { class: "field" }, h("span", { class: "lbl" }, label), input, hint ? h("small", {}, hint) : null);
-}
-function select(options, value, onchange) {
-  return h("select", { onchange }, options.map(([v, l]) => h("option", { value: v, selected: v === value ? true : null }, l)));
-}
-
-// ---------- modal ----------
-function modal(title, body, actions) {
-  const back = h("div", { class: "modal-back", onclick: (e) => { if (e.target === back) back.remove(); } });
-  const box = h("div", { class: "modal" }, h("h3", {}, title), body, h("div", { class: "actions" }, actions(() => back.remove())));
-  back.append(box);
-  document.body.append(back);
-  return back;
+async function loadStatus() {
+  if (!S.status) S.status = await panel("status");
+  return S.status;
 }
 
 // ---------- navigation ----------
 function renderNav() {
   const nav = document.getElementById("nav");
   nav.textContent = "";
+  nav.append(h("div", { class: "brand" }, h("span", { class: "logo" }, icon("layers")), h("span", {}, "Capability Mesh")));
   for (const p of PAGES) {
-    nav.append(h("button", { class: p === S.page ? "active" : "", onclick: () => go(p) }, t("nav." + p), h("span", { class: "count", id: "count-" + p })));
+    if (p === "review" && !S.reviewCount && S.page !== "review") continue; // only shown while something waits for review
+    const count = p === "jobs" ? S.heldCount : p === "review" ? S.reviewCount : 0;
+    nav.append(h("button", { class: p === S.page ? "active" : "", type: "button", onclick: () => go(p), title: t("nav." + p) },
+      icon(NAV_ICON[p]), h("span", { class: "grow lbl" }, t("nav." + p)), h("span", { class: "count" }, count ? String(count) : "")));
   }
 }
 
@@ -71,510 +51,477 @@ function sweepBlobs() {
 }
 setInterval(sweepBlobs, 10000);
 
-async function go(page) {
+export async function go(page, opts = {}) {
+  page = LEGACY_PAGE[page] || page;
+  if (!PAGES.includes(page)) page = "models";
   S.page = page;
+  S.focus = opts.focus || null;
   saveState({ page });
   clearInterval(S.timer);
   renderNav();
-  const main = $main();
+  const main = document.getElementById("main");
   main.textContent = "";
   sweepBlobs();
-  main.append(h("p", { class: "muted" }, t("common.loading")));
   S.onVisible = null;
-  await guard(() => RENDER[page](main));
-  // the nav counts are not re-read on every page change: they are read at start and when the
-  // window becomes visible again, and the jobs and review pages update them from their own data
+  const box = h("div", { class: "page" }, h("p", { class: "muted" }, t("common.loading")));
+  main.append(box);
+  await guard(() => RENDER[page](box));
 }
+export const refresh = () => go(S.page, { focus: S.focus });
 
-function setHeldCount(n) {
-  const c = document.getElementById("count-jobs");
-  if (c) c.textContent = n ? String(n) : "";
-}
-
-function setReviewCount(cat) {
-  const r = document.getElementById("count-review");
+function setHeld(n) { if (S.heldCount !== n) { S.heldCount = n; renderNav(); } }
+function setReview(cat) {
   const n = cat ? (cat.drafts || []).length + (cat.pending_hosts || []).length : 0;
-  if (r) r.textContent = n ? String(n) : "";
+  if (S.reviewCount !== n) { S.reviewCount = n; renderNav(); }
 }
-
 async function refreshCounts() {
   const held = await guard(() => panel("jobs.list", { status: "needs_confirmation", limit: 50 }));
-  if (held) setHeldCount(held.length);
+  if (held) setHeld(held.length);
   const cat = await guard(() => panel("catalog.status"));
-  if (cat) setReviewCount(cat);
+  if (cat) setReview(cat);
 }
-
 function setVisibility(hostVisible, docVisible) {
   const was = visible();
   if (hostVisible !== undefined) S.hostVisible = hostVisible;
   if (docVisible !== undefined) S.docVisible = docVisible;
   if (!was && visible()) {
-    // back from hidden: refresh once (the jobs page redraws its list, which also updates the held count)
     if (S.onVisible) S.onVisible();
     else refreshCounts();
   }
 }
 
-// ---------- page 1: capabilities ----------
-async function renderCaps(main) {
-  const data = await panel("overview");
-  S.status = data.status;
-  main.textContent = "";
-  const tr = data.status.transport || {};
-  main.append(h("div", { class: "toolbar" }, h("h2", {}, t("nav.caps")),
-    h("span", { class: "muted" }, `${t("caps.transport")}: ${t("caps.transport." + (tr.name === "platform" ? "platform" : "standalone"))} · ${t("spend.today")} $${usd(data.spend_guard.spent_today_usd)}`)));
-  const grid = h("div", { class: "cards" });
-  for (const c of data.capabilities) {
-    const card = h("div", { class: "card" }, h("h3", {}, capName(c.name)));
-    if (!c.groups.length) {
-      card.append(h("p", { class: "muted" }, t("caps.noGroup")));
-    } else {
-      for (const g of c.groups) {
-        card.append(h("div", { class: "group" },
-          h("div", { class: "gtitle" }, g.title || g.group, g.default ? h("span", { class: "tag" }, t("routes.isDefault")) : null, h("span", { class: "muted" }, " · " + t("mode." + g.mode))),
-          h("ul", {}, g.models.map((m) => h("li", { class: m.available ? "" : "off" }, `${m.model} `, h("span", { class: "muted" }, `${m.vendor} / ${m.credential}`),
-            h("span", { class: "muted" }, m.price_usd !== undefined ? ` · $${m.price_usd}` : ` · ${t("price.unknown")}`),
-            m.available ? null : h("span", { class: "badge quota_exhausted" }, m.reason || t("caps.unavailable")))))));
-      }
+// ---------- page: models ----------
+async function renderModels(page) {
+  const [view] = await Promise.all([panel("models.view"), loadVendors(true), loadStatus()]);
+  page.textContent = "";
+  const add = (cap) => openWizard({ capability: cap, onFinish: refresh });
+  page.append(pageHead(t("models.title"), t("models.sub"), [btn(t("models.add"), () => add(), { kind: "primary", icon: "plus" })]));
+  const used = view.capabilities.filter((c) => c.members.length || c.plans.length);
+  if (!used.length) {
+    page.append(empty("sparkle", view.accounts ? t("models.emptyAccounts") : t("models.emptyTitle"), t("models.emptyText"),
+      [btn(view.accounts ? t("models.pickModels") : t("models.add"), () => (view.accounts ? go("accounts") : add()), { kind: "primary", size: "lg", icon: view.accounts ? "user" : "plus" })]));
+    const ways = h("div", { class: "ways" },
+      [["key", "way.key"], ["user", "way.sub"], ["terminal", "way.cli"]].map(([ic, k]) => h("div", { class: "way" }, h("b", {}, icon(ic), t(k + ".t")), h("span", {}, t(k + ".d")))));
+    page.querySelector(".empty").append(ways);
+    return;
+  }
+  const list = h("div", { class: "stack" });
+  for (const c of used) list.append(capCard(c, add));
+  const rest = view.capabilities.filter((c) => !used.includes(c));
+  if (rest.length) {
+    const more = h("div", { class: "card" }, h("div", { class: "card-head" }, h("h2", { class: "grow" }, t("models.more")), h("span", { class: "muted small" }, t("models.moreSub"))),
+      h("div", { class: "card-body" }, h("div", { class: "mrows" }, rest.map((c) => h("div", { class: "mrow" },
+        h("span", { class: "capicon" }, icon(CAP_ICON[c.capability])), h("div", { class: "grow" }, h("div", { class: "name" }, capName(c.capability)), h("div", { class: "muted small" }, t("capd." + c.capability))),
+        btn(t("models.addFor"), () => add(c.capability), { size: "sm", icon: "plus" }))))));
+    list.append(more);
+  }
+  page.append(list);
+}
+
+function capCard(c, add) {
+  const cap = c.capability;
+  const rows = h("div", { class: "mrows" });
+  c.members.forEach((m, i) => {
+    const st = m.state && m.state !== "ok" ? stateBadge({ state: m.state, until: m.until, detail: m.detail }) : null;
+    rows.append(h("div", { class: "mrow" + (m.state && !["ok", "cooling"].includes(m.state) ? " off" : "") },
+      h("span", { class: "rank" + (i ? " backup" : "") }, i ? t("models.backup", { n: i }) : t("models.preferred")),
+      h("span", { class: "name ellipsis" }, m.model || t("models.cliDefault")),
+      h("button", { class: "chip btnish", type: "button", title: t("models.toAccount"), onclick: () => go("accounts", { focus: m.credential }) }, icon("user"), m.label),
+      h("span", { class: "grow" }),
+      st, h("span", { class: "price" }, priceText(m.price))));
+  });
+  if (!c.members.length) rows.append(empty("alert", "", t("models.noneFor", { cap: capName(cap) }), btn(t("models.add"), () => add(cap), { size: "sm", kind: "primary", icon: "plus" }), true));
+  const card = h("div", { class: "card", id: "cap-" + cap });
+  const open = S.openOrder.has(cap);
+  const toggle = h("button", { class: "disclosure" + (open ? " open" : ""), type: "button" }, icon("chevron"), t("order.toggle"));
+  const holder = h("div");
+  const draw = () => {
+    holder.textContent = "";
+    if (S.openOrder.has(cap)) holder.append(orderEditor(c, { onChanged: refresh, onAdd: () => add(cap) }));
+    toggle.classList.toggle("open", S.openOrder.has(cap));
+  };
+  toggle.addEventListener("click", () => { if (S.openOrder.has(cap)) S.openOrder.delete(cap); else S.openOrder.add(cap); draw(); });
+  const plan = c.group && c.plans.length > 1 ? h("span", { class: "chip" }, t("order.plan"), ": ", c.group.title || c.group.id) : null;
+  card.append(
+    h("div", { class: "card-head" }, h("span", { class: "capicon" }, icon(CAP_ICON[cap])),
+      h("div", { class: "grow" }, h("h2", {}, capName(cap)), h("div", { class: "muted small" }, t("capd." + cap))),
+      plan, h("span", { class: "muted small" }, c.members.length ? t("models.count", { n: c.members.length }) : ""),
+      c.group ? h("span", { class: "chip" }, t("mode." + c.group.mode)) : null),
+    h("div", { class: "card-body" }, rows),
+    h("div", { class: "card-foot" }, toggle, h("span", { class: "grow" }), btn(t("models.addFor"), () => add(cap), { kind: "ghost", size: "sm", icon: "plus" })),
+    holder);
+  draw();
+  return card;
+}
+
+export function stateBadge(a) {
+  const s = a.state;
+  if (s === "ok") return badge("ok", t("state.ok"));
+  if (s === "disabled") return badge("", t("state.disabled"));
+  if (s === "quota_exhausted") return badge("warn", a.until ? t("state.quotaUntil", { t: when(a.until) }) : t("state.quota_exhausted"));
+  if (s === "cooling") return badge("warn", t("state.cooling"));
+  if (["node_pending", "login_expired", "untested", "unknown"].includes(s)) return badge("warn", t("state." + s));
+  return badge("err", t("state." + s) || s);
+}
+
+// ---------- page: accounts ----------
+async function renderAccounts(page) {
+  const [data, clis] = await Promise.all([panel("accounts.list"), panel("clis.list"), loadVendors(true), loadStatus()]);
+  const nodes = platform() ? (await guard(() => panel("egress.nodes"))) || [] : [];
+  page.textContent = "";
+  page.append(pageHead(t("acct.title"), t("acct.sub"), [btn(t("models.add"), () => openWizard({ onFinish: refresh }), { kind: "primary", icon: "plus" })]));
+  page.append(cliSection(clis, data.accounts));
+  page.append(h("div", { class: "spacer" }));
+  if (!data.accounts.length) {
+    page.append(empty("user", t("acct.emptyTitle"), t("acct.emptyText"), [btn(t("models.add"), () => openWizard({ onFinish: refresh }), { kind: "primary", icon: "plus" })]));
+    return;
+  }
+  const byVendor = new Map();
+  for (const a of data.accounts) {
+    if (!byVendor.has(a.vendor)) byVendor.set(a.vendor, []);
+    byVendor.get(a.vendor).push(a);
+  }
+  const list = h("div", { class: "stack" });
+  for (const [vid, accts] of byVendor) {
+    const v = (S.vendors || []).find((x) => x.id === vid) || { id: vid, ...(data.vendors[vid] || { title: vid }) };
+    const box = h("div", { class: "vendor" });
+    box.append(h("div", { class: "vhead" }, vendorMark(vid, vendorTitle(v)), h("h2", {}, vendorTitle(v)), h("span", { class: "muted small" }, t("vgroup." + (v.group || "other"))),
+      accts.length > 1 ? h("span", { class: "muted small" }, "· " + t("acct.inOrder")) : null));
+    const holder = h("div", { class: "stack tight" });
+    sortable(holder, accts, (a, i, ctl) => accountCard(a, v, i, ctl, nodes), async (ordered) => {
+      await guard(() => panel("accounts.reorder", { ids: ordered.map((a) => a.id) }));
+      notify(t("acct.reordered"));
+    });
+    box.append(holder);
+    list.append(box);
+  }
+  page.append(list);
+  // balances the vendor reports (DeepSeek, OpenRouter, SiliconFlow): read when missing or
+  // older than 10 minutes, in the background
+  for (const a of data.accounts) {
+    const b = (a.usage || {}).balance;
+    if (!a.balance_supported || a.enabled === false || a.state !== "ok" || (b && Date.now() / 1000 - (b.read_at || 0) < 600)) continue;
+    panel("credentials.balance", { id: a.id }).then((r) => {
+      const el = document.querySelector(`#acct-${CSS.escape(a.id)} .bal`);
+      if (r && el) el.textContent = balanceText(r);
+    }).catch(() => {});
+  }
+  if (S.focus) {
+    const el = document.getElementById("acct-" + S.focus);
+    if (el) setTimeout(() => flash(el), 50);
+  }
+}
+
+function cliSection(clis, accounts) {
+  const box = h("div", { class: "stack tight" });
+  const shown = clis.filter((c) => c.headless);
+  if (!shown.length) return box;
+  box.append(h("div", { class: "row" }, h("h2", {}, t("cli.section")), help(t("cli.sectionHelp"))));
+  const grid = h("div", { class: "clis" });
+  let polling = false;
+  for (const c of shown) {
+    const vendor = (S.vendors || []).find((v) => v.cli && v.cli.name === c.name);
+    const added = accounts.filter((a) => a.cli === c.name).length;
+    const best = c.selected;
+    const ok = best && best.meets_minimum;
+    const inst = c.install || {};
+    const card = h("div", { class: "cli" });
+    card.append(h("div", { class: "row" }, icon("terminal"), h("b", { class: "grow" }, c.title),
+      inst.state === "running" ? badge("info", t("cli.installingShort"))
+        : ok ? badge("ok", t("cli.installed", { v: best.version || "?" }))
+          : c.outdated ? badge("warn", t("cli.tooOld", { v: (best && best.version) || "?" })) : badge("", t("cli.missing"))));
+    if (inst.state === "running") {
+      polling = true;
+      const total = inst.total || 0, done = inst.downloaded || 0;
+      const pct = total ? Math.min(100, Math.round((done / total) * 100)) : 0;
+      card.append(h("div", { class: "bar" + (total ? "" : " indet") }, h("div", { style: `width:${pct}%` })),
+        h("div", { class: "row small muted" }, h("span", { class: "grow" },
+          inst.phase === "verify" ? t("cli.verifying") : inst.phase === "extract" ? t("cli.extracting")
+            : t("cli.downloading", { host: inst.host || "", mb: (done / 1048576).toFixed(1), total: total ? (total / 1048576).toFixed(1) + " MB" : t("cli.unknownSize") })),
+        btn(t("common.cancel"), async () => { await guard(() => panel("clis.install_cancel", { name: c.name })); }, { size: "sm", kind: "ghost" })));
+    } else if (inst.state === "failed") {
+      card.append(h("div", { class: "note err small" }, t("cli.failed", { e: inst.error || "" })));
+    } else if (inst.state === "cancelled") {
+      card.append(h("div", { class: "muted small" }, t("cli.cancelled")));
     }
-    card.append(h("p", { class: "foot muted" }, t("caps.today", { calls: c.today.calls, usd: usd(c.today.usd) })));
+    if (ok) card.append(h("div", { class: "muted small" }, added ? t("cli.addedN", { n: added }) : t("cli.notAdded")));
+    else if (!c.missing && c.outdated) card.append(h("div", { class: "muted small" }, t("cli.needVersion", { v: c.min_version })));
+    else card.append(h("div", { class: "muted small" }, t("cli.missingHint")));
+    const actions = h("div", { class: "row wrap" });
+    if (ok && vendor) actions.append(btn(added ? t("cli.addAnother") : t("cli.addAsAccount"), () => openWizard({ vendor: vendor.id, onFinish: refresh }), { kind: added ? "" : "primary", size: "sm", icon: "plus" }));
+    if (!ok && c.can_install_private && inst.state !== "running") {
+      actions.append(btn(inst.state === "failed" ? t("cli.retry") : t("cli.install", { v: c.private_version }), async () => {
+        await guard(() => panel("clis.install", { name: c.name }));
+        refresh();
+      }, { kind: "primary", size: "sm" }));
+    }
+    if (!ok && c.market_plugin) actions.append(h("span", { class: "muted small" }, t("cli.marketHint", { p: c.market_plugin })));
+    if (actions.childNodes.length) card.append(actions);
     grid.append(card);
   }
-  main.append(grid);
-}
-
-// ---------- page 2: vendors & credentials ----------
-async function renderCreds(main) {
-  const [creds, presets, status, clis] = await Promise.all([panel("credentials.list"), panel("presets"), panel("status"), panel("clis.list")]);
-  S.status = status;
-  S.clis = clis;
-  S.creds = creds;
-  main.textContent = "";
-  main.append(h("div", { class: "toolbar" }, h("h2", {}, t("nav.creds")), h("button", { class: "primary", onclick: () => pickPreset(presets) }, t("creds.addVendor"))));
-  if (!creds.length) main.append(h("p", { class: "muted" }, t("creds.empty")));
-  else main.append(credList(creds));
-  main.append(h("h3", {}, t("cli.section")), cliSection(clis));
-}
-
-function cliSection(clis) {
-  const box = h("div", { class: "cards" });
-  for (const c of clis) {
-    const card = h("div", { class: "card" }, h("h3", {}, c.title, h("span", { class: "muted small" }, " · " + t("cli.minVersion", { v: c.min_version }))));
-    if (!c.installs.length) card.append(h("p", { class: "muted" }, t("cli.none")));
-    for (const i of c.installs) {
-      const sel = c.selected && c.selected.path === i.path;
-      card.append(h("div", { class: "small" + (i.meets_minimum ? "" : " err") }, h("code", {}, i.path), ` · ${i.version || "?"} · ${t("cli.src." + i.source)}${i.plugin ? " (" + i.plugin + ")" : ""}`,
-        sel ? h("span", { class: "tag" }, t("cli.selected")) : null));
-    }
-    if (c.outdated) card.append(h("p", { class: "small err" }, t("cli.outdated", { v: c.min_version })));
-    if (!c.headless) card.append(h("p", { class: "muted small" }, t("cli.noHeadless")));
-    if ((c.missing || c.outdated) && c.market_plugin) card.append(h("p", { class: "muted small" }, t("cli.marketHint", { p: c.market_plugin })));
-    const inst = c.install || {};
-    if (inst.state === "running") card.append(h("p", { class: "muted small" }, t("cli.installing")));
-    else if (inst.state === "failed") card.append(h("p", { class: "small err" }, t("cli.installFailed", { e: inst.error })));
-    if (c.can_install_private && (c.missing || c.outdated) && inst.state !== "running") {
-      card.append(h("button", { onclick: async () => {
-        await guard(() => panel("clis.install", { name: c.name }));
-        const tick = setInterval(async () => {
-          const all = await guard(() => panel("clis.list"));
-          const me = all && all.find((x) => x.name === c.name);
-          if (!me || !me.install || me.install.state !== "running") { clearInterval(tick); if (S.page === "creds") go("creds"); }
-        }, 2000);
-        go("creds");
-      } }, t("cli.installPrivate", { v: c.private_version })));
-    }
-    box.append(card);
+  box.append(grid);
+  if (polling) {
+    // install progress: re-read every 1.5 s while the page is visible
+    S.timer = setInterval(async () => {
+      if (!visible() || S.page !== "accounts") return;
+      const fresh = await guard(() => panel("clis.list"));
+      if (!fresh) return;
+      if (!fresh.some((c) => c.install && c.install.state === "running")) { clearInterval(S.timer); refresh(); return; }
+      const acc = await guard(() => panel("accounts.list"));
+      box.replaceWith(cliSection(fresh, acc ? acc.accounts : accounts));
+    }, 1500);
+    S.onVisible = refresh;
   }
   return box;
 }
 
-function credList(creds) {
-  const list = h("div", { class: "list" });
-  for (const c of creds) {
-    const eg = c.egress || {};
-    const egText = eg.mode === "node" ? eg.node : eg.mode === "proxy" ? eg.url : t("creds.egress.env");
-    list.append(h("div", { class: "row" },
-      h("div", { class: "grow" }, h("b", {}, c.label || c.id), h("span", { class: "muted" }, ` ${c.id} · ${c.adapter} · ${t("kind." + c.kind)}${c.mode ? " · " + t("mode." + c.mode) : ""}`),
-        c.token_visible ? h("span", { class: "tag warn" }, t("vis." + c.token_visible)) : null,
-        c.secret && (c.secret.extra_hosts || []).length ? h("span", { class: "tag warn" }, t("hosts.extraApproved", { h: c.secret.extra_hosts.join(", ") })) : null,
-        c.oauth && c.oauth.relogin ? h("span", { class: "tag warn" }, t("sub.relogin")) : null,
-        h("div", { class: "muted small" }, `${t("creds.egress")}: ${egText} · ${t("creds.usage", { calls: c.usage.calls_24h, usd: usd(c.usage.usd_24h) })}`,
-          c.state_detail ? ` · ${c.state_detail}` : "")),
-      badge(c.state),
-      h("button", { onclick: () => editCred(c, null) }, t("common.edit")),
-      h("button", { class: "danger", onclick: async () => {
-        const remind = c.revoke_reminder ? "\n\n" + t("revoke.reminder") + (c.console_url ? "\n" + c.console_url : "") : "";
-        if (await confirm(t("common.delete"), t("common.confirmDelete", { name: c.label || c.id }) + remind, t("common.delete"), true)) {
-          await guard(() => panel("credentials.delete", { id: c.id }));
-          if (c.revoke_reminder && c.console_url && await confirm(t("revoke.open"), t("revoke.reminder") + "\n" + c.console_url, t("revoke.open"))) openUrl(c.console_url);
-          go("creds");
-        }
-      } }, t("common.delete"))));
+function egressText(a, nodes) {
+  const eg = a.egress || {};
+  if (eg.mode === "node") {
+    const n = nodes.find((x) => x.id === eg.node);
+    return n ? `${n.name}${n.region ? " · " + n.region : ""}` : eg.node;
   }
-  return list;
+  if (eg.mode === "proxy") return eg.url || t("acct.proxy");
+  return t("acct.egressEnv");
 }
 
-function pickPreset(presets) {
-  const body = h("div", { class: "presets" }, presets.map((p) => h("button", { class: "preset", onclick: () => { back.remove(); editCred(null, p); } },
-    h("b", {}, p.title), h("small", { class: "muted" }, `${p.adapter} · ${t("kind." + p.kind)}`))));
-  const back = modal(t("creds.addVendor"), body, (close) => [h("button", { onclick: close }, t("common.cancel"))]);
+function accountState(a) {
+  const test = S.tests[a.id];
+  if (a.state === "ok" && test && test.ok === false) return { state: test.state };
+  if (a.state === "ok" && a.oauth && a.oauth.relogin) return { state: "login_expired" };
+  return { state: a.state, until: a.state_until, detail: a.state_detail };
 }
 
-async function editCred(existing, preset) {
-  const platform = (S.status && S.status.transport && S.status.transport.name) === "platform";
-  const nodes = platform ? (await guard(() => panel("egress.nodes"))) || [] : [];
-  const c = existing ? JSON.parse(JSON.stringify(existing)) : {
-    id: `${preset.id}-${Math.random().toString(36).slice(2, 6)}`, label: preset.title, adapter: preset.adapter, kind: preset.kind,
-    base_url: preset.base_url && preset.base_url !== "https://" ? preset.base_url : "", extra: preset.extra || {}, egress: { mode: "env" }, caps: {}, enabled: true,
-  };
-  const idIn = h("input", { value: c.id, disabled: existing ? true : null });
-  const labelIn = h("input", { value: c.label || "" });
-  const kindSel = select(["api_key", "api_key_base_url", "subscription", "local"].map((k) => [k, t("kind." + k)]), c.kind, () => sync());
-  const urlIn = h("input", { value: c.base_url || "", placeholder: preset && preset.base_url === "https://" ? "https://" : "" });
-  const dailyIn = h("input", { type: "number", step: "0.01", value: (c.caps || {}).daily_usd ?? "" });
-  const monthlyIn = h("input", { type: "number", step: "0.01", value: (c.caps || {}).monthly_usd ?? "" });
-  const enabledIn = h("input", { type: "checkbox", checked: c.enabled !== false });
-  const eg = c.egress || { mode: "env" };
-  const egressIn = platform
-    ? select([["", t("creds.egress.env")], ...nodes.map((n) => [n.id, `${n.name}${n.region ? " · " + n.region : ""}${n.online ? "" : " (offline)"}`])], eg.mode === "node" ? eg.node : "")
-    : h("input", { value: eg.mode === "proxy" ? (existing ? "" : eg.url) : "", placeholder: eg.mode === "proxy" ? eg.url : "http://127.0.0.1:7890" });
-  const cliInfo = (S.clis || []).find((x) => x.adapter === c.adapter);
-  const modes = cliInfo ? [...cliInfo.modes, ...(c.mode === "release" ? ["release"] : [])] : [];
-  const modeSel = select(modes.map((m) => [m, t("mode." + m)]), c.mode || (cliInfo && cliInfo.default_mode), () => sync());
-  const upstreamOpts = (S.creds || []).filter((x) => x.kind !== "subscription" && ["openai", "anthropic"].includes(x.adapter));
-  const upstreamSel = select([["", "—"], ...upstreamOpts.map((x) => [x.id, `${x.label || x.id} (${x.adapter})`])], (c.extra || {}).upstream || "");
-  const modeField = field(t("sub.mode"), modeSel, cliInfo && cliInfo.terms_note ? t("sub.terms") : null);
-  const upstreamField = field(t("sub.upstream"), upstreamSel);
-  const urlField = field(t("creds.baseUrl"), urlIn);
-  const sync = () => {
-    urlField.style.display = ["api_key_base_url", "local"].includes(kindSel.value) || urlIn.value ? "" : "none";
-    modeField.style.display = cliInfo && kindSel.value === "subscription" ? "" : "none";
-    upstreamField.style.display = cliInfo && kindSel.value === "subscription" && modeSel.value === "inject" ? "" : "none";
-  };
-  const secretBox = h("div", { class: "secret" });
-  const body = h("div", { class: "form" },
-    field(t("creds.adapter"), h("input", { value: c.adapter, disabled: true })),
-    field(t("creds.id"), idIn), field(t("creds.label"), labelIn), field(t("creds.kind"), kindSel), modeField, upstreamField, urlField,
-    field(platform ? t("creds.egress") : t("creds.proxy"), egressIn),
-    h("div", { class: "inline" }, h("span", { class: "lbl" }, t("creds.caps")), field(t("creds.daily"), dailyIn), field(t("creds.monthly"), monthlyIn)),
-    h("label", { class: "check" }, enabledIn, t("creds.enabled")),
-    secretBox);
-  sync();
-  const collect = () => {
-    const out = { id: idIn.value.trim(), label: labelIn.value.trim(), adapter: c.adapter, kind: kindSel.value, base_url: urlIn.value.trim(), enabled: enabledIn.checked,
-      extra: { ...(c.extra || {}) }, caps: {} };
-    if (cliInfo && kindSel.value === "subscription") {
-      out.mode = modeSel.value;
-      if (modeSel.value === "inject" && upstreamSel.value) out.extra.upstream = upstreamSel.value; else delete out.extra.upstream;
-    }
-    if (dailyIn.value !== "") out.caps.daily_usd = Number(dailyIn.value);
-    if (monthlyIn.value !== "") out.caps.monthly_usd = Number(monthlyIn.value);
-    if (platform) out.egress = egressIn.value ? { mode: "node", node: egressIn.value } : { mode: "env" };
-    else if (egressIn.value.trim()) out.egress = { mode: "proxy", url: egressIn.value.trim() };
-    else if (!(existing && eg.mode === "proxy")) out.egress = { mode: "env" };
-    return out;
-  };
-  const back = modal(existing ? (c.label || c.id) : preset.title, body, (close) => [
-    h("button", { onclick: close }, t("common.close")),
-    h("button", { class: "primary", onclick: async () => {
-      const res = await guard(() => panel("credentials.put", { credential: collect() }));
-      if (res) { notify(t("common.saved")); renderSecret(secretBox, res.credential, platform); }
-    } }, t("common.save")),
-  ]);
-  if (existing) renderSecret(secretBox, existing, platform);
-  const obs = new MutationObserver(() => { if (!back.isConnected) { obs.disconnect(); go("creds"); } });
-  obs.observe(document.body, { childList: true });
-}
-
-function renderSecret(box, cred, platform) {
-  box.textContent = "";
-  if (cred.kind === "subscription" && (S.clis || []).some((x) => x.adapter === cred.adapter)) { renderSubscription(box, cred, platform); return; }
-  const needs = cred.kind !== "local" && !((cred.extra || {}).static_key);
-  if (!needs) { box.append(h("p", { class: "muted" }, t("creds.secret.notNeeded"))); return; }
-  const set = cred.secret_set || (cred.secret && cred.secret.set);
-  box.append(h("div", { class: "lbl" }, `${t("creds.secret")}: ${set ? t("creds.secret.set") + (cred.secret && cred.secret.masked ? " " + cred.secret.masked : "") : t("creds.secret.unset")}`));
-  if (platform) {
-    const note = h("p", { class: "small" });
-    box.append(note);
-    panel("credentials.secret_spec", { id: cred.id }).then((spec) => {
-      const out = (spec.outside_ceiling || []).join(", ");
-      if (!out) return;
-      note.className = spec.allowed ? "small muted" : "small err";
-      note.textContent = t(spec.allowed ? "hosts.outsideApprove" : "hosts.outsideBlocked", { h: out });
-      if (!spec.allowed) for (const b of box.querySelectorAll("button")) b.disabled = true;
-    }).catch(() => {});
-    box.append(h("button", { onclick: async () => {
-      const spec = await guard(() => panel("credentials.secret_spec", { id: cred.id }));
-      if (!spec) return;
-      if (!spec.allowed) { notify(t("hosts.outsideBlocked", { h: spec.outside_ceiling.join(", ") }), "error"); return; }
-      try {
-        const r = await request("ui/requestSecret", { id: spec.id, label: spec.label, hosts: spec.hosts, inject: spec.inject });
-        await panel("credentials.secret_registered", { id: cred.id, handle: r.handle });
-        notify(t("common.saved"));
-        renderSecret(box, { ...cred, secret_set: true }, platform);
-      } catch (e) {
-        if (e.code === -32601) { // older host without the page method: ask from the server side
-          const r = await guard(() => panel("credentials.request_secret", { id: cred.id }));
-          if (r && r.ok) renderSecret(box, { ...cred, secret_set: true }, platform);
-        } else if (!(e.data && e.data.code === "user_cancelled")) notify(e.message, "error");
+function accountCard(a, vendor, index, ctl, nodes) {
+  const card = h("div", { class: "acct" + (a.enabled === false ? " off" : ""), id: "acct-" + a.id });
+  const way = a.kind === "subscription" ? t("way.subShort") : a.kind === "local" ? t("way.localShort") : t("way.keyShort");
+  const nameEl = h("b", {}, a.label || a.id);
+  const rename = h("button", { class: "btn ghost icon", type: "button", title: t("acct.rename"), onclick: async () => {
+    const input = h("input", { value: a.label || "", style: "width:220px" });
+    const done = async (save) => {
+      if (save && input.value.trim() && input.value.trim() !== a.label) {
+        const r = await guard(() => panel("credentials.put", { credential: { id: a.id, label: input.value.trim() } }));
+        if (r) { a.label = input.value.trim(); notify(t("common.saved")); }
       }
-    } }, t("creds.secret.platformBtn")));
-  } else {
-    const input = h("input", { type: "password", autocomplete: "off" });
-    box.append(input, h("button", { onclick: async () => {
-      const v = input.value;
-      input.value = "";
-      if (!v) return;
-      const replaced = !!(cred.secret_set || (cred.secret && cred.secret.set));
-      const r = await guard(() => panel("credentials.set_secret", { id: cred.id, value: v }));
-      if (r && r.ok) {
-        notify(t("common.saved"));
-        renderSecret(box, { ...cred, secret_set: true }, platform);
-        if (replaced && cred.revoke_reminder) {
-          box.append(h("p", { class: "small err" }, t("revoke.reminder"),
-            cred.console_url ? h("button", { class: "small", onclick: () => openUrl(cred.console_url) }, t("revoke.open")) : null));
-        }
-      }
-    } }, t("creds.secret.localBtn")), h("small", { class: "muted" }, t("creds.secret.localHint")));
+      nameEl.textContent = a.label || a.id;
+      input.replaceWith(nameEl);
+    };
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") done(true); if (e.key === "Escape") done(false); });
+    input.addEventListener("blur", () => done(true));
+    nameEl.replaceWith(input);
+    input.focus(); input.select();
+  } }, icon("edit"));
+  const st = accountState(a);
+  const models = h("div", { class: "chips" }, (a.models_enabled || []).length
+    ? a.models_enabled.map((m) => h("button", { class: "chip btnish", type: "button", title: t("acct.toModels"), onclick: () => { S.openOrder.add(m.capability); go("models").then(() => { const el = document.getElementById("cap-" + m.capability); if (el) flash(el); }); } },
+      capName(m.capability), " · ", m.model || t("models.cliDefault")))
+    : h("span", { class: "muted small" }, t("acct.noModels")));
+  const meta = h("div", { class: "meta" },
+    h("span", {}, t("acct.egress"), ": ", h("b", {}, egressText(a, nodes))),
+    h("span", {}, t("acct.spendToday"), ": ", h("b", {}, "$" + usd(a.spend_today_usd)), " · ", t("acct.spend30"), ": ", h("b", {}, "$" + usd(a.spend_30d_usd))));
+  if (a.balance_supported) {
+    const bal = (a.usage || {}).balance;
+    const balEl = h("span", {}, t("acct.balance"), ": ", h("b", { class: "bal" }, balanceText(bal)), " ");
+    balEl.append(h("button", { class: "linkish small", type: "button", onclick: async () => {
+      const r = await guard(() => panel("credentials.balance", { id: a.id }));
+      if (r) { a.usage = { ...(a.usage || {}), balance: r }; balEl.querySelector("b").textContent = balanceText(r); }
+    } }, t("common.refresh")));
+    meta.append(balEl);
   }
+  const sw = a.last_switch ? h("div", { class: "switchlog" }, icon("swap"), switchText(a)) : null;
+  const test = S.tests[a.id];
+  const testEl = test ? h("div", { class: "small " + (test.ok ? "ok" : test.ok === false ? "err" : "muted") }, testText(test)) : null;
+  const actions = h("div", { class: "actions" },
+    switchEl(a.enabled !== false, async (on, input) => {
+      const r = await guard(() => panel("credentials.put", { credential: { id: a.id, enabled: on } }));
+      if (!r) { input.checked = !on; return; }
+      refresh();
+    }, t("acct.enabled")),
+    btn(t("acct.test"), async () => {
+      const r = await guard(() => panel("accounts.test", { id: a.id }));
+      if (r) { S.tests[a.id] = r; refresh(); }
+    }, { size: "sm", icon: "plug" }),
+    btn(t("acct.manageModels"), () => openWizard({ account: a, onFinish: refresh }), { size: "sm", icon: "layers" }),
+    btn(a.kind === "subscription" ? t("acct.relogin") : a.kind === "local" ? t("acct.address") : t("acct.rekey"), () => openConnect(a, { onFinish: refresh }), { size: "sm", icon: a.kind === "subscription" ? "user" : "key" }),
+    platform() ? egressPicker(a, nodes) : null,
+    h("span", { class: "grow" }),
+    btn(t("common.delete"), () => deleteAccount(a), { size: "sm", kind: "ghost danger", icon: "trash" }));
+  card.append(
+    h("div", { class: "row", style: "align-items:flex-start;gap:4px;flex-direction:column" }, ctl.handle,
+      ctl.up ? h("button", { class: "btn ghost icon", type: "button", title: t("common.up"), onclick: ctl.up }, icon("arrowUp")) : null,
+      ctl.down ? h("button", { class: "btn ghost icon", type: "button", title: t("common.down"), onclick: ctl.down }, icon("arrowDown")) : null),
+    h("div", { class: "main" },
+      h("div", { class: "title" }, nameEl, rename, h("span", { class: "chip" }, way), index === 0 ? h("span", { class: "rank" }, t("acct.first")) : h("span", { class: "rank backup" }, t("acct.nth", { n: index + 1 })),
+        stateBadge(st)),
+      a.state_detail && a.state !== "ok" ? h("div", { class: "muted small" }, a.state_detail) : null,
+      models, meta, sw, testEl, actions));
+  return card;
 }
 
-function openUrl(url) {
+function balanceText(b) {
+  if (!b) return t("acct.balanceUnknown");
+  if (b.unlimited) return t("acct.balanceUsed", { v: Number(b.used || 0).toFixed(2), c: b.currency || "" });
+  if (b.amount === undefined && b.usd !== undefined) return "$" + Number(b.usd).toFixed(2);
+  const sym = b.currency === "USD" ? "$" : b.currency === "CNY" ? "¥" : "";
+  return `${sym}${Number(b.amount || 0).toFixed(2)}${sym ? "" : " " + (b.currency || "")}`;
+}
+function switchText(a) {
+  const s = a.last_switch;
+  const kind = t("fo." + s.kind);
+  if (s.from === a.id) return t("acct.switchedAway", { t: when(s.at), why: kind, to: s.to_label || s.to });
+  return t("acct.switchedHere", { t: when(s.at), why: kind, from: s.from_label || s.from });
+}
+export function testText(r) {
+  if (r.ok) return "✓ " + t("test.ok");
+  return (r.ok === false ? "✕ " : "• ") + t("state." + r.state) + (r.message ? " — " + r.message : "");
+}
+
+function egressPicker(a, nodes) {
+  const eg = a.egress || {};
+  const s = select([["", t("acct.egressEnv")], ...nodes.map((n) => [n.id, `${n.name}${n.region ? " · " + n.region : ""}${n.online ? "" : " (" + t("acct.offline") + ")"}`])],
+    eg.mode === "node" ? eg.node : "", async (v) => {
+      const r = await guard(() => panel("credentials.put", { credential: { id: a.id, egress: v ? { mode: "node", node: v } : { mode: "env" } } }));
+      if (r) { notify(t("common.saved")); refresh(); }
+    });
+  s.title = t("acct.egress");
+  s.style.maxWidth = "200px";
+  return s;
+}
+
+async function deleteAccount(a) {
+  const routes = await guard(() => panel("models.view"));
+  const lose = [];
+  for (const c of (routes && routes.capabilities) || []) {
+    const mine = c.members.filter((m) => m.credential === a.id);
+    if (mine.length && mine.length === c.members.length) lose.push(capName(c.capability));
+  }
+  const uses = [...new Set((a.models_enabled || []).map((m) => capName(m.capability)))];
+  let msg = t("common.confirmDelete", { name: a.label || a.id });
+  if (uses.length) msg += "\n\n" + t("acct.deleteUses", { caps: uses.join("、") });
+  if (lose.length) msg += "\n" + t("acct.deleteLoses", { caps: lose.join("、") });
+  if (a.revoke_reminder) msg += "\n\n" + t("revoke.reminder");
+  if (!(await confirm(t("common.delete"), msg, t("common.delete"), true))) return;
+  // the account's models leave every capability with it (panel accounts.delete)
+  const r = await guard(() => panel("accounts.delete", { id: a.id }));
+  if (!r) return;
+  if (a.revoke_reminder && r.console_url && await confirm(t("revoke.open"), t("revoke.reminder") + "\n" + r.console_url, t("revoke.open"))) openUrl(r.console_url);
+  refresh();
+}
+
+export function openUrl(url) {
   // only URLs the plugin server checked and rebuilt reach here (sign-in hosts, https:443)
   try { if (new URL(url).protocol !== "https:") return; } catch (_e) { return; }
   request("ui/openUrl", { url }).catch(() => copy(url).then(() => notify(t("common.copied"))));
 }
 
-function renderSubscription(box, cred, platform) {
-  box.textContent = "";
-  const mode = cred.mode;
-  if (cred.token_visible) box.append(h("p", { class: "small" }, h("span", { class: "tag warn" }, t("vis." + cred.token_visible))));
-  if (mode === "official_client") {
-    const out = h("pre", { class: "text small" });
-    const links = h("div", { class: "inline" });
-    const input = h("input", { placeholder: t("sub.loginInput") });
-    let session = null, tick = null;
-    const envBrowser = !!(S.status && S.status.env_browser);
-    const draw = (v) => {
-      out.textContent = (v.lines || []).join("\n");
-      links.textContent = "";
-      if (v.warning) links.append(h("p", { class: "small err" }, v.warning));
-      const opened = new Set((v.opened || []).filter((o) => o.opened).map((o) => o.url));
-      for (const o of v.opened || []) if (o.error) links.append(h("p", { class: "small err" }, t("sub.refused", { e: o.error })));
-      for (const u of v.urls || []) {
-        let host = "";
-        try { host = new URL(u).host; } catch (_e) { continue; }
-        if (opened.has(u)) { links.append(h("span", { class: "tag" }, t("sub.openedEnv", { h: host }))); continue; }
-        links.append(envBrowser
-          ? h("button", { class: "small", onclick: () => guard(() => panel("cli.login_open", { id: cred.id, url: u, session: v.session })) }, `${t("sub.openEnv")} ${host}`)
-          : h("button", { class: "small", onclick: () => openUrl(u) }, `${t("sub.open")} ${host}`));
-      }
-      for (const c of v.codes || []) links.append(h("span", { class: "tag" }, c));
-      if (v.done) clearInterval(tick);
-    };
-    box.append(h("div", { class: "inline" },
-      h("button", { class: "primary", onclick: async () => {
-        const v = await guard(() => panel("cli.login_start", { id: cred.id }));
-        if (!v) return;
-        session = v.session; draw(v);
-        clearInterval(tick);
-        tick = setInterval(async () => { const p = await guard(() => panel("cli.login_poll", { session })); if (p) draw(p); else clearInterval(tick); }, 1500);
-      } }, t("sub.login")),
-      h("button", { onclick: async () => {
-        const st = await guard(() => panel("cli.login_status", { id: cred.id }));
-        if (st) notify(st.known ? (st.logged_in ? t("sub.loggedIn") : t("sub.notLoggedIn")) + (st.output ? " — " + st.output.slice(0, 200) : "") : "?");
-      } }, t("sub.loginStatus"))),
-      links, out,
-      h("div", { class: "inline" }, input, h("button", { onclick: async () => {
-        if (!session || !input.value) return;
-        const v = await guard(() => panel("cli.login_input", { session, text: input.value }));
-        input.value = "";
-        if (v) draw(v);
-      } }, t("sub.send"))));
-    return;
-  }
-  if (mode === "inject" && (cred.extra || {}).upstream) { box.append(h("p", { class: "muted" }, t("creds.secret.notNeeded"))); return; }
-  if (mode === "inject") {
-    const st = h("p", { class: "muted small" }, cred.secret_set ? t("sub.oauthDone") : "");
-    box.append(h("button", { class: "primary", onclick: async () => {
-      const r = await guard(() => panel("credentials.oauth_start", { id: cred.id }));
-      if (!r) return;
-      if (r.authorize_url) openUrl(r.authorize_url);
-      st.textContent = t("sub.oauthWaiting");
-      const tick = setInterval(async () => {
-        const s = await guard(() => panel("credentials.oauth_status", { flow: r.flow }));
-        if (!s) return;
-        const marks = [];
-        if (s.inline) marks.push(t("sub.inlineRecipe"));
-        if ((s.outside_ceiling || []).length) marks.push(t("sub.outsideHosts", { h: s.outside_ceiling.join(", ") }));
-        if (s.state === "waiting") { st.textContent = [t("sub.oauthWaiting"), ...marks].join(" · "); return; }
-        clearInterval(tick);
-        st.textContent = [s.state === "done" ? t("sub.oauthDone") : (s.error || s.state), ...marks].join(" · ");
-      }, 2000);
-    } }, t("sub.oauth")), st);
-    return;
-  }
-  // release mode: the token itself is entered like a secret
-  renderSecret(box, { ...cred, kind: "api_key" }, platform);
-}
-
-// ---------- page 3: routing groups ----------
-async function renderRoutes(main) {
-  const [routes, creds, adapters] = await Promise.all([panel("routes.list"), panel("credentials.list"), panel("adapters")]);
-  main.textContent = "";
-  main.append(h("div", { class: "toolbar" }, h("h2", {}, t("nav.routes")),
-    h("button", { class: "primary", onclick: () => editRoute(null, routes, creds, adapters) }, t("routes.add"))));
-  if (!routes.groups.length) { main.append(h("p", { class: "muted" }, t("routes.empty"))); return; }
-  const byCap = {};
-  for (const g of routes.groups) (byCap[g.capability] = byCap[g.capability] || []).push(g);
-  for (const cap of Object.keys(byCap)) {
-    main.append(h("h3", {}, capName(cap)));
-    for (const g of byCap[cap]) {
-      main.append(h("div", { class: "row" },
-        h("div", { class: "grow" }, h("b", {}, g.title || g.id), routes.defaults[cap] === g.id ? h("span", { class: "tag" }, t("routes.isDefault")) : null,
-          h("span", { class: "muted" }, ` · ${t("mode." + g.mode)}${g.tags.length ? " · " + g.tags.map((x) => t("pref." + x)).join("/") : ""}`),
-          h("div", { class: "muted small" }, g.members.map((m) => `${m.model || "—"} @ ${m.credential}`).join("  →  "))),
-        routes.defaults[cap] !== g.id ? h("button", { onclick: async () => { await guard(() => panel("routes.set_default", { id: g.id })); go("routes"); } }, t("common.default")) : null,
-        h("button", { onclick: () => editRoute(g, routes, creds, adapters) }, t("common.edit")),
-        h("button", { class: "danger", onclick: async () => {
-          if (await confirm(t("common.delete"), t("common.confirmDelete", { name: g.title || g.id }), t("common.delete"), true)) {
-            await guard(() => panel("routes.delete", { id: g.id })); go("routes");
-          }
-        } }, t("common.delete"))));
-    }
-  }
-}
-
-function editRoute(g, routes, creds, adapters) {
-  const capsOf = Object.fromEntries(adapters.map((a) => [a.id, a.capabilities]));
-  const grp = g ? JSON.parse(JSON.stringify(g)) : { id: "", title: "", capability: "3d.generate", mode: "order", members: [], tags: [], failover_on: ["quota", "error", "egress"], failover_after_submit: true };
-  const idIn = h("input", { value: grp.id, disabled: g ? true : null, placeholder: "props-3d" });
-  const titleIn = h("input", { value: grp.title });
-  const capSel = select(CAPS.map((c) => [c, capName(c)]), grp.capability, () => drawMembers());
-  const modeSel = select(routes.modes.map((m) => [m, t("mode." + m)]), grp.mode);
-  const tagBoxes = routes.preferences.map((p) => [p, h("input", { type: "checkbox", checked: grp.tags.includes(p) })]);
-  const foBoxes = ["quota", "error", "egress"].map((f) => [f, h("input", { type: "checkbox", checked: grp.failover_on.includes(f) })]);
-  const afterIn = h("input", { type: "checkbox", checked: grp.failover_after_submit !== false });
-  const writeIn = h("input", { type: "checkbox", checked: !!grp.allow_write });
-  const toolsIn = h("input", { type: "checkbox", checked: grp.vendor_tools !== false });
-  const mcpIn = h("input", { type: "checkbox", checked: !!grp.remote_mcp });
-  const defIn = h("input", { type: "checkbox", checked: routes.defaults[grp.capability] === grp.id && !!g });
-  const membersBox = h("div", { class: "members" });
-  const rows = [];
-  const addRow = (m) => {
-    const credSel = select([["", "—"], ...creds.map((c) => [c.id, `${c.label || c.id} (${c.adapter})`])], m.credential, () => loadModels());
-    const modelIn = h("input", { value: m.model || "", list: "" });
-    const dl = h("datalist", { id: "dl-" + Math.random().toString(36).slice(2) });
-    modelIn.setAttribute("list", dl.id);
-    const loadModels = async () => {
-      dl.textContent = "";
-      if (!credSel.value) return;
-      const models = (await guard(() => panel("credentials.models", { id: credSel.value }))) || [];
-      for (const x of models) dl.append(h("option", { value: x }));
-    };
-    const auxIn = h("input", { value: (m.aux_models || []).join(", "), placeholder: t("routes.aux"), title: t("routes.aux") });
-    const row = h("div", { class: "member" }, credSel, modelIn, dl, h("button", { onclick: () => { row.remove(); rows.splice(rows.indexOf(entry), 1); } }, "×"), auxIn);
-    const entry = { row, credSel, modelIn, auxIn, params: m.params || {} };
-    rows.push(entry);
-    membersBox.append(row);
-    loadModels();
+// ---------- page: spend ----------
+async function renderSpend(page) {
+  const [data, accts] = await Promise.all([panel("spend.get", { days: 30 }), panel("accounts.list"), loadVendors()]);
+  const acctName = Object.fromEntries(accts.accounts.map((a) => [a.id, a.label || a.id]));
+  const adapterName = (id) => {
+    const v = (S.vendors || []).filter((x) => x.adapter === id);
+    return v.length === 1 ? vendorTitle(v[0]) : id;
   };
-  const drawMembers = () => {
-    for (const r of rows) {
-      const c = creds.find((x) => x.id === r.credSel.value);
-      r.row.classList.toggle("warn", !!c && !(capsOf[c.adapter] || []).includes(capSel.value));
-    }
-  };
-  grp.members.forEach(addRow);
-  if (!grp.members.length) addRow({});
-  const body = h("div", { class: "form" },
-    field(t("routes.id"), idIn), field(t("routes.title"), titleIn), field(t("routes.capability"), capSel), field(t("routes.mode"), modeSel),
-    h("div", { class: "inline" }, h("span", { class: "lbl" }, t("routes.tags")), tagBoxes.map(([p, b]) => h("label", { class: "check" }, b, t("pref." + p)))),
-    h("div", { class: "inline" }, h("span", { class: "lbl" }, t("routes.failover")), foBoxes.map(([f, b]) => h("label", { class: "check" }, b, t("fo." + f)))),
-    h("label", { class: "check" }, afterIn, t("routes.afterSubmit")),
-    h("label", { class: "check" }, writeIn, t("routes.allowWrite")),
-    h("label", { class: "check" }, toolsIn, t("routes.vendorTools")),
-    h("label", { class: "check" }, mcpIn, t("routes.remoteMcp")),
-    h("div", { class: "lbl" }, t("routes.members")), membersBox, h("button", { onclick: () => addRow({}) }, t("routes.addMember")),
-    h("label", { class: "check" }, defIn, t("routes.makeDefault")));
-  modal(g ? (g.title || g.id) : t("routes.add"), body, (close) => [
-    h("button", { onclick: close }, t("common.cancel")),
-    h("button", { class: "primary", onclick: async () => {
-      const group = {
-        id: idIn.value.trim(), title: titleIn.value.trim(), capability: capSel.value, mode: modeSel.value,
-        tags: tagBoxes.filter(([, b]) => b.checked).map(([p]) => p), failover_on: foBoxes.filter(([, b]) => b.checked).map(([f]) => f),
-        failover_after_submit: afterIn.checked, allow_write: writeIn.checked, vendor_tools: toolsIn.checked, remote_mcp: mcpIn.checked,
-        members: rows.filter((r) => r.credSel.value).map((r) => ({ credential: r.credSel.value, model: r.modelIn.value.trim(), params: r.params,
-          aux_models: r.auxIn.value.split(",").map((x) => x.trim()).filter(Boolean) })),
-      };
-      const res = await guard(() => panel("routes.put", { group, default: defIn.checked }));
-      if (res) { close(); go("routes"); }
-    } }, t("common.save")),
-  ]);
-}
-
-// ---------- page 4: spend ----------
-async function renderSpend(main) {
-  const data = await panel("spend.get", { days: 30 });
-  main.textContent = "";
-  const g = data.guard;
-  const onBtn = h("button", { class: g.enabled ? "seg active" : "seg", onclick: () => { g.enabled = true; draw(); } }, t("spend.on"));
-  const offBtn = h("button", { class: !g.enabled ? "seg active" : "seg", onclick: () => { g.enabled = false; draw(); } }, t("spend.off"));
-  const draw = () => { onBtn.className = g.enabled ? "seg active" : "seg"; offBtn.className = !g.enabled ? "seg active" : "seg"; };
-  const callIn = h("input", { type: "number", step: "0.01", min: "0", value: g.per_call_usd });
-  const dayIn = h("input", { type: "number", step: "0.01", min: "0", value: g.per_day_usd });
+  page.textContent = "";
+  const g = data.guard, st = data.stats;
   let pageTz = "";
   try { pageTz = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (_e) { pageTz = ""; }
   if (!g.timezone_set && pageTz) {
     const r = await guard(() => panel("spend.set", { timezone: pageTz }));
     if (r) g.timezone = pageTz;
   }
-  const tzIn = h("input", { value: g.timezone || "Asia/Shanghai", placeholder: "Asia/Shanghai" });
-  main.append(h("h2", {}, t("nav.spend")),
-    h("div", { class: "card wide" }, h("div", { class: "inline" }, h("span", { class: "lbl" }, t("spend.guard")), h("div", { class: "segs" }, onBtn, offBtn)),
-      h("div", { class: "inline" }, field(t("spend.perCall"), callIn), field(t("spend.perDay"), dayIn), field(t("spend.timezone"), tzIn)),
-      h("p", { class: "muted small" }, t("spend.guardHint")),
-      h("button", { class: "primary", onclick: async () => {
-        const r = await guard(() => panel("spend.set", { enabled: g.enabled, per_call_usd: Number(callIn.value), per_day_usd: Number(dayIn.value), timezone: tzIn.value.trim() || "Asia/Shanghai" }));
-        if (r) notify(t("common.saved"));
-      } }, t("common.save"))),
-    h("p", {}, h("b", {}, `${t("spend.today")}: $${usd(data.stats.today_usd)}`), h("span", { class: "muted" }, ` · ${t("spend.timezone")} ${data.stats.timezone} · ${t("spend.pending")} $${usd(data.stats.pending_usd)}`)));
-  const table = (title, rows, label) => h("div", { class: "card wide" }, h("h3", {}, title), h("table", {},
-    h("tr", {}, h("th", {}, ""), h("th", {}, t("spend.calls")), h("th", {}, t("spend.usd"))),
-    Object.entries(rows).sort((a, b) => b[1].usd - a[1].usd).map(([k, v]) => h("tr", {}, h("td", {}, label(k)), h("td", {}, v.calls), h("td", {}, usd(v.usd))))));
-  main.append(table(t("spend.byCap"), data.stats.by_capability, capName), table(t("spend.byVendor"), data.stats.by_vendor, (x) => x));
-  if (data.stats.calls_without_price) main.append(h("p", { class: "muted small" }, t("spend.unpriced", { n: data.stats.calls_without_price })));
-  if (data.stats.ledger_bad) {
-    main.append(h("div", { class: "card wide" }, h("p", {}, t("spend.ledgerBad", { n: data.stats.ledger_bad })),
-      h("button", { onclick: async () => {
+  page.append(pageHead(t("nav.spend"), t("spend.sub")));
+  const total30 = Object.values(st.by_capability || {}).reduce((s, r) => s + (r.usd || 0), 0);
+  const calls30 = Object.values(st.by_capability || {}).reduce((s, r) => s + (r.calls || 0), 0);
+  page.append(h("div", { class: "tiles" },
+    tile(t("spend.today"), "$" + usd(st.today_usd)), tile(t("spend.d30"), "$" + usd(total30)), tile(t("spend.calls30"), String(calls30)),
+    tile(t("spend.pending"), "$" + usd(st.pending_usd))));
+  page.append(h("div", { class: "spacer" }));
+  // the reminder: each control saves at once
+  const save = async (patch) => {
+    const r = await guard(() => panel("spend.set", { enabled: g.enabled, per_call_usd: g.per_call_usd, per_day_usd: g.per_day_usd, timezone: g.timezone || "Asia/Shanghai", ...patch }));
+    if (r) { Object.assign(g, r); notify(t("common.saved")); }
+    return r;
+  };
+  const num = (key) => {
+    const input = h("input", { type: "number", step: "0.5", min: "0", value: g[key], style: "width:130px" });
+    input.addEventListener("change", async () => {
+      const v = Number(input.value);
+      if (!(v >= 0)) { input.value = g[key]; return; }
+      if (!(await save({ [key]: v }))) input.value = g[key];
+    });
+    return input;
+  };
+  const tzIn = h("input", { value: g.timezone || "Asia/Shanghai", style: "width:180px" });
+  tzIn.addEventListener("change", async () => { if (!(await save({ timezone: tzIn.value.trim() || "Asia/Shanghai" }))) tzIn.value = g.timezone; });
+  const limits = h("div", { class: "fields" }, field(t("spend.perCall"), num("per_call_usd")), field(t("spend.perDay"), num("per_day_usd")), field(t("spend.timezone"), tzIn));
+  const syncLimits = () => { limits.style.opacity = g.enabled ? "" : ".55"; };
+  page.append(h("div", { class: "card" },
+    h("div", { class: "card-head" }, h("div", { class: "grow" }, h("h2", {}, t("spend.guard")), h("div", { class: "muted small" }, t("spend.guardHint"))),
+      switchEl(!!g.enabled, async (on, input) => {
+        const r = await save({ enabled: on });
+        if (!r) input.checked = !on;
+        input.parentElement.lastChild.textContent = input.checked ? t("spend.on") : t("spend.off");
+        syncLimits();
+      }, g.enabled ? t("spend.on") : t("spend.off"))),
+    h("div", { class: "card-body" }, limits)));
+  syncLimits();
+  page.append(h("div", { class: "spacer" }));
+  if (!calls30) {
+    page.append(empty("wallet", t("spend.emptyTitle"), t("spend.emptyText"), [btn(t("spend.toModels"), () => go("models"), { icon: "layers" })]));
+  } else {
+    const table = (title, rows, label) => h("div", { class: "card" }, h("div", { class: "card-head" }, h("h2", {}, title)),
+      h("div", { class: "card-body" }, h("table", {},
+        h("tr", {}, h("th", {}, ""), h("th", { class: "num" }, t("spend.calls")), h("th", { class: "num" }, t("spend.usd"))),
+        Object.entries(rows).sort((a, b) => b[1].usd - a[1].usd).map(([k, v]) => h("tr", {}, h("td", {}, label(k)), h("td", { class: "num" }, v.calls), h("td", { class: "num" }, "$" + usd(v.usd)))))));
+    page.append(h("div", { class: "tables" }, table(t("spend.byCap"), st.by_capability, capName), table(t("spend.byVendor"), st.by_vendor, adapterName),
+      table(t("spend.byAccount"), st.by_credential || {}, (x) => acctName[x] || x)));
+  }
+  if (st.calls_without_price) page.append(h("p", { class: "muted small" }, t("spend.unpriced", { n: st.calls_without_price })));
+  if (st.ledger_bad) {
+    page.append(h("div", { class: "note warn row" }, h("span", { class: "grow" }, t("spend.ledgerBad", { n: st.ledger_bad })),
+      btn(t("spend.repair"), async () => {
         const r = await guard(() => panel("spend.repair_ledger", {}));
-        if (r) { notify(t("spend.repaired", { n: (r.events || 0) + (r.pending || 0) })); renderSpend(main); }
-      } }, t("spend.repair"))));
+        if (r) { notify(t("spend.repaired", { n: (r.events || 0) + (r.pending || 0) })); refresh(); }
+      })));
   }
 }
+function tile(k, v) { return h("div", { class: "tile" }, h("div", { class: "k" }, k), h("div", { class: "v" }, v)); }
 
-// ---------- page 5: jobs ----------
+// ---------- page: jobs ----------
 const FILTERS = { all: null, held: ["needs_confirmation"], running: ["queued", "submitted", "running"], done: ["succeeded"], failed: ["failed", "cancelled"] };
+function statusBadge(st) {
+  const kind = { succeeded: "ok", failed: "err", cancelled: "", needs_confirmation: "warn", running: "info", submitted: "info", queued: "info" }[st] || "";
+  return badge(kind, t("status." + st));
+}
 
-async function renderJobs(main) {
-  main.textContent = "";
+async function renderJobs(page) {
+  page.textContent = "";
   const listBox = h("div", { class: "joblist" });
   const detail = h("div", { class: "jobdetail" }, h("p", { class: "muted" }, t("jobs.pick")));
-  const filters = h("div", { class: "segs" }, Object.keys(FILTERS).map((f) => h("button", { class: "seg" + (S.jobFilter === f ? " active" : ""), onclick: () => { S.jobFilter = f; go("jobs"); } }, t("jobs." + f))));
-  main.append(h("div", { class: "toolbar" }, h("h2", {}, t("nav.jobs")), filters), h("div", { class: "split" }, listBox, detail));
+  const filters = h("div", { class: "seg" }, Object.keys(FILTERS).map((f) => h("button", { class: S.jobFilter === f ? "on" : "", type: "button", onclick: () => { S.jobFilter = f; go("jobs"); } }, t("jobs." + f))));
+  page.append(pageHead(t("nav.jobs"), t("jobs.sub"), [filters]));
+  const body = h("div", { class: "split" }, listBox, detail);
+  page.append(body);
+  let any = false;
   const drawList = async () => {
     const jobs = await guard(() => panel("jobs.list", { limit: 100 }));
     if (!jobs) return;
-    setHeldCount(jobs.filter((j) => j.status === "needs_confirmation").length);
+    setHeld(jobs.filter((j) => j.status === "needs_confirmation").length);
+    if (!jobs.length && !any) {
+      body.replaceWith(empty("list", t("jobs.emptyTitle"), t("jobs.emptyText"), [btn(t("spend.toModels"), () => go("models"), { icon: "layers" })]));
+      return;
+    }
+    any = true;
     const want = FILTERS[S.jobFilter];
     const shown = jobs.filter((j) => !want || want.includes(j.status));
     listBox.textContent = "";
-    if (!shown.length) listBox.append(h("p", { class: "muted" }, t("jobs.empty")));
+    if (!shown.length) listBox.append(h("p", { class: "muted" }, t("jobs.emptyFilter")));
     for (const j of shown) {
       listBox.append(h("div", { class: "job" + (S.selectedJob === j.job_id ? " sel" : ""), onclick: () => { S.selectedJob = j.job_id; drawList(); drawDetail(); } },
-        h("div", {}, statusBadge(j.status), " ", h("b", {}, capName(j.capability))),
+        h("div", { class: "row" }, statusBadge(j.status), h("b", { class: "grow ellipsis" }, capName(j.capability))),
         j.progress !== undefined && !j.done ? h("div", { class: "bar" }, h("div", { style: `width:${Math.round((j.progress || 0) * 100)}%` })) : null,
-        h("div", { class: "muted small" }, j.summary || j.message || j.job_id)));
+        h("div", { class: "muted small ellipsis" }, j.summary || j.message || j.job_id)));
     }
     if (S.selectedJob && shown.some((j) => j.job_id === S.selectedJob && !j.done)) drawDetail(true);
   };
@@ -587,32 +534,32 @@ async function renderJobs(main) {
     if (quiet && sig === lastDetail) return;
     lastDetail = sig;
     detail.textContent = "";
-    detail.append(h("h3", {}, capName(j.capability), " ", statusBadge(j.status)), h("p", { class: "muted small" }, j.job_id));
+    detail.append(h("div", { class: "row" }, h("h2", { class: "grow" }, capName(j.capability)), statusBadge(j.status)), h("div", { class: "muted small mono" }, j.job_id));
     if (j.status === "needs_confirmation") {
       detail.append(h("div", { class: "held" }, h("p", {}, j.hold_reason),
-        h("button", { class: "primary", onclick: async () => { await guard(() => panel("jobs.confirm", { job_id: j.job_id })); drawList(); drawDetail(); } }, t("jobs.confirm")),
-        h("button", { onclick: async () => { await guard(() => panel("jobs.cancel", { job_id: j.job_id })); drawList(); drawDetail(); } }, t("common.cancel"))));
+        btn(t("jobs.confirm"), async () => { await guard(() => panel("jobs.confirm", { job_id: j.job_id })); drawList(); drawDetail(); }, { kind: "primary" }),
+        btn(t("common.cancel"), async () => { await guard(() => panel("jobs.cancel", { job_id: j.job_id })); drawList(); drawDetail(); })));
     } else if (!j.done) {
-      detail.append(h("button", { onclick: async () => { await guard(() => panel("jobs.cancel", { job_id: j.job_id })); drawList(); drawDetail(); } }, t("jobs.cancel")));
+      detail.append(h("div", {}, btn(t("jobs.cancel"), async () => { await guard(() => panel("jobs.cancel", { job_id: j.job_id })); drawList(); drawDetail(); }, { size: "sm" })));
     }
-    if (j.summary) detail.append(h("p", {}, j.summary));
-    if (j.message && !j.done) detail.append(h("p", { class: "muted" }, j.message));
+    if (j.summary) detail.append(h("p", { style: "margin:0" }, j.summary));
+    if (j.message && !j.done) detail.append(h("p", { class: "muted", style: "margin:0" }, j.message));
     const facts = [];
-    if (j.route) facts.push(`${t("jobs.route")}: ${j.route.adapter}:${j.route.model} @ ${j.route.credential}`);
+    if (j.route) facts.push(`${t("jobs.route")}: ${j.route.credential} · ${j.route.model}`);
     if (j.cost_usd !== undefined && j.cost_usd !== null && j.cost_unpriced) facts.push(`${t("jobs.cost")}: ≥ $${usd(j.cost_usd)} + ${t("common.unknown")}`);
     else if (j.cost_usd !== undefined && j.cost_usd !== null) facts.push(`${t("jobs.cost")}: $${usd(j.cost_usd)}`);
     else if (j.cost_unknown) facts.push(`${t("jobs.cost")}: ${t("common.unknown")}`);
     else facts.push(`${t("jobs.estimate")}: ${j.estimate_usd !== undefined ? "$" + usd(j.estimate_usd) : t("common.unknown")}`);
-    if (facts.length) detail.append(h("p", { class: "muted small" }, facts.join(" · ")));
-    if (j.error) detail.append(h("p", { class: "err" }, `${t("jobs.error")}: ${j.error.message}`));
+    detail.append(h("p", { class: "muted small", style: "margin:0" }, facts.join(" · ")));
+    if (j.error) detail.append(h("div", { class: "note err small" }, `${t("jobs.error")}: ${j.error.message}`));
     if (j.text) detail.append(h("pre", { class: "text" }, j.text));
     if ((j.files || []).length) {
       detail.append(h("h4", {}, t("jobs.files")));
       for (const f of j.files) detail.append(fileCard(j, f));
     }
-    if ((j.notes || []).length) detail.append(h("h4", {}, t("jobs.notes")), h("ul", { class: "small" }, j.notes.map((n) => h("li", {}, n))));
     const fails = (j.attempts || []).filter((a) => a.error);
-    if (fails.length) detail.append(h("h4", {}, t("jobs.attempts")), h("ul", { class: "small" }, fails.map((a) => h("li", {}, `${a.credential} ${a.model || ""}: ${a.error.code} — ${a.error.message}`))));
+    if (fails.length) detail.append(h("h4", {}, t("jobs.attempts")), h("ul", { class: "small", style: "margin:0;padding-left:18px" }, fails.map((a) => h("li", {}, `${a.credential} ${a.model || ""}: ${a.error.code} — ${a.error.message}`))));
+    if ((j.notes || []).length) detail.append(h("h4", {}, t("jobs.notes")), h("ul", { class: "small", style: "margin:0;padding-left:18px" }, j.notes.map((n) => h("li", {}, n))));
   };
   await drawList();
   if (S.selectedJob) drawDetail();
@@ -623,34 +570,30 @@ async function renderJobs(main) {
 
 function fileCard(job, f) {
   const box = h("div", { class: "file" });
-  const head = h("div", { class: "fhead" }, h("b", {}, f.path), h("span", { class: "muted small" }, ` ${f.kind} · ${f.format} · ${(f.bytes / 1024).toFixed(0)} KB${f.role !== "primary" ? " · " + f.role : ""}`),
-    h("button", { class: "small", onclick: async () => { if (await copy(f.path)) notify(t("common.copied")); } }, t("common.copyPath")));
-  box.append(head);
+  box.append(h("div", { class: "fhead" }, h("b", { class: "mono" }, f.path), h("span", { class: "muted small" }, ` ${f.kind} · ${f.format} · ${(f.bytes / 1024).toFixed(0)} KB${f.role !== "primary" ? " · " + f.role : ""}`),
+    h("span", { class: "grow" }), btn(t("common.copyPath"), async () => { if (await copy(f.path)) notify(t("common.copied")); }, { size: "sm", kind: "ghost" })));
   const isImage = ["image", "preview", "texture"].includes(f.kind) && ["png", "jpg", "jpeg", "webp", "gif"].includes(f.format);
   const is3d = f.kind === "model" && VIEWABLE_3D.includes(f.format);
   if (isImage || is3d) {
     const slot = h("div", { class: "pslot" });
-    const btn = h("button", { onclick: async () => {
-      btn.remove();
+    const b = btn(t("jobs.preview"), async () => {
+      b.remove();
       const p = await guard(() => panel("jobs.preview", { job_id: job.job_id, path: f.path }));
       if (!p) return;
       if (p.too_large) { slot.append(h("p", { class: "muted" }, t("jobs.tooLarge"))); return; }
       if (isImage) { slot.append(h("img", { src: p.data_url, class: "pimg" })); return; }
       const dir = f.path.includes("/") ? f.path.slice(0, f.path.lastIndexOf("/") + 1) : "";
-      const resolve = async (uri) => {
-        const sib = await panel("jobs.preview", { job_id: job.job_id, path: dir + uri });
-        return dataUrlToBytes(sib.data_url);
-      };
+      const resolve = async (uri) => dataUrlToBytes((await panel("jobs.preview", { job_id: job.job_id, path: dir + uri })).data_url);
       try {
         const info = await mountViewer(slot, { format: f.format, bytes: dataUrlToBytes(p.data_url), resolve });
         slot.append(h("p", { class: "muted small" }, `${info.meshes} mesh · ${info.triangles} tris · ${t("jobs.viewerHint")}`));
       } catch (e) { slot.append(h("p", { class: "err" }, e.message)); }
-    } }, t("jobs.preview"));
-    box.append(btn, slot);
+    }, { size: "sm" });
+    box.append(b, slot);
   } else if (["audio", "video"].includes(f.kind) && S.media) {
     const slot = h("div", { class: "pslot" });
-    const btn = h("button", { onclick: async () => {
-      btn.remove();
+    const b = btn(t("jobs.play"), async () => {
+      b.remove();
       const status = h("p", { class: "muted small" }, t("jobs.loadingMedia", { p: 0 }));
       slot.append(status);
       const parts = [];
@@ -674,15 +617,15 @@ function fileCard(job, f) {
       sweepBlobs();
       S.blobs.push({ url, el });
       slot.append(el);
-    } }, t("jobs.play"));
-    box.append(btn, slot);
+    }, { size: "sm" });
+    box.append(b, slot);
   } else if (["audio", "video"].includes(f.kind) || f.kind === "model") {
-    box.append(h("p", { class: "muted small" }, t("jobs.noViewer")));
+    box.append(h("p", { class: "muted small", style: "margin:4px 0 0" }, t("jobs.noViewer")));
   }
   return box;
 }
 
-// ---------- page 6: review ----------
+// ---------- page: review ----------
 function lineDiff(a, b) {
   const A = a ? a.split("\n") : [], B = b ? b.split("\n") : [];
   const n = A.length, m = B.length;
@@ -698,47 +641,45 @@ function lineDiff(a, b) {
   return out;
 }
 
-async function renderReview(main) {
+async function renderReview(page) {
   const cat = await panel("catalog.status");
-  setReviewCount(cat);
-  main.textContent = "";
-  main.append(h("h2", {}, t("nav.review")));
-  if (!cat.drafts.length && !cat.pending_hosts.length) main.append(h("p", { class: "muted" }, t("review.empty")));
-  if (cat.drafts.length) {
-    main.append(h("h3", {}, t("review.drafts")));
-    for (const d of cat.drafts) {
-      const box = h("div", { class: "card wide" });
-      const full = await guard(() => panel("catalog.draft", { draft_id: d.draft_id }));
-      const current = await guard(() => panel("catalog.manifest", { id: d.id }));
-      box.append(h("div", { class: "inline" }, h("b", {}, d.id), h("span", { class: "muted" }, " " + (d.replaces ? t("review.replaces", { v: d.replaces }) : t("review.new"))), h("span", { class: "muted small" }, " " + d.created_at)));
-      if (d.new_hosts && d.new_hosts.length) box.append(h("p", {}, h("b", {}, t("review.newHosts") + ": "), d.new_hosts.map((x) => h("span", { class: "tag warn" }, x))));
-      if (d.note) box.append(h("p", { class: "muted" }, `${t("review.note")}: ${d.note}`));
-      if (full) {
-        const before = current ? JSON.stringify(current, null, 2) : "";
-        const after = JSON.stringify(full.manifest, null, 2);
-        box.append(h("h4", {}, t("review.diff")), h("pre", { class: "diff" }, lineDiff(before, after).filter((x) => x[0] !== " " || !current).map(([s, l]) => h("div", { class: s === "+" ? "add" : s === "-" ? "del" : "" }, `${s} ${l}`))));
-      }
-      box.append(h("div", { class: "actions" },
-        h("button", { class: "danger", onclick: async () => { await guard(() => panel("catalog.reject_draft", { draft_id: d.draft_id })); go("review"); } }, t("review.reject")),
-        h("button", { class: "primary", onclick: async () => {
-          if (await confirm(t("review.approve"), `${d.id}: ${(d.new_hosts || []).join(", ")}`, t("review.approve"))) {
-            await guard(() => panel("catalog.approve_draft", { draft_id: d.draft_id })); go("review");
-          }
-        } }, t("review.approve"))));
-      main.append(box);
+  setReview(cat);
+  page.textContent = "";
+  page.append(pageHead(t("nav.review"), t("review.sub")));
+  if (!cat.drafts.length && !cat.pending_hosts.length) page.append(empty("inbox", t("review.empty"), t("review.emptyText"), [btn(t("spend.toModels"), () => go("models"))]));
+  const list = h("div", { class: "stack" });
+  for (const d of cat.drafts) {
+    const full = await guard(() => panel("catalog.draft", { draft_id: d.draft_id }));
+    const current = await guard(() => panel("catalog.manifest", { id: d.id }));
+    const body = h("div", { class: "card-body stack tight" });
+    if (d.new_hosts && d.new_hosts.length) body.append(h("div", { class: "chips" }, h("b", {}, t("review.newHosts") + ":"), d.new_hosts.map((x) => badge("warn", x))));
+    if (d.note) body.append(h("p", { class: "muted", style: "margin:0" }, `${t("review.note")}: ${d.note}`));
+    if (full) {
+      const before = current ? JSON.stringify(current, null, 2) : "";
+      const after = JSON.stringify(full.manifest, null, 2);
+      body.append(h("pre", { class: "diff" }, lineDiff(before, after).filter((x) => x[0] !== " " || !current).map(([s, l]) => h("div", { class: s === "+" ? "add" : s === "-" ? "del" : "" }, `${s} ${l}`))));
     }
+    list.append(h("div", { class: "card" },
+      h("div", { class: "card-head" }, h("h2", { class: "grow" }, d.id), h("span", { class: "muted small" }, (d.replaces ? t("review.replaces", { v: d.replaces }) : t("review.new")) + " · " + d.created_at)),
+      body,
+      h("div", { class: "card-foot" }, h("span", { class: "grow" }),
+        btn(t("review.reject"), async () => { await guard(() => panel("catalog.reject_draft", { draft_id: d.draft_id })); refreshCounts(); refresh(); }, { kind: "danger", size: "sm" }),
+        btn(t("review.approve"), async () => {
+          if (await confirm(t("review.approve"), `${d.id}: ${(d.new_hosts || []).join(", ")}`, t("review.approve"))) {
+            await guard(() => panel("catalog.approve_draft", { draft_id: d.draft_id })); refreshCounts(); refresh();
+          }
+        }, { kind: "primary", size: "sm" }))));
   }
   if (cat.pending_hosts.length) {
-    main.append(h("h3", {}, t("review.hosts")));
-    for (const p of cat.pending_hosts) {
-      main.append(h("div", { class: "row" }, h("div", { class: "grow" }, h("b", {}, p.host), h("span", { class: "muted" }, ` · ${p.manifest} (${p.source})`)),
-        h("button", { class: "primary", onclick: async () => { await guard(() => panel("catalog.approve_hosts", { hosts: [p.host] })); go("review"); } }, t("review.approve"))));
-    }
+    list.append(h("div", { class: "card" }, h("div", { class: "card-head" }, h("h2", {}, t("review.hosts"))),
+      h("div", { class: "card-body mrows" }, cat.pending_hosts.map((p) => h("div", { class: "mrow" }, h("b", { class: "grow" }, p.host), h("span", { class: "muted small" }, `${p.manifest} (${p.source})`),
+        btn(t("review.approve"), async () => { await guard(() => panel("catalog.approve_hosts", { hosts: [p.host] })); refreshCounts(); refresh(); }, { kind: "primary", size: "sm" }))))));
   }
-  if ((cat.problems || []).length) main.append(h("h3", {}, t("review.problems")), h("ul", { class: "small err" }, cat.problems.map((x) => h("li", {}, x))));
+  if ((cat.problems || []).length) list.append(h("div", { class: "note err" }, h("b", {}, t("review.problems")), h("ul", { class: "small" }, cat.problems.map((x) => h("li", {}, x)))));
+  page.append(list);
 }
 
-const RENDER = { caps: renderCaps, creds: renderCreds, routes: renderRoutes, spend: renderSpend, jobs: renderJobs, review: renderReview };
+const RENDER = { models: renderModels, accounts: renderAccounts, spend: renderSpend, jobs: renderJobs, review: renderReview };
 
 // ---------- start ----------
 on("ui/themeChanged", applyTheme);
@@ -749,9 +690,10 @@ try {
   applyTheme(info.theme);
   setLocale(info.locale);
   S.media = !!(info.capabilities && info.capabilities.media);  // the host allows media-src data:/blob: for this page
-  if (info.state && PAGES.includes(info.state.page)) S.page = info.state.page;
+  const saved = info.state && (LEGACY_PAGE[info.state.page] || info.state.page);
+  if (saved && PAGES.includes(saved)) S.page = saved;
 } catch (_e) {
   setLocale(navigator.language);
 }
 await go(S.page);
-refreshCounts();  // once at start; the jobs or review page may already have set its own count
+refreshCounts();  // once at start; the jobs or review page also update their own count

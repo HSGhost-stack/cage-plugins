@@ -37,7 +37,10 @@
               {
                 "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.172.0-linux-x64.tgz",
                 "integrity": "sha512-YJq6Wz3PFXV5LZ0OQc3/o+gpM3pLmQ/8n8uM2zF/m0O/8zED+uSPT8Ln1KGRrqR8Q6eon9YdWlhueAunVTZ+eg==",
-                "dir": "platform"
+                "dir": "platform",
+                "mirrors": [
+                  "https://registry.npmmirror.com/@openai/codex/-/codex-0.172.0-linux-x64.tgz"
+                ]
               }
             ],
             "entry": "platform/vendor/x86_64-unknown-linux-musl/bin/codex"
@@ -47,7 +50,10 @@
               {
                 "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.172.0-linux-arm64.tgz",
                 "integrity": "sha512-qLH5VdeTkPlknWgKkU11IlGMyyxKXp9vcj65libT3Zp4P3Kt7gEbK4YDXlDBqWtA09+fGnIUpWERs6BaNo86DA==",
-                "dir": "platform"
+                "dir": "platform",
+                "mirrors": [
+                  "https://registry.npmmirror.com/@openai/codex/-/codex-0.172.0-linux-arm64.tgz"
+                ]
               }
             ],
             "entry": "platform/vendor/aarch64-unknown-linux-musl/bin/codex"
@@ -143,7 +149,10 @@
               {
                 "url": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.332.tgz",
                 "integrity": "sha512-f4JWhzwYutJIHScC7/dYOPX6s28tt7ZADhsOi8zwOHq5fFPEuUeChh2NMfinSg0GrUckYxaeebC4h0DqiKzLcw==",
-                "dir": "platform"
+                "dir": "platform",
+                "mirrors": [
+                  "https://registry.npmmirror.com/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.332.tgz"
+                ]
               }
             ],
             "entry": "platform/claude"
@@ -153,7 +162,10 @@
               {
                 "url": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-arm64/-/claude-code-linux-arm64-2.1.332.tgz",
                 "integrity": "sha512-BlHNEtK38KBPWU31F4lUSS9sHclCyfWbThT1CErvxxH8+XcljYLZlQwdyXBkTD62rw1TgfE1u1a+quMWS0NSJg==",
-                "dir": "platform"
+                "dir": "platform",
+                "mirrors": [
+                  "https://registry.npmmirror.com/@anthropic-ai/claude-code-linux-arm64/-/claude-code-linux-arm64-2.1.332.tgz"
+                ]
               }
             ],
             "entry": "platform/claude"
@@ -282,7 +294,10 @@
               {
                 "url": "https://registry.npmjs.org/@google/gemini-cli/-/gemini-cli-0.71.1.tgz",
                 "integrity": "sha512-FYDTjU+9BFPYKBcFS3vCjJol8pFyV0iHVigUNr2wZqk4vYNFgacGB5ubyrySFGM5jWxCK+1EFdcDJiEQjNomaw==",
-                "dir": "pkg"
+                "dir": "pkg",
+                "mirrors": [
+                  "https://registry.npmmirror.com/@google/gemini-cli/-/gemini-cli-0.71.1.tgz"
+                ]
               }
             ],
             "entry": "pkg/bundle/gemini.js",

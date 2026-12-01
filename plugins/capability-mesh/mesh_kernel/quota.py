@@ -149,6 +149,11 @@ class QuotaTracker:
     def pending(self) -> float:
         return sum(float(v.get("usd") or 0) for v in (self._store.load().get("pending") or {}).values())
 
+    def spend_of(self, cid: str, since: float) -> float:
+        """One credential's spend since a time (its finite ledger entries)."""
+        r = (self._store.load().get("credentials") or {}).get(cid) or {}
+        return sum(e[1] for e in r.get("events") or [] if e[0] >= since and not self._bad(e))
+
     def spend_since(self, since: float, include_pending: bool = False) -> float:
         data = self._store.load()
         total = 0.0

@@ -254,7 +254,7 @@ class PlatformTransport(Transport):
             return self._inject_send(req, credential, cancel)
         node = self._node_of(credential)
         out = Outgoing(req.method, req.url, dict(req.headers), req.body, req.timeout, None, req.stream_to, req.max_bytes, follow_redirects=True,
-                       stream_dir_fd=req.stream_dir_fd)
+                       stream_dir_fd=req.stream_dir_fd, sink=req.sink)
         out.headers.setdefault("User-Agent", "agent-mesh-kernel")
         if not node:
             return self.local_sender(out, cancel)
