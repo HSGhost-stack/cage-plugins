@@ -1,7 +1,7 @@
 """
 Platform transport: secrets stay in the host's vault, traffic leaves through the
 credential's egress node. Implements the plugin platform contract v1
-(mesh-contract/plugin-platform-contract.md):
+(Cage docs/plugins.md, "密钥与节点出口"):
 
   * detection     PLUGIN_PLATFORM_TOKEN / _URL / _SOCKET, then GET /v1/capabilities
   * inject-send   POST /v1/http with X-Plugin-Request (base64url JSON) and the raw
