@@ -5,8 +5,8 @@
     "manifests/tripo3d.json": "1355b38a2080a3602ca203ab36fafa70c4191768ec9f678b7a8189070fdddff2",
     "models.json": "9e7cb0b4781431b399cf9b4ccb6fffb9f99075e21cb47907da38f20680570023",
     "oauth.json": "a60632278e106423954dd3293cf47f82f01fa166748be4efa90368c23a9cc702",
-    "presets.json": "795e70a625a81d1a70c1e43733e49149d94eee5f39f2de9e316612407d1e0e3f"
+    "presets.json": "09be8dd37c66bcdec4c7a356ee5ddb113ef3fe5cabb373b3c7ae452460b23f24"
   },
   "schema": 1,
-  "version": "2026.12.01.1"
+  "version": "2026.12.01.2"
 }

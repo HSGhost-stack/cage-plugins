@@ -98,11 +98,12 @@ async function renderModels(page) {
   page.append(pageHead(t("models.title"), t("models.sub"), [btn(t("models.add"), () => add(), { kind: "primary", icon: "plus" })]));
   const used = view.capabilities.filter((c) => c.members.length || c.plans.length);
   if (!used.length) {
-    page.append(empty("sparkle", view.accounts ? t("models.emptyAccounts") : t("models.emptyTitle"), t("models.emptyText"),
-      [btn(view.accounts ? t("models.pickModels") : t("models.add"), () => (view.accounts ? go("accounts") : add()), { kind: "primary", size: "lg", icon: view.accounts ? "user" : "plus" })]));
+    const box = empty("layers", view.accounts ? t("models.emptyAccounts") : t("models.emptyTitle"), t("models.emptyText"),
+      [btn(view.accounts ? t("models.pickModels") : t("models.add"), () => (view.accounts ? go("accounts") : add()), { kind: "primary", size: "lg", icon: view.accounts ? "user" : "plus" })]);
     const ways = h("div", { class: "ways" },
       [["key", "way.key"], ["user", "way.sub"], ["terminal", "way.cli"]].map(([ic, k]) => h("div", { class: "way" }, h("b", {}, icon(ic), t(k + ".t")), h("span", {}, t(k + ".d")))));
-    page.querySelector(".empty").append(ways);
+    box.insertBefore(h("div", { class: "ways-wrap" }, h("div", { class: "muted small" }, t("models.ways")), ways), box.lastChild); // the three ways first, then the button
+    page.append(box);
     return;
   }
   const list = h("div", { class: "stack" });
@@ -135,10 +136,13 @@ function capCard(c, add) {
   const open = S.openOrder.has(cap);
   const toggle = h("button", { class: "disclosure" + (open ? " open" : ""), type: "button" }, icon("chevron"), t("order.toggle"));
   const holder = h("div");
+  const body = h("div", { class: "card-body" }, rows);
   const draw = () => {
     holder.textContent = "";
-    if (S.openOrder.has(cap)) holder.append(orderEditor(c, { onChanged: refresh, onAdd: () => add(cap) }));
-    toggle.classList.toggle("open", S.openOrder.has(cap));
+    const open = S.openOrder.has(cap);
+    if (open) holder.append(orderEditor(c, { onChanged: refresh, onAdd: () => add(cap) }));
+    body.style.display = open ? "none" : ""; // the editor's own list replaces the rows while it is open
+    toggle.classList.toggle("open", open);
   };
   toggle.addEventListener("click", () => { if (S.openOrder.has(cap)) S.openOrder.delete(cap); else S.openOrder.add(cap); draw(); });
   const plan = c.group && c.plans.length > 1 ? h("span", { class: "chip" }, t("order.plan"), ": ", c.group.title || c.group.id) : null;
@@ -147,7 +151,7 @@ function capCard(c, add) {
       h("div", { class: "grow" }, h("h2", {}, capName(cap)), h("div", { class: "muted small" }, t("capd." + cap))),
       plan, h("span", { class: "muted small" }, c.members.length ? t("models.count", { n: c.members.length }) : ""),
       c.group ? h("span", { class: "chip" }, t("mode." + c.group.mode)) : null),
-    h("div", { class: "card-body" }, rows),
+    body,
     h("div", { class: "card-foot" }, toggle, h("span", { class: "grow" }), btn(t("models.addFor"), () => add(cap), { kind: "ghost", size: "sm", icon: "plus" })),
     holder);
   draw();
@@ -160,7 +164,7 @@ export function stateBadge(a) {
   if (s === "disabled") return badge("", t("state.disabled"));
   if (s === "quota_exhausted") return badge("warn", a.until ? t("state.quotaUntil", { t: when(a.until) }) : t("state.quota_exhausted"));
   if (s === "cooling") return badge("warn", t("state.cooling"));
-  if (["node_pending", "login_expired", "untested", "unknown"].includes(s)) return badge("warn", t("state." + s));
+  if (["node_pending", "login_expired", "untested", "unknown", "unchecked"].includes(s)) return badge("warn", t("state." + s));
   return badge("err", t("state." + s) || s);
 }
 
@@ -519,9 +523,9 @@ async function renderJobs(page) {
     if (!shown.length) listBox.append(h("p", { class: "muted" }, t("jobs.emptyFilter")));
     for (const j of shown) {
       listBox.append(h("div", { class: "job" + (S.selectedJob === j.job_id ? " sel" : ""), onclick: () => { S.selectedJob = j.job_id; drawList(); drawDetail(); } },
-        h("div", { class: "row" }, statusBadge(j.status), h("b", { class: "grow ellipsis" }, capName(j.capability))),
+        h("div", { class: "row" }, statusBadge(j.status), h("b", { class: "grow ellipsis" }, capName(j.capability)), h("span", { class: "muted small" }, jobTime(j))),
         j.progress !== undefined && !j.done ? h("div", { class: "bar" }, h("div", { style: `width:${Math.round((j.progress || 0) * 100)}%` })) : null,
-        h("div", { class: "muted small ellipsis" }, j.summary || j.message || j.job_id)));
+        h("div", { class: "muted small ellipsis" }, jobLine(j))));
     }
     if (S.selectedJob && shown.some((j) => j.job_id === S.selectedJob && !j.done)) drawDetail(true);
   };
@@ -534,16 +538,18 @@ async function renderJobs(page) {
     if (quiet && sig === lastDetail) return;
     lastDetail = sig;
     detail.textContent = "";
-    detail.append(h("div", { class: "row" }, h("h2", { class: "grow" }, capName(j.capability)), statusBadge(j.status)), h("div", { class: "muted small mono" }, j.job_id));
+    detail.append(h("div", { class: "row" }, h("h2", { class: "grow" }, capName(j.capability)), statusBadge(j.status)),
+      h("div", { class: "muted small" }, `${t("jobs.id")} `, h("span", { class: "mono" }, j.job_id), " · ", jobTime(j)));
     if (j.status === "needs_confirmation") {
-      detail.append(h("div", { class: "held" }, h("p", {}, j.hold_reason),
+      detail.append(h("div", { class: "held" }, h("p", {}, j.estimate_usd !== undefined ? t("jobs.heldTitle", { est: usd(j.estimate_usd) }) : t("jobs.heldTitleNoEst"),
+        j.hold_reason ? h("span", { class: "muted small", style: "display:block;margin-top:2px" }, j.hold_reason) : null),
         btn(t("jobs.confirm"), async () => { await guard(() => panel("jobs.confirm", { job_id: j.job_id })); drawList(); drawDetail(); }, { kind: "primary" }),
         btn(t("common.cancel"), async () => { await guard(() => panel("jobs.cancel", { job_id: j.job_id })); drawList(); drawDetail(); })));
     } else if (!j.done) {
       detail.append(h("div", {}, btn(t("jobs.cancel"), async () => { await guard(() => panel("jobs.cancel", { job_id: j.job_id })); drawList(); drawDetail(); }, { size: "sm" })));
     }
     if (j.summary) detail.append(h("p", { style: "margin:0" }, j.summary));
-    if (j.message && !j.done) detail.append(h("p", { class: "muted", style: "margin:0" }, j.message));
+    if (j.message && !j.done && j.status !== "needs_confirmation") detail.append(h("p", { class: "muted", style: "margin:0" }, j.message));
     const facts = [];
     if (j.route) facts.push(`${t("jobs.route")}: ${j.route.credential} · ${j.route.model}`);
     if (j.cost_usd !== undefined && j.cost_usd !== null && j.cost_unpriced) facts.push(`${t("jobs.cost")}: ≥ $${usd(j.cost_usd)} + ${t("common.unknown")}`);
@@ -566,6 +572,21 @@ async function renderJobs(page) {
   // polled every 3 s only while the page is visible; paused while hidden, redrawn once on return
   S.timer = setInterval(() => { if (S.page === "jobs" && visible()) drawList(); }, 3000);
   S.onVisible = () => { if (S.page === "jobs") { drawList(); if (S.selectedJob) drawDetail(true); } };
+}
+
+function jobTime(j) {
+  const ts = j.created_at ? Date.parse(j.created_at) / 1000 : 0;
+  return ts ? when(ts) : "";
+}
+function jobLine(j) {
+  // a short line in the page's language; the vendor's own text stays in the detail
+  if (j.status === "needs_confirmation") return j.estimate_usd !== undefined ? t("jobs.lineHeld", { est: usd(j.estimate_usd) }) : t("jobs.heldTitleNoEst");
+  if (!j.done) return t("jobs.lineRunning", { status: t("status." + j.status), p: j.progress !== undefined ? Math.round(j.progress * 100) + "%" : "" });
+  if (j.status === "failed" && j.error) return j.error.message || j.error.code;
+  const prim = (j.files || []).find((f) => f.role === "primary") || (j.files || [])[0];
+  if (prim) return t("jobs.lineFile", { path: prim.path });
+  if (j.text) return t("jobs.lineText", { text: j.text.slice(0, 120) });
+  return j.summary || j.job_id;
 }
 
 function fileCard(job, f) {

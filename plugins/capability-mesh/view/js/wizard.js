@@ -58,7 +58,9 @@ function step1(m, W, vendors) {
 
 function vendorCard(v, onpick) {
   const caps = v.capabilities || [];
-  const chips = h("div", { class: "chips" }, caps.slice(0, 4).map((c) => h("span", { class: "chip" }, capName(c))), caps.length > 4 ? h("span", { class: "chip" }, "+" + (caps.length - 4)) : null);
+  const more = caps.slice(2).map(capName);
+  const chips = h("div", { class: "chips" }, caps.slice(0, 2).map((c) => h("span", { class: "chip" }, capName(c))),
+    more.length ? h("span", { class: "chip", title: more.join("、") }, "+" + more.length) : null);
   let mark = null;
   if (v.cli) {
     if (v.cli.installed) mark = badge("ok", t("wiz.detected"));
@@ -68,7 +70,7 @@ function vendorCard(v, onpick) {
   return h("button", { class: "vcard", type: "button", onclick: onpick },
     h("div", { class: "vt" }, vendorMark(v.id, vendorTitle(v)), h("span", { class: "grow" }, vendorTitle(v))),
     h("div", { class: "vd" }, t("vdesc." + v.id) !== "vdesc." + v.id ? t("vdesc." + v.id) : (v.hint || "")),
-    chips, mark);
+    h("div", { class: "vfoot" }, chips, mark));
 }
 
 // ---------- step 2: connect ----------

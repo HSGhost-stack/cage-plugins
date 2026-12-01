@@ -319,6 +319,7 @@ class JobStore:
             "message": rec.get("message") or "",
             "hold_reason": rec.get("hold_reason") or None,
             "estimate_usd": (rec.get("request") or {}).get("estimate_usd"),
+            "created_at": rec.get("created_at"),
             "cost_usd": res.get("cost_usd") if res else None,
             "cost_unknown": True if res and (res.get("cost_usd") is None or res.get("cost_unpriced")) else None,
             "cost_unpriced": res.get("cost_unpriced") or None if res else None,
@@ -343,7 +344,6 @@ class JobStore:
         if detail:
             out["attempts"] = rec.get("attempts") or []
             out["data"] = res.get("data") if res else None
-            out["created_at"] = rec.get("created_at")
             out["updated_at"] = rec.get("updated_at")
         if "session_id" not in out and (rec.get("request") or {}).get("session_id"):
             out["session_id"] = rec["request"]["session_id"]

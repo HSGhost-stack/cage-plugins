@@ -12,7 +12,7 @@ for (const p of ["models","accounts","spend","jobs","review"]) dyn.push("nav." +
 for (const m of ["order","rotate","least_used","soonest_reset"]) dyn.push("mode." + m, "moded." + m);
 for (const k of ["quota","error","egress"]) dyn.push("fo." + k);
 for (const k of ["quality","cost","speed"]) dyn.push("pref." + k);
-for (const k of ["ok","disabled","quota_exhausted","egress_unavailable","node_pending","secret_missing","key_invalid","login_expired","hosts_not_supported","host_not_allowed","network","error","untested","unknown","cli_missing","cooling"]) dyn.push("state." + k);
+for (const k of ["ok","disabled","quota_exhausted","egress_unavailable","node_pending","secret_missing","key_invalid","login_expired","hosts_not_supported","host_not_allowed","network","error","untested","unknown","cli_missing","cooling","unchecked"]) dyn.push("state." + k);
 for (const k of ["queued","submitted","running","succeeded","failed","cancelled","needs_confirmation"]) dyn.push("status." + k);
 for (const g of ["subscription","api_key","local","other"]) dyn.push("vgroup." + g, "vgroupd." + g);
 for (const f of ["all","held","running","done","failed"]) dyn.push("jobs." + f);

@@ -156,13 +156,13 @@ class CatalogTests(unittest.TestCase):
         upd = Path(tempfile.mkdtemp()) / "upd"
         shutil.copytree(self.bundled, upd)
         (upd / "manifests/acme3d.json").write_text(json.dumps(NEW_VENDOR))
-        idx = build_index(upd, "2026.12.01.1")
+        idx = build_index(upd, "2099.01.01.1")  # always newer than the bundled catalog
         pin = sha256_bytes((upd / "index.json").read_bytes())
         c = Catalog(self.state, self.bundled)
         with self.assertRaises(IntegrityError):
             c.install(str(upd), "0" * 64)
         res = c.install(str(upd), pin)
-        self.assertEqual(res["version"], "2026.12.01.1")
+        self.assertEqual(res["version"], "2099.01.01.1")
         self.assertEqual(c.active["source"], "update")
         self.assertEqual(sorted(h["host"] for h in res["pending_hosts"]), ["*.cdn.acme3d.example", "api.acme3d.example"])
         self.assertFalse(c.manifests["manifest:acme3d"].supports("chat", "", {}, None, None)["ok"])

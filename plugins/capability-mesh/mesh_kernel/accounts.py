@@ -87,7 +87,19 @@ def _version_key(name: str) -> list[Any]:
 
 class Accounts:
     def __init__(self, kernel: Any) -> None:
+        from .util import JsonStore
+
         self.k = kernel
+        #: the last connection test (or vendor refusal) per account, for its state badge
+        self._checks = JsonStore(kernel.state_dir / "account_checks.json", {"checks": {}})
+
+    def remember(self, cred_id: str, result: dict[str, Any]) -> dict[str, Any]:
+        entry = {"ok": result.get("ok"), "state": result.get("state"), "message": str(result.get("message") or "")[:200], "at": time.time()}
+        self._checks.update(lambda d: d.setdefault("checks", {}).__setitem__(cred_id, entry))
+        return result
+
+    def checks(self) -> dict[str, Any]:
+        return dict(self._checks.load().get("checks") or {})
 
     # ------------------------------------------------------------------
     # vendors (wizard step 1)
@@ -194,7 +206,10 @@ class Accounts:
     # ------------------------------------------------------------------
     def test(self, cred_id: str) -> dict[str, Any]:
         """Is this account usable? One cheap request where the vendor has one (the model list,
-        or the account page); the answer names what is wrong."""
+        or the account page); the answer names what is wrong. Remembered for the badge."""
+        return self.remember(cred_id, self._test(cred_id))
+
+    def _test(self, cred_id: str) -> dict[str, Any]:
         cred = self.k.credentials.get(cred_id)
         a = self.k.adapter(cred.adapter)
         if cred.kind == "subscription" and getattr(a, "cli_name", None):
@@ -435,6 +450,7 @@ class Accounts:
         tz = self.k.settings()["spend_guard"].get("timezone")
         midnight = self.k.quota.midnight(tz)
         names = {d["id"]: d.get("label") or d["id"] for d in creds}
+        checks = self.checks()
         out = []
         for d in creds:
             cred = self.k.credentials.get(d["id"])
@@ -448,6 +464,16 @@ class Accounts:
             blocked, _why = self.k.quota.blocked_until(cred)
             if blocked:
                 d["state_until"] = blocked
+            last = checks.get(cred.id)
+            if last:
+                d["last_check"] = last
+            if d.get("state") == "ok":
+                # a failed test or a refusal by the vendor shows until the next good one; a
+                # sign-in account nobody checked yet says so instead of "ready"
+                if last and last.get("ok") is False:
+                    d["state"], d["state_detail"] = last.get("state") or "error", last.get("message") or ""
+                elif not last and cred.kind == "subscription":
+                    d["state"] = "unchecked"
             mine = [s for s in switches if s.get("from") == cred.id or s.get("to") == cred.id]
             if mine:
                 s = dict(mine[-1])

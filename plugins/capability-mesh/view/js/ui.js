@@ -225,7 +225,7 @@ export function when(ts) {
   if (!ts) return "";
   const d = new Date(ts * 1000);
   const now = new Date();
-  const hm = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const hm = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
   if (d.toDateString() === now.toDateString()) return t("time.today", { t: hm });
   return `${d.toLocaleDateString([], { month: "numeric", day: "numeric" })} ${hm}`;
 }

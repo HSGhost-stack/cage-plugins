@@ -12,7 +12,7 @@
 }
 :root[data-scheme="dark"] {
   --paper: #1c1e22; --ink: #e5e7eb; --strong: #ffffff; --muted: #9aa1ab; --line: #31353c; --chrome: #212429;
-  --hover: #2a2e35; --selected: #263552; --accent: #6b97ff; --link: #8ab0ff; --focus: #6b97ff; --input: #17191c;
+  --hover: #2a2e35; --selected: #263552; --accent: #4f7ff2; --link: #8ab0ff; --focus: #6b97ff; --input: #17191c;
   --button: #262a30; --button-ink: #e5e7eb; --success: #4cc584; --danger: #ff7a7a; --warn: #e0b153; --viewer-bg: #15171a;
   --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 6px 20px rgba(0, 0, 0, .25);
   color-scheme: dark;
@@ -256,3 +256,13 @@ pre.diff .add { color: var(--success); } pre.diff .del { color: var(--danger); t
 }
 .iwrap { display: inline-flex; align-items: center; }
 .tables { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 12px; align-items: start; }
+.vcard .vd { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 2.9em; }
+.vcard .vfoot { margin-top: auto; display: flex; flex-direction: column; gap: 6px; }
+.vcard .badge { align-self: flex-start; }
+.combo { max-width: 460px; }
+.combo input { width: 100%; padding-left: 30px; background-image: none; }
+.combo::before { content: ""; position: absolute; left: 10px; top: 50%; width: 12px; height: 12px; margin-top: -7px; border: 1.6px solid var(--muted); border-radius: 50%; pointer-events: none; }
+.combo::after { content: ""; position: absolute; left: 21px; top: 50%; width: 5px; height: 1.6px; margin-top: 4px; background: var(--muted); transform: rotate(45deg); pointer-events: none; }
+.order { gap: 12px; }
+.oitem .chip { flex: none; }
+.ways-wrap { max-width: 760px; margin: 4px auto 22px; } .ways-wrap .ways { margin-top: 8px; }

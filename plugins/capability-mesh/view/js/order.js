@@ -40,6 +40,7 @@ export function orderEditor(view, { onChanged, onAdd }) {
   const planRow = h("div", { class: "row wrap" });
   const drawPlans = () => {
     planRow.textContent = "";
+    planRow.style.display = plans.length < 2 ? "none" : "";
     if (plans.length < 2) return;
     planRow.append(h("span", { class: "muted small" }, t("order.plan")),
       h("div", { class: "seg" }, plans.map((p) => h("button", { type: "button", class: p.id === group.id ? "on" : "", onclick: () => loadPlan(p.id) }, p.title || p.id, p.default ? " ★" : ""))));
@@ -64,7 +65,9 @@ export function orderEditor(view, { onChanged, onAdd }) {
   const drawList = () => {
     sortable(listBox, group.members, (m, i, ctl) => h("div", { class: "oitem" }, ctl.handle,
       h("span", { class: "rank" + (i ? " backup" : "") }, i ? t("models.backup", { n: i }) : t("models.preferred")),
-      h("span", { class: "grow ellipsis" }, h("b", {}, labels[m.credential] || m.credential), h("span", { class: "muted" }, " · " + (m.model || t("models.cliDefault")))),
+      h("b", { class: "ellipsis" }, m.model || t("models.cliDefault")),
+      h("span", { class: "chip" }, icon("user"), labels[m.credential] || m.credential),
+      h("span", { class: "grow" }),
       h("span", { class: "muted small" }, priceText(prices[m.credential + "\u0000" + m.model])),
       ctl.up ? h("button", { class: "btn ghost icon", type: "button", title: t("common.up"), onclick: ctl.up }, icon("arrowUp")) : null,
       ctl.down ? h("button", { class: "btn ghost icon", type: "button", title: t("common.down"), onclick: ctl.down }, icon("arrowDown")) : null,

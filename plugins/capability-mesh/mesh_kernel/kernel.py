@@ -35,6 +35,7 @@ from .gateway import LocalGateway
 from .oauth import OAuthManager
 from .credentials import Credential, CredentialStore
 from .errors import (
+    AuthFailed,
     EgressUnavailable,
     FailoverError,
     InvalidRequest,
@@ -715,6 +716,8 @@ class MeshKernel:
     def _note_failure(self, cred: Credential, exc: MeshError) -> None:
         if isinstance(exc, QuotaExceeded):
             self.quota.mark_exhausted(cred.id, exc.reset_at, str(exc))
+        elif isinstance(exc, AuthFailed):
+            self.accounts.remember(cred.id, {"ok": False, "state": "key_invalid", "message": str(exc)})
 
     def _after_complete(self, rec: dict[str, Any], adapter: Adapter, res: Any) -> str:
         sid = rec["request"].get("session_id") or ""

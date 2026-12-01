@@ -4,34 +4,43 @@
     {
       "id": "codex",
       "title": "ChatGPT / Codex",
-      "title_zh": "ChatGPT / Codex 订阅",
+      "title_zh": "ChatGPT / Codex",
       "group": "subscription",
       "adapter": "codex_cli",
       "kind": "subscription",
       "cli": "codex",
-      "capabilities": ["code", "chat"],
+      "capabilities": [
+        "code",
+        "chat"
+      ],
       "hint": "Signs in with your ChatGPT account through the Codex CLI"
     },
     {
       "id": "claude",
-      "title": "Claude (Pro / Max)",
-      "title_zh": "Claude 订阅（Pro / Max）",
+      "title": "Claude Pro / Max",
+      "title_zh": "Claude Pro / Max",
       "group": "subscription",
       "adapter": "claude_cli",
       "kind": "subscription",
       "cli": "claude",
-      "capabilities": ["code", "chat"],
+      "capabilities": [
+        "code",
+        "chat"
+      ],
       "hint": "Signs in with your Claude account through Claude Code"
     },
     {
       "id": "gemini-cli",
-      "title": "Gemini CLI (Google account)",
-      "title_zh": "Gemini CLI（Google 账号）",
+      "title": "Gemini CLI",
+      "title_zh": "Gemini CLI",
       "group": "subscription",
       "adapter": "gemini_cli",
       "kind": "subscription",
       "cli": "gemini",
-      "capabilities": ["code", "chat"],
+      "capabilities": [
+        "code",
+        "chat"
+      ],
       "hint": "Signs in with a Google account through the Gemini CLI"
     },
     {
@@ -42,23 +51,76 @@
       "kind": "api_key",
       "base_url": "",
       "provider": "openai",
-      "capabilities": ["chat", "vision", "image.generate", "image.edit", "audio.speech", "audio.transcribe"],
+      "capabilities": [
+        "chat",
+        "vision",
+        "image.generate",
+        "image.edit",
+        "audio.speech",
+        "audio.transcribe"
+      ],
       "list_models": true,
       "suggest": {
-        "chat": ["gpt-5", "gpt-5-mini"],
-        "vision": ["gpt-5"],
-        "image.generate": ["gpt-image-1"],
-        "image.edit": ["gpt-image-1"],
-        "audio.speech": ["gpt-4o-mini-tts"],
-        "audio.transcribe": ["gpt-4o-transcribe"]
+        "chat": [
+          "gpt-5",
+          "gpt-5-mini"
+        ],
+        "vision": [
+          "gpt-5"
+        ],
+        "image.generate": [
+          "gpt-image-1"
+        ],
+        "image.edit": [
+          "gpt-image-1"
+        ],
+        "audio.speech": [
+          "gpt-4o-mini-tts"
+        ],
+        "audio.transcribe": [
+          "gpt-4o-transcribe"
+        ]
       },
       "fallback": [
-        {"model": "gpt-5", "capabilities": ["chat", "vision"]},
-        {"model": "gpt-5-mini", "capabilities": ["chat", "vision"]},
-        {"model": "gpt-image-1", "capabilities": ["image.generate", "image.edit"]},
-        {"model": "gpt-4o-mini-tts", "capabilities": ["audio.speech"]},
-        {"model": "gpt-4o-transcribe", "capabilities": ["audio.transcribe"]},
-        {"model": "whisper-1", "capabilities": ["audio.transcribe"]}
+        {
+          "model": "gpt-5",
+          "capabilities": [
+            "chat",
+            "vision"
+          ]
+        },
+        {
+          "model": "gpt-5-mini",
+          "capabilities": [
+            "chat",
+            "vision"
+          ]
+        },
+        {
+          "model": "gpt-image-1",
+          "capabilities": [
+            "image.generate",
+            "image.edit"
+          ]
+        },
+        {
+          "model": "gpt-4o-mini-tts",
+          "capabilities": [
+            "audio.speech"
+          ]
+        },
+        {
+          "model": "gpt-4o-transcribe",
+          "capabilities": [
+            "audio.transcribe"
+          ]
+        },
+        {
+          "model": "whisper-1",
+          "capabilities": [
+            "audio.transcribe"
+          ]
+        }
       ],
       "hint": "Key from the vendor's API keys page",
       "console_url": "https://platform.openai.com/api-keys"
@@ -71,30 +133,84 @@
       "kind": "api_key",
       "base_url": "",
       "provider": "anthropic",
-      "capabilities": ["chat", "vision"],
+      "capabilities": [
+        "chat",
+        "vision"
+      ],
       "list_models": true,
-      "suggest": {"chat": ["claude-sonnet-*"], "vision": ["claude-sonnet-*"]},
+      "suggest": {
+        "chat": [
+          "claude-sonnet-*"
+        ],
+        "vision": [
+          "claude-sonnet-*"
+        ]
+      },
       "fallback": [
-        {"model": "claude-sonnet-4-5", "capabilities": ["chat", "vision"]},
-        {"model": "claude-opus-4-1", "capabilities": ["chat", "vision"]},
-        {"model": "claude-haiku-4-5", "capabilities": ["chat", "vision"]}
+        {
+          "model": "claude-sonnet-4-5",
+          "capabilities": [
+            "chat",
+            "vision"
+          ]
+        },
+        {
+          "model": "claude-opus-4-1",
+          "capabilities": [
+            "chat",
+            "vision"
+          ]
+        },
+        {
+          "model": "claude-haiku-4-5",
+          "capabilities": [
+            "chat",
+            "vision"
+          ]
+        }
       ],
       "console_url": "https://console.anthropic.com/settings/keys"
     },
     {
       "id": "gemini",
-      "title": "Google Gemini API",
+      "title": "Gemini API",
       "group": "api_key",
       "adapter": "openai",
       "kind": "api_key_base_url",
       "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
       "provider": "google",
-      "capabilities": ["chat", "vision"],
+      "capabilities": [
+        "chat",
+        "vision"
+      ],
       "list_models": true,
-      "suggest": {"chat": ["models/gemini-*-pro", "gemini-*-pro", "models/gemini-*-flash", "gemini-*-flash"], "vision": ["models/gemini-*-flash", "gemini-*-flash"]},
+      "suggest": {
+        "chat": [
+          "models/gemini-*-pro",
+          "gemini-*-pro",
+          "models/gemini-*-flash",
+          "gemini-*-flash"
+        ],
+        "vision": [
+          "models/gemini-*-flash",
+          "gemini-*-flash"
+        ]
+      },
       "fallback": [
-        {"model": "gemini-2.5-pro", "capabilities": ["chat", "vision"]},
-        {"model": "gemini-2.5-flash", "capabilities": ["chat", "vision"]}
+        {
+          "model": "gemini-2.5-pro",
+          "capabilities": [
+            "chat",
+            "vision"
+          ]
+        },
+        {
+          "model": "gemini-2.5-flash",
+          "capabilities": [
+            "chat",
+            "vision"
+          ]
+        }
       ],
       "hint": "Key from Google AI Studio"
     },
@@ -106,48 +222,114 @@
       "kind": "api_key_base_url",
       "base_url": "https://api.deepseek.com",
       "provider": "deepseek",
-      "capabilities": ["chat"],
-      "list_models": true,
-      "suggest": {"chat": ["deepseek-chat", "deepseek-reasoner"]},
-      "fallback": [
-        {"model": "deepseek-chat", "capabilities": ["chat"]},
-        {"model": "deepseek-reasoner", "capabilities": ["chat"]}
+      "capabilities": [
+        "chat"
       ],
-      "balance": {"url": "https://api.deepseek.com/user/balance", "format": "deepseek"}
+      "list_models": true,
+      "suggest": {
+        "chat": [
+          "deepseek-chat",
+          "deepseek-reasoner"
+        ]
+      },
+      "fallback": [
+        {
+          "model": "deepseek-chat",
+          "capabilities": [
+            "chat"
+          ]
+        },
+        {
+          "model": "deepseek-reasoner",
+          "capabilities": [
+            "chat"
+          ]
+        }
+      ],
+      "balance": {
+        "url": "https://api.deepseek.com/user/balance",
+        "format": "deepseek"
+      }
     },
     {
       "id": "kimi",
       "title": "Kimi (Moonshot)",
-      "title_zh": "Kimi（月之暗面）",
+      "title_zh": "Kimi",
       "group": "api_key",
       "adapter": "openai",
       "kind": "api_key_base_url",
       "base_url": "https://api.moonshot.cn/v1",
       "provider": "moonshotai-cn",
-      "capabilities": ["chat", "vision"],
+      "capabilities": [
+        "chat",
+        "vision"
+      ],
       "list_models": true,
-      "suggest": {"chat": ["kimi-k2*"], "vision": ["moonshot-v1-*-vision-preview"]},
+      "suggest": {
+        "chat": [
+          "kimi-k2*"
+        ],
+        "vision": [
+          "moonshot-v1-*-vision-preview"
+        ]
+      },
       "fallback": [
-        {"model": "kimi-k2-0905-preview", "capabilities": ["chat"]},
-        {"model": "moonshot-v1-32k-vision-preview", "capabilities": ["vision"]}
+        {
+          "model": "kimi-k2-0905-preview",
+          "capabilities": [
+            "chat"
+          ]
+        },
+        {
+          "model": "moonshot-v1-32k-vision-preview",
+          "capabilities": [
+            "vision"
+          ]
+        }
       ]
     },
     {
       "id": "qwen",
-      "title": "Qwen (Alibaba Cloud Model Studio)",
-      "title_zh": "通义千问（阿里云百炼）",
+      "title": "Qwen",
+      "title_zh": "通义千问",
       "group": "api_key",
       "adapter": "openai",
       "kind": "api_key_base_url",
       "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
       "provider": "alibaba-cn",
-      "capabilities": ["chat", "vision"],
+      "capabilities": [
+        "chat",
+        "vision"
+      ],
       "list_models": true,
-      "suggest": {"chat": ["qwen-max", "qwen-plus"], "vision": ["qwen-vl-max"]},
+      "suggest": {
+        "chat": [
+          "qwen-max",
+          "qwen-plus"
+        ],
+        "vision": [
+          "qwen-vl-max"
+        ]
+      },
       "fallback": [
-        {"model": "qwen-max", "capabilities": ["chat"]},
-        {"model": "qwen-plus", "capabilities": ["chat"]},
-        {"model": "qwen-vl-max", "capabilities": ["vision"]}
+        {
+          "model": "qwen-max",
+          "capabilities": [
+            "chat"
+          ]
+        },
+        {
+          "model": "qwen-plus",
+          "capabilities": [
+            "chat"
+          ]
+        },
+        {
+          "model": "qwen-vl-max",
+          "capabilities": [
+            "vision"
+          ]
+        }
       ]
     },
     {
@@ -159,13 +341,40 @@
       "kind": "api_key_base_url",
       "base_url": "https://open.bigmodel.cn/api/paas/v4",
       "provider": "zhipuai",
-      "capabilities": ["chat", "vision"],
+      "capabilities": [
+        "chat",
+        "vision"
+      ],
       "list_models": true,
-      "suggest": {"chat": ["glm-4.6", "glm-4.5"], "vision": ["glm-4.5v", "glm-4v*"]},
+      "suggest": {
+        "chat": [
+          "glm-4.6",
+          "glm-4.5"
+        ],
+        "vision": [
+          "glm-4.5v",
+          "glm-4v*"
+        ]
+      },
       "fallback": [
-        {"model": "glm-4.6", "capabilities": ["chat"]},
-        {"model": "glm-4.5-air", "capabilities": ["chat"]},
-        {"model": "glm-4.5v", "capabilities": ["vision"]}
+        {
+          "model": "glm-4.6",
+          "capabilities": [
+            "chat"
+          ]
+        },
+        {
+          "model": "glm-4.5-air",
+          "capabilities": [
+            "chat"
+          ]
+        },
+        {
+          "model": "glm-4.5v",
+          "capabilities": [
+            "vision"
+          ]
+        }
       ]
     },
     {
@@ -177,17 +386,59 @@
       "kind": "api_key_base_url",
       "base_url": "https://api.siliconflow.cn/v1",
       "provider": "siliconflow",
-      "capabilities": ["chat", "vision", "image.generate", "audio.speech", "audio.transcribe"],
-      "list_models": true,
-      "suggest": {"chat": ["deepseek-ai/DeepSeek-V3*", "Qwen/Qwen3-*"], "vision": ["Qwen/Qwen2.5-VL-*"], "image.generate": ["Kwai-Kolors/Kolors"],
-                  "audio.transcribe": ["FunAudioLLM/SenseVoiceSmall"]},
-      "fallback": [
-        {"model": "deepseek-ai/DeepSeek-V3", "capabilities": ["chat"]},
-        {"model": "Qwen/Qwen2.5-VL-72B-Instruct", "capabilities": ["vision"]},
-        {"model": "Kwai-Kolors/Kolors", "capabilities": ["image.generate"]},
-        {"model": "FunAudioLLM/SenseVoiceSmall", "capabilities": ["audio.transcribe"]}
+      "capabilities": [
+        "chat",
+        "vision",
+        "image.generate",
+        "audio.speech",
+        "audio.transcribe"
       ],
-      "balance": {"url": "https://api.siliconflow.cn/v1/user/info", "format": "siliconflow"}
+      "list_models": true,
+      "suggest": {
+        "chat": [
+          "deepseek-ai/DeepSeek-V3*",
+          "Qwen/Qwen3-*"
+        ],
+        "vision": [
+          "Qwen/Qwen2.5-VL-*"
+        ],
+        "image.generate": [
+          "Kwai-Kolors/Kolors"
+        ],
+        "audio.transcribe": [
+          "FunAudioLLM/SenseVoiceSmall"
+        ]
+      },
+      "fallback": [
+        {
+          "model": "deepseek-ai/DeepSeek-V3",
+          "capabilities": [
+            "chat"
+          ]
+        },
+        {
+          "model": "Qwen/Qwen2.5-VL-72B-Instruct",
+          "capabilities": [
+            "vision"
+          ]
+        },
+        {
+          "model": "Kwai-Kolors/Kolors",
+          "capabilities": [
+            "image.generate"
+          ]
+        },
+        {
+          "model": "FunAudioLLM/SenseVoiceSmall",
+          "capabilities": [
+            "audio.transcribe"
+          ]
+        }
+      ],
+      "balance": {
+        "url": "https://api.siliconflow.cn/v1/user/info",
+        "format": "siliconflow"
+      }
     },
     {
       "id": "openrouter",
@@ -197,15 +448,47 @@
       "kind": "api_key_base_url",
       "base_url": "https://openrouter.ai/api/v1",
       "provider": "openrouter",
-      "capabilities": ["chat", "vision"],
-      "list_models": true,
-      "suggest": {"chat": ["anthropic/claude-sonnet-*", "openai/gpt-5"], "vision": ["google/gemini-*-flash"]},
-      "fallback": [
-        {"model": "anthropic/claude-sonnet-4.5", "capabilities": ["chat", "vision"]},
-        {"model": "openai/gpt-5", "capabilities": ["chat", "vision"]},
-        {"model": "google/gemini-2.5-flash", "capabilities": ["chat", "vision"]}
+      "capabilities": [
+        "chat",
+        "vision"
       ],
-      "balance": {"url": "https://openrouter.ai/api/v1/key", "format": "openrouter"}
+      "list_models": true,
+      "suggest": {
+        "chat": [
+          "anthropic/claude-sonnet-*",
+          "openai/gpt-5"
+        ],
+        "vision": [
+          "google/gemini-*-flash"
+        ]
+      },
+      "fallback": [
+        {
+          "model": "anthropic/claude-sonnet-4.5",
+          "capabilities": [
+            "chat",
+            "vision"
+          ]
+        },
+        {
+          "model": "openai/gpt-5",
+          "capabilities": [
+            "chat",
+            "vision"
+          ]
+        },
+        {
+          "model": "google/gemini-2.5-flash",
+          "capabilities": [
+            "chat",
+            "vision"
+          ]
+        }
+      ],
+      "balance": {
+        "url": "https://openrouter.ai/api/v1/key",
+        "format": "openrouter"
+      }
     },
     {
       "id": "xai",
@@ -215,10 +498,25 @@
       "kind": "api_key_base_url",
       "base_url": "https://api.x.ai/v1",
       "provider": "xai",
-      "capabilities": ["chat", "vision"],
+      "capabilities": [
+        "chat",
+        "vision"
+      ],
       "list_models": true,
-      "suggest": {"chat": ["grok-4*"]},
-      "fallback": [{"model": "grok-4", "capabilities": ["chat", "vision"]}]
+      "suggest": {
+        "chat": [
+          "grok-4*"
+        ]
+      },
+      "fallback": [
+        {
+          "model": "grok-4",
+          "capabilities": [
+            "chat",
+            "vision"
+          ]
+        }
+      ]
     },
     {
       "id": "mistral",
@@ -228,12 +526,32 @@
       "kind": "api_key_base_url",
       "base_url": "https://api.mistral.ai/v1",
       "provider": "mistral",
-      "capabilities": ["chat", "vision"],
+      "capabilities": [
+        "chat",
+        "vision"
+      ],
       "list_models": true,
-      "suggest": {"chat": ["mistral-large-latest"], "vision": ["pixtral-large-latest"]},
+      "suggest": {
+        "chat": [
+          "mistral-large-latest"
+        ],
+        "vision": [
+          "pixtral-large-latest"
+        ]
+      },
       "fallback": [
-        {"model": "mistral-large-latest", "capabilities": ["chat"]},
-        {"model": "pixtral-large-latest", "capabilities": ["vision"]}
+        {
+          "model": "mistral-large-latest",
+          "capabilities": [
+            "chat"
+          ]
+        },
+        {
+          "model": "pixtral-large-latest",
+          "capabilities": [
+            "vision"
+          ]
+        }
       ]
     },
     {
@@ -244,12 +562,32 @@
       "kind": "api_key_base_url",
       "base_url": "https://api.groq.com/openai/v1",
       "provider": "groq",
-      "capabilities": ["chat", "audio.transcribe"],
+      "capabilities": [
+        "chat",
+        "audio.transcribe"
+      ],
       "list_models": true,
-      "suggest": {"chat": ["llama-3.3-70b-versatile"], "audio.transcribe": ["whisper-large-v3-turbo"]},
+      "suggest": {
+        "chat": [
+          "llama-3.3-70b-versatile"
+        ],
+        "audio.transcribe": [
+          "whisper-large-v3-turbo"
+        ]
+      },
       "fallback": [
-        {"model": "llama-3.3-70b-versatile", "capabilities": ["chat"]},
-        {"model": "whisper-large-v3-turbo", "capabilities": ["audio.transcribe"]}
+        {
+          "model": "llama-3.3-70b-versatile",
+          "capabilities": [
+            "chat"
+          ]
+        },
+        {
+          "model": "whisper-large-v3-turbo",
+          "capabilities": [
+            "audio.transcribe"
+          ]
+        }
       ]
     },
     {
@@ -260,12 +598,33 @@
       "kind": "api_key_base_url",
       "base_url": "https://api.together.xyz/v1",
       "provider": "togetherai",
-      "capabilities": ["chat", "vision", "image.generate"],
+      "capabilities": [
+        "chat",
+        "vision",
+        "image.generate"
+      ],
       "list_models": true,
-      "suggest": {"chat": ["meta-llama/Llama-3.3-70B-Instruct-Turbo"], "image.generate": ["black-forest-labs/FLUX.1-schnell*"]},
+      "suggest": {
+        "chat": [
+          "meta-llama/Llama-3.3-70B-Instruct-Turbo"
+        ],
+        "image.generate": [
+          "black-forest-labs/FLUX.1-schnell*"
+        ]
+      },
       "fallback": [
-        {"model": "meta-llama/Llama-3.3-70B-Instruct-Turbo", "capabilities": ["chat"]},
-        {"model": "black-forest-labs/FLUX.1-schnell", "capabilities": ["image.generate"]}
+        {
+          "model": "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+          "capabilities": [
+            "chat"
+          ]
+        },
+        {
+          "model": "black-forest-labs/FLUX.1-schnell",
+          "capabilities": [
+            "image.generate"
+          ]
+        }
       ]
     },
     {
@@ -274,12 +633,41 @@
       "group": "api_key",
       "adapter": "fal",
       "kind": "api_key",
-      "capabilities": ["image.generate", "image.edit", "video.generate", "3d.generate", "audio.speech", "audio.music"],
-      "suggest": {"3d.generate": ["fal-ai/hyper3d/rodin"], "image.generate": ["fal-ai/flux/dev"]},
+      "capabilities": [
+        "image.generate",
+        "image.edit",
+        "video.generate",
+        "3d.generate",
+        "audio.speech",
+        "audio.music"
+      ],
+      "suggest": {
+        "3d.generate": [
+          "fal-ai/hyper3d/rodin"
+        ],
+        "image.generate": [
+          "fal-ai/flux/dev"
+        ]
+      },
       "fallback": [
-        {"model": "fal-ai/flux/dev", "capabilities": ["image.generate"]},
-        {"model": "fal-ai/flux-pro/kontext", "capabilities": ["image.edit"]},
-        {"model": "fal-ai/kling-video/v2.1/standard/text-to-video", "capabilities": ["video.generate"]}
+        {
+          "model": "fal-ai/flux/dev",
+          "capabilities": [
+            "image.generate"
+          ]
+        },
+        {
+          "model": "fal-ai/flux-pro/kontext",
+          "capabilities": [
+            "image.edit"
+          ]
+        },
+        {
+          "model": "fal-ai/kling-video/v2.1/standard/text-to-video",
+          "capabilities": [
+            "video.generate"
+          ]
+        }
       ],
       "hint": "Key from fal.ai → Dashboard → Keys",
       "console_url": "https://fal.ai/dashboard/keys"
@@ -290,12 +678,38 @@
       "group": "api_key",
       "adapter": "replicate",
       "kind": "api_key",
-      "capabilities": ["image.generate", "image.edit", "video.generate", "audio.speech", "audio.music", "3d.generate"],
-      "suggest": {"image.generate": ["black-forest-labs/flux-schnell"]},
+      "capabilities": [
+        "image.generate",
+        "image.edit",
+        "video.generate",
+        "audio.speech",
+        "audio.music",
+        "3d.generate"
+      ],
+      "suggest": {
+        "image.generate": [
+          "black-forest-labs/flux-schnell"
+        ]
+      },
       "fallback": [
-        {"model": "black-forest-labs/flux-schnell", "capabilities": ["image.generate"]},
-        {"model": "black-forest-labs/flux-kontext-pro", "capabilities": ["image.edit"]},
-        {"model": "minimax/music-01", "capabilities": ["audio.music"]}
+        {
+          "model": "black-forest-labs/flux-schnell",
+          "capabilities": [
+            "image.generate"
+          ]
+        },
+        {
+          "model": "black-forest-labs/flux-kontext-pro",
+          "capabilities": [
+            "image.edit"
+          ]
+        },
+        {
+          "model": "minimax/music-01",
+          "capabilities": [
+            "audio.music"
+          ]
+        }
       ],
       "hint": "API token from replicate.com",
       "console_url": "https://replicate.com/account/api-tokens"
@@ -306,57 +720,81 @@
       "group": "api_key",
       "adapter": "manifest:tripo3d",
       "kind": "api_key",
-      "capabilities": ["3d.generate"],
-      "suggest": {"3d.generate": ["v2.5-*"]}
+      "capabilities": [
+        "3d.generate"
+      ],
+      "suggest": {
+        "3d.generate": [
+          "v2.5-*"
+        ]
+      }
     },
     {
       "id": "ollama",
-      "title": "Ollama (local)",
-      "title_zh": "Ollama（本机模型）",
+      "title": "Ollama",
+      "title_zh": "Ollama",
       "group": "local",
       "adapter": "openai",
       "kind": "local",
       "base_url": "http://127.0.0.1:11434/v1",
-      "capabilities": ["chat", "vision"],
+      "capabilities": [
+        "chat",
+        "vision"
+      ],
       "list_models": true,
       "hint": "Models you pulled with ollama"
     },
     {
       "id": "magpie",
-      "title": "magpie gateway (local)",
-      "title_zh": "magpie 网关（本机）",
+      "title": "magpie gateway",
+      "title_zh": "magpie 网关",
       "group": "local",
       "adapter": "openai",
       "kind": "api_key_base_url",
       "base_url": "http://127.0.0.1:3425",
-      "extra": {"static_key": "magpie"},
-      "capabilities": ["chat", "vision"],
+      "extra": {
+        "static_key": "magpie"
+      },
+      "capabilities": [
+        "chat",
+        "vision"
+      ],
       "list_models": true,
       "hint": "A running magpie gateway is used as an OpenAI-compatible endpoint; its models come from /v1/models"
     },
     {
       "id": "openai-compatible",
-      "title": "OpenAI-compatible endpoint",
+      "title": "OpenAI-compatible",
       "title_zh": "OpenAI 兼容接口",
       "group": "other",
       "adapter": "openai",
       "kind": "api_key_base_url",
       "base_url": "https://",
       "custom_url": true,
-      "capabilities": ["chat", "vision", "image.generate", "image.edit", "audio.speech", "audio.transcribe"],
+      "capabilities": [
+        "chat",
+        "vision",
+        "image.generate",
+        "image.edit",
+        "audio.speech",
+        "audio.transcribe"
+      ],
       "list_models": true,
       "hint": "Any relay or vendor that speaks the OpenAI API"
     },
     {
       "id": "anthropic-compatible",
-      "title": "Anthropic-compatible endpoint",
+      "title": "Anthropic-compatible",
       "title_zh": "Anthropic 兼容接口",
       "group": "other",
       "adapter": "anthropic",
       "kind": "api_key_base_url",
       "base_url": "https://",
       "custom_url": true,
-      "capabilities": ["chat", "vision"],
+      "capabilities": [
+        "chat",
+        "vision"
+      ],
       "list_models": true
     }
   ]
