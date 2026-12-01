@@ -159,7 +159,8 @@ class LoginSession:
                 except Exception as exc:  # refused: shown in the panel as an error, never as a button
                     res = {"url": "", "opened": False, "where": "refused", "error": str(exc)}
                 with self._lock:
-                    if res.get("url") and res["url"] not in self.urls:
+                    # one cap for spooled and printed URLs together (they arrive on two threads)
+                    if res.get("url") and res["url"] not in self.urls and len(self.urls) < MAX_SPOOL_URLS:
                         self.urls.append(res["url"])
                     self.opened.append(res)
             if done:
@@ -223,19 +224,23 @@ class LoginSession:
     def listening(self, port: int) -> bool | None:
         """Does a process of this login's own tree hold a socket listening on loopback
         ``port``? /proc/<pid>/net/tcp* lists the whole network namespace, so each LISTEN row's
-        socket inode must be one of the tree's own open sockets (/proc/<pid>/fd). None when
-        that cannot be read (the check is then skipped rather than trusted)."""
+        socket inode must be one of the tree's own open sockets (/proc/<pid>/fd). Processes
+        whose fds cannot be read (a root-owned ``sudo``/``ip netns exec`` hop) are skipped.
+        If none can be read, a LISTEN row in the tree's own namespace is the fallback.
+        None only when /proc has no TCP tables at all; the caller then refuses."""
         import os
 
         if not Path("/proc/self/net/tcp").exists():
             return None
         inodes: set[str] = set()
+        readable = 0
         tree = self.process_tree()
         for pid in tree:
             try:
                 fds = os.listdir(f"/proc/{pid}/fd")
             except OSError:
-                return None
+                continue  # another user's process of the tree: skipped, not a reason to give up
+            readable += 1
             for fd in fds:
                 try:
                     link = os.readlink(f"/proc/{pid}/fd/{fd}")
@@ -245,19 +250,21 @@ class LoginSession:
                     inodes.add(link[8:-1])
         want = f"{port:04X}"
         loop4 = ("0100007F", "00000000")
+        tables = 0
         for pid in tree:
             for name in ("tcp", "tcp6"):
                 try:
                     rows = Path(f"/proc/{pid}/net/{name}").read_text().splitlines()[1:]
                 except OSError:
                     continue
+                tables += 1
                 for row in rows:
                     cols = row.split()
                     if len(cols) > 9 and cols[3] == "0A":  # LISTEN
                         addr, _, p = cols[1].partition(":")
-                        if p == want and (name == "tcp6" or addr in loop4) and cols[9] in inodes:
+                        if p == want and (name == "tcp6" or addr in loop4) and (cols[9] in inodes or not readable):
                             return True
-        return False
+        return False if tables else None
 
     def view(self) -> dict[str, Any]:
         with self._lock:

@@ -285,37 +285,51 @@ class MeshKernel:
         return self.settings_store.update(_upd)
 
     def token_price(self, adapter_id: str, model: str) -> tuple[float, float] | None:
-        """USD per 1M (input, output) tokens: catalog hint, else models.dev."""
+        """USD per 1M (input, output) tokens: catalog hint, else models.dev (the credential's
+        own provider first). A price that is not a finite amount, not negative, is ignored."""
+        from .util import finite_usd
+
         for m in self.catalog.models:
             if m.get("adapter") == adapter_id and m.get("model") == model and m.get("price_in_mtok") is not None:
-                return float(m["price_in_mtok"]), float(m.get("price_out_mtok") or m["price_in_mtok"])
+                pin, pout = m["price_in_mtok"], m.get("price_out_mtok") or m["price_in_mtok"]
+                if finite_usd(pin) and finite_usd(pout):
+                    return float(pin), float(pout)
+        cost = self._models_dev_cost(adapter_id, model)
+        if cost is None:
+            return None
+        return float(cost["input"]), float(cost["output"] if finite_usd(cost.get("output")) and cost.get("output") else cost["input"])
+
+    def _models_dev_cost(self, adapter_id: str, model: str) -> dict[str, Any] | None:
+        """models.dev's cost entry for a model: from the credential's own provider, else the
+        first other provider listing it; only entries with a valid input price."""
+        from .util import finite_usd
+
         try:
             doc = self.schemas.models_dev()
         except MeshError:
             return None
-        provider = {"openai": "openai", "anthropic": "anthropic", "claude_cli": "anthropic", "codex_cli": "openai", "gemini_cli": "google"}.get(adapter_id)
+        if not isinstance(doc, dict):
+            return None
+        provider = {"openai": "openai", "anthropic": "anthropic", "claude_cli": "anthropic", "codex_cli": "openai", "gemini_cli": "google",
+                    "gemini": "google"}.get(adapter_id)
         providers = [provider] if provider in doc else []
         providers += [p for p in doc if p not in providers]
         for p in providers:
             info = ((doc.get(p) or {}).get("models") or {}).get(model)
-            cost = (info or {}).get("cost") or {}
-            if isinstance(cost.get("input"), (int, float)):
-                return float(cost["input"]), float(cost.get("output") or cost["input"])
+            cost = (info or {}).get("cost") if isinstance(info, dict) else None
+            if isinstance(cost, dict) and finite_usd(cost.get("input")):
+                return cost
         return None
 
     def cache_price(self, adapter_id: str, model: str, price_in: float) -> tuple[float, float]:
-        """USD per 1M (cache read, cache write) tokens from models.dev; without data, the
-        input price and 1.25 times it (never cheaper than the vendor bills)."""
-        try:
-            doc = self.schemas.models_dev()
-        except MeshError:
-            doc = {}
-        for p in doc.values() if isinstance(doc, dict) else []:
-            cost = ((((p or {}).get("models") or {}).get(model)) or {}).get("cost") or {}
-            if isinstance(cost.get("input"), (int, float)):
-                r, w = cost.get("cache_read"), cost.get("cache_write")
-                return (float(r) if isinstance(r, (int, float)) else price_in, float(w) if isinstance(w, (int, float)) else price_in * 1.25)
-        return price_in, price_in * 1.25
+        """USD per 1M (cache read, cache write) tokens from models.dev (the same provider entry
+        as the input price); without valid data, the input price and 1.25 times it (never
+        cheaper than the vendor bills)."""
+        from .util import finite_usd
+
+        cost = self._models_dev_cost(adapter_id, model) or {}
+        r, w = cost.get("cache_read"), cost.get("cache_write")
+        return (float(r) if finite_usd(r) else price_in, float(w) if finite_usd(w) else price_in * 1.25)
 
     def token_cost(self, adapter_id: str, model: str, tokens_in: float, tokens_out: float,
                    cache_read: float = 0, cache_write: float = 0) -> float | None:
@@ -339,7 +353,10 @@ class MeshKernel:
         hint = self.catalog.model_hints(aid, member.model, capability)
         opts = effective_cost_options((request or {}).get("options") or {}, (request or {}).get("params") or {})
         p = (member.params or {}).get("_price_usd", hint.get("price_usd"))
-        if isinstance(p, (int, float)):
+        if p is not None:
+            from .util import cost_number
+
+            p = cost_number(p, "the member's price (_price_usd)", 1e6)  # NaN, negative or absurd: refused
             unit = hint.get("price_unit") or "call"
             if unit == "image":
                 return float(p) * max(1, int(opts.get("count") or 1))
@@ -358,13 +375,17 @@ class MeshKernel:
 
     def _estimate(self, capability: str, group: RoutingGroup, request: dict[str, Any] | None = None) -> tuple[float | None, bool]:
         """(highest known member estimate, whether any member's price is unknown)."""
+        from .util import finite_usd
+
         known, unknown = [], False
         for m in group.members:
             e = self.member_estimate(capability, m, request)
             if e is None:
                 unknown = True
+            elif not finite_usd(e):  # max() would hide a NaN; never compare what is not a number
+                raise InvalidRequest(f"the cost estimate for member {m.credential}/{m.model} is not a finite amount")
             else:
-                known.append(e)
+                known.append(float(e))
         return (max(known) if known else None), unknown
 
     def _guard(self, capability: str, group: RoutingGroup, request: dict[str, Any] | None = None) -> tuple[str | None, float | None]:
@@ -925,8 +946,9 @@ class MeshKernel:
             if not safe_callback_path(p.path) or p.path != callbacks.get(p.port or 0):
                 raise InvalidRequest("this local address is not the sign-in's callback")
             listening = session.listening(p.port) if hasattr(session, "listening") else None
-            if listening is False:
-                raise InvalidRequest("nothing of this sign-in listens on that local port")
+            if listening is not True:  # unknown is refused too, never taken as a pass
+                raise InvalidRequest("nothing of this sign-in listens on that local port" if listening is False
+                                     else "cannot confirm that this sign-in listens on that local port")
         elif session is not None and not getattr(session, "callback_learned", True):
             # only this login's own authorize URL (the CLI's known endpoint or its recipe's) may
             # name the callback; any other page leaves the one-time learning unused

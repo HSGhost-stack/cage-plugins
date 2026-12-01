@@ -516,6 +516,13 @@ async function renderSpend(main) {
     Object.entries(rows).sort((a, b) => b[1].usd - a[1].usd).map(([k, v]) => h("tr", {}, h("td", {}, label(k)), h("td", {}, v.calls), h("td", {}, usd(v.usd))))));
   main.append(table(t("spend.byCap"), data.stats.by_capability, capName), table(t("spend.byVendor"), data.stats.by_vendor, (x) => x));
   if (data.stats.calls_without_price) main.append(h("p", { class: "muted small" }, t("spend.unpriced", { n: data.stats.calls_without_price })));
+  if (data.stats.ledger_bad) {
+    main.append(h("div", { class: "card wide" }, h("p", {}, t("spend.ledgerBad", { n: data.stats.ledger_bad })),
+      h("button", { onclick: async () => {
+        const r = await guard(() => panel("spend.repair_ledger", {}));
+        if (r) { notify(t("spend.repaired", { n: (r.events || 0) + (r.pending || 0) })); renderSpend(main); }
+      } }, t("spend.repair"))));
+  }
 }
 
 // ---------- page 5: jobs ----------

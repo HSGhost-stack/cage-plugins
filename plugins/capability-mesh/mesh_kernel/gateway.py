@@ -15,7 +15,9 @@ pointed here instead of at the vendor. The gateway:
   * drops whatever auth headers the CLI sent.
 
 2xx answers are relayed as they arrive (SSE included, chunked to the CLI), with a
-copy kept for usage accounting; other answers are returned whole.
+copy kept for usage accounting; other answers are returned whole. Only each
+protocol's own model-call and model-listing paths are forwarded. A 2xx answer
+whose usage cannot be read is booked at the request's estimate, never at $0.
 """
 
 from __future__ import annotations
@@ -56,6 +58,7 @@ class _Relay:
     def head(self, status: int, headers: dict[str, str]) -> None:
         h = self.h
         h.close_connection = True
+        h._mesh_started = True  # type: ignore[attr-defined]
         h.send_response(status)
         for k, v in headers.items():
             if k.lower() not in HOP and k.lower() not in ("set-cookie", "content-encoding"):
@@ -101,6 +104,8 @@ class GatewaySession:
     guard: Any = None
     cost: float = 0.0
     unpriced: int = 0
+    #: 2xx answers without readable usage, booked at their estimate
+    estimated: int = 0
     cache_read: int = 0
     cache_write: int = 0
     stopped: str = ""
@@ -141,7 +146,15 @@ class LocalGateway:
 
             def _any(self) -> None:
                 self.via_unix = via_unix
-                gw._handle(self)
+                try:
+                    gw._handle(self)
+                except Exception:  # never a silent dead connection: answer 500 if nothing was sent yet
+                    self.close_connection = True
+                    if not getattr(self, "_mesh_started", False):
+                        try:
+                            gw._err(self, 500, "gateway_error", "the gateway could not handle this request")
+                        except OSError:
+                            pass
 
             do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = _any  # noqa: N815
 
@@ -214,7 +227,7 @@ class LocalGateway:
                 "output_tokens": s.output_tokens, "cache_read_tokens": s.cache_read, "cache_write_tokens": s.cache_write,
                 # the known part stays (it counts toward caps); ``unpriced`` says how many requests had no price
                 "cost_usd": round(s.cost, 6) if s.pricer else None, "unpriced": s.unpriced,
-                "stopped": s.stopped}
+                "estimated": s.estimated, "stopped": s.stopped}
 
     def stopped(self, key: str) -> str:
         with self._lock:
@@ -239,6 +252,7 @@ class LocalGateway:
 
     def _reply(self, h: BaseHTTPRequestHandler, status: int, body: bytes, headers: dict[str, str] | None = None) -> None:
         h.close_connection = True  # one request per connection: no framing carried over
+        h._mesh_started = True  # type: ignore[attr-defined]
         h.send_response(status)
         for k, v in (headers or {"Content-Type": "application/json"}).items():
             h.send_header(k, v)
@@ -286,13 +300,17 @@ class LocalGateway:
             self._err(h, 403, "permission_error", f"model {model!r} was refused for this job (allowed: {allowed}); to allow it, {hint}")
             return
         # reserve this request's estimate before forwarding, so parallel requests cannot all pass the guard
-        est = 0.0
-        if model is not None and sess.pricer is not None:
+        kind = request_kind(rest, sess.protocol)
+        est, est_priced = 0.0, False
+        if model is not None and sess.pricer is not None and kind != "count":
             try:
-                est = request_estimate(sess.pricer, model, body)
+                e = request_estimate(sess.pricer, model, body, kind=kind, unpriced=None)
             except _BadBody as exc:
                 self._err(h, exc.status, "invalid_request_error", str(exc))
                 return
+            est, est_priced = (0.0, False) if e is None else (e, True)
+        if sess.protocol == "openai" and kind == "generate" and rest.endswith("/chat/completions"):
+            body = with_stream_usage(body)  # a chat stream reports its usage only when asked to
         if not finite_usd(est):  # fail closed: never add a value the guard cannot compare
             self._err(h, 402, "spend_limit", "this request's spend estimate is not a finite amount")
             return
@@ -323,8 +341,7 @@ class LocalGateway:
             if not relay.started:
                 self._reply(h, 502, ('{"error":{"type":"gateway_error","code":"%s","message":%s}}' % (exc.code, _json_str(str(exc)))).encode())
             return
-        tin, tout = usage_of(resp.body)
-        cr, cw = cache_usage_of(resp.body)
+        tin, tout, cr, cw, found = read_usage(resp.body)
         with sess.lock:
             sess.requests += 1
             sess.reserved -= est
@@ -334,9 +351,14 @@ class LocalGateway:
             sess.output_tokens += tout
             sess.cache_read += cr
             sess.cache_write += cw
-            if model and sess.pricer is not None:
+            if model and sess.pricer is not None and kind != "count":
                 # each request priced by its own model; cache tokens at the cache prices
-                if cr or cw:
+                if 200 <= resp.status < 300 and not found:
+                    # billed, but its usage cannot be read (e.g. a stream that does not report it):
+                    # book the estimate, so the caps still hold
+                    c = est if est_priced else None
+                    sess.estimated += 1
+                elif cr or cw:
                     c = sess.pricer(model, tin, tout, cache_read=cr, cache_write=cw)
                 else:
                     c = sess.pricer(model, tin, tout) if (tin or tout) else 0.0
@@ -435,6 +457,40 @@ _SEG_SAFE = ":@-._~!$&'()*+,="
 GEMINI_METHODS = ("generateContent", "streamGenerateContent", "countTokens", "embedContent")
 GEMINI_CALL = re.compile(r"^/v1[a-z0-9]*/models/([A-Za-z0-9._-]+):(" + "|".join(GEMINI_METHODS) + r")$")
 GEMINI_READ = re.compile(r"^/v1[a-z0-9]*/models(?:/[A-Za-z0-9._-]+)?$")
+#: OpenAI-style bases already end in /v1 (or the subscription's backend path), so the CLI
+#: sends /responses etc.; a leading /v1 is accepted as well
+OPENAI_CALL = re.compile(r"^(?:/v1)?/(?:responses|responses/compact|responses/input_tokens|chat/completions|completions|embeddings)$")
+OPENAI_READ = re.compile(r"^(?:/v1)?/models(?:/[A-Za-z0-9._:-]+)?$")
+ANTHROPIC_CALL = re.compile(r"^/v1/messages(?:/count_tokens)?$")
+ANTHROPIC_READ = re.compile(r"^/v1/models(?:/[A-Za-z0-9._-]+)?$")
+ALLOWED_PATHS = {"openai": (OPENAI_CALL, OPENAI_READ), "anthropic": (ANTHROPIC_CALL, ANTHROPIC_READ)}
+
+
+def request_kind(path: str, protocol: str = "") -> str:
+    """count (free token counting), embed (no output tokens) or generate."""
+    if path.endswith(("/messages/count_tokens", ":countTokens", "/responses/input_tokens")):
+        return "count"
+    if path.endswith(("/embeddings", ":embedContent")):
+        return "embed"
+    return "generate"
+
+
+def with_stream_usage(body: bytes | None) -> bytes | None:
+    """An OpenAI chat request that streams, asked to report its usage in the last event."""
+    try:
+        doc = json.loads(body) if body else None
+    except ValueError:
+        return body
+    if not isinstance(doc, dict) or doc.get("stream") is not True:
+        return body
+    so = doc.get("stream_options")
+    if so is None:
+        doc["stream_options"] = {"include_usage": True}
+    elif isinstance(so, dict) and so.get("include_usage") is not True:
+        so["include_usage"] = True
+    else:
+        return body
+    return json.dumps(doc, ensure_ascii=False, separators=(",", ":")).encode()
 
 
 def normalise_path(path: str) -> str:
@@ -487,12 +543,22 @@ def request_model(path: str, body: bytes | None, protocol: str = "", method: str
             if method == "GET" and not body and GEMINI_READ.match(path):
                 return None
             raise _BadBody(403, "this Gemini request path is not allowed through Mesh")
+        if method != "POST":
+            raise _BadBody(403, "this request method is not allowed through Mesh")
         pm = call.group(1)
         if body_model is not None and body_model.removeprefix("models/") != pm:
             raise _BadBody(400, "the path and the body name different models")
         return pm
-    if protocol in ("openai", "anthropic") and path_model is not None and body_model is None and body:
-        raise _BadBody(400, "this vendor names the model in the body")
+    if protocol in ALLOWED_PATHS:
+        # only the protocol's own model calls (POST, model in the body) and model listing (GET)
+        call, read = ALLOWED_PATHS[protocol]
+        if call.match(path):
+            if method != "POST":
+                raise _BadBody(403, "this request method is not allowed through Mesh")
+            return body_model
+        if method == "GET" and not body and read.match(path):
+            return None
+        raise _BadBody(403, f"this {protocol} request path is not allowed through Mesh")
     return body_model or path_model
 
 
@@ -502,10 +568,15 @@ def model_allowed(model: str, allowed: "frozenset[str] | set[str]") -> bool:
     return model in allowed
 
 
-def request_estimate(pricer: Any, model: str, body: bytes | None) -> float:
+def request_estimate(pricer: Any, model: str, body: bytes | None, kind: str = "generate", unpriced: Any = 0.0) -> Any:
     """Upper estimate for one request before it is sent: its input size plus its own
-    output limit (or 8192 tokens when it names none)."""
-    out_tokens = 8192.0
+    output limit (or 8192 tokens when it names none; none for embeddings), times the
+    number of answers it asks for (OpenAI ``n``, Gemini ``candidateCount``). Values over
+    the limits are refused. ``unpriced`` is returned when the model has no price."""
+    from .util import MAX_COUNT
+
+    out_tokens = 0.0 if kind == "embed" else 8192.0
+    answers = 1.0
 
     def bad_constant(name: str) -> Any:
         raise _BadBody(400, f"{name} is not a valid JSON number")
@@ -520,16 +591,28 @@ def request_estimate(pricer: Any, model: str, body: bytes | None) -> float:
         doc = json.loads(body, parse_constant=bad_constant) if body else {}
     except ValueError:
         doc = {}
+    def count(v: Any, name: str) -> float:
+        try:
+            return max(1.0, cost_number(v, name, MAX_COUNT))
+        except MeshError as exc:
+            raise _BadBody(400, str(exc)) from None
+
     if isinstance(doc, dict):
-        for k in ("max_tokens", "max_output_tokens", "max_completion_tokens"):
-            if doc.get(k) is not None:
-                out_tokens = check(doc[k], k)
-        gen = doc.get("generationConfig")
-        if isinstance(gen, dict) and gen.get("maxOutputTokens") is not None:
-            out_tokens = check(gen["maxOutputTokens"], "maxOutputTokens")
-    c = pricer(model, len(body or b"") / 3.0, out_tokens)
+        outs = [check(doc[k], k) for k in ("max_tokens", "max_output_tokens", "max_completion_tokens") if doc.get(k) is not None]
+        if doc.get("n") is not None:
+            answers = count(doc["n"], "n")
+        for gk in ("generationConfig", "generation_config"):  # Gemini accepts both spellings
+            gen = doc.get(gk)
+            if isinstance(gen, dict):
+                outs += [check(gen[k], k) for k in ("maxOutputTokens", "max_output_tokens") if gen.get(k) is not None]
+                for ck in ("candidateCount", "candidate_count"):
+                    if gen.get(ck) is not None:
+                        answers = max(answers, count(gen[ck], ck))
+        if outs:
+            out_tokens = max(outs)
+    c = pricer(model, len(body or b"") / 3.0, out_tokens * answers)
     if c is None:
-        return 0.0
+        return unpriced
     return float(c) if finite_usd(c) else float("nan")  # the caller refuses a non-finite estimate
 
 
@@ -541,10 +624,13 @@ def _tok(v: Any) -> int:
 
 
 def _usage_docs(body: bytes) -> list[Any]:
+    """The JSON documents of an answer: one object, a JSON array of them (Gemini's stream
+    without alt=sse), or SSE ``data:`` lines."""
     docs: list[Any] = []
     text = body.decode("utf-8", "replace") if body else ""
     try:
-        docs.append(json.loads(text))
+        d = json.loads(text)
+        docs.extend(d if isinstance(d, list) else [d])
     except ValueError:
         for line in text.splitlines():
             if line.startswith("data:"):
@@ -555,10 +641,10 @@ def _usage_docs(body: bytes) -> list[Any]:
     return docs
 
 
-def cache_usage_of(body: bytes) -> tuple[int, int]:
+def cache_usage_of(body: bytes, docs: list[Any] | None = None) -> tuple[int, int]:
     """(cache read, cache write) tokens, which Anthropic counts apart from input_tokens."""
     cr = cw = 0
-    for d in _usage_docs(body):
+    for d in docs if docs is not None else _usage_docs(body):
         if not isinstance(d, dict):
             continue
         for u in (d.get("usage"), (d.get("message") or {}).get("usage") if isinstance(d.get("message"), dict) else None):
@@ -569,20 +655,29 @@ def cache_usage_of(body: bytes) -> tuple[int, int]:
 
 
 def usage_of(body: bytes) -> tuple[int, int]:
-    """(input, output) tokens from an OpenAI / Anthropic / Gemini answer, JSON or SSE.
-    Gemini's thinking tokens are billed as output and counted so."""
+    return read_usage(body)[:2]
+
+
+def read_usage(body: bytes) -> tuple[int, int, int, int, bool]:
+    """(input, output, cache read, cache write, usage found) from an OpenAI / Anthropic /
+    Gemini answer, JSON, JSON array or SSE. Gemini's thinking tokens are billed as output
+    and counted so. ``found`` is False when no usage block was there at all."""
     docs = _usage_docs(body)
     tin = tout = 0
+    found = False
     for d in docs:
         if not isinstance(d, dict):
             continue
         for u in (d.get("usage"), (d.get("response") or {}).get("usage") if isinstance(d.get("response"), dict) else None,
                   (d.get("message") or {}).get("usage") if isinstance(d.get("message"), dict) else None):
             if isinstance(u, dict):
+                found = True
                 tin = max(tin, _tok(u.get("input_tokens") or u.get("prompt_tokens")))
                 tout = max(tout, _tok(u.get("output_tokens") or u.get("completion_tokens")))
         g = d.get("usageMetadata")
         if isinstance(g, dict):
+            found = True
             tin = max(tin, _tok(g.get("promptTokenCount")))
             tout = max(tout, _tok(g.get("candidatesTokenCount")) + _tok(g.get("thoughtsTokenCount")))
-    return tin, tout
+    cr, cw = cache_usage_of(body, docs)
+    return tin, tout, cr, cw, found

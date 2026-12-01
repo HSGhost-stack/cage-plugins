@@ -486,7 +486,10 @@ class JobStore:
             if cost is None and not gw.get("unpriced") and up is not None and up.kind not in ("subscription", "local"):
                 cost = self.k.token_cost(up.adapter, gw.get("model") or member.model, gw.get("input_tokens") or 0, gw.get("output_tokens") or 0)
             unpriced = int(gw.get("unpriced") or 0)
-            self.k.quota.record(gw["credential"], job.rec["capability"], cost, gw, adapter=up.adapter if up else adapter_id, unpriced=unpriced)
+            if gw.get("estimated"):
+                job.rec["notes"].append(f"{int(gw['estimated'])} request(s) reported no usage; booked at their estimate")
+            self.k.quota.record(gw["credential"], job.rec["capability"], cost, gw, adapter=up.adapter if up else adapter_id,
+                                estimated=bool(gw.get("estimated")), unpriced=unpriced)
         else:
             self.k.quota.record(ctx.credential.id, job.rec["capability"], cost, res.usage, adapter=adapter_id)
         res.session = self.k._after_complete(job.rec, self.k.adapter(adapter_id), res) or res.session
@@ -572,19 +575,20 @@ class JobStore:
                 if stem_base:
                     name = f"{stem_base}_{name}"
             target = unique(name)
+            st = None
             if f.data is not None:
-                write_bytes_atomic(target, f.data)
+                st = write_bytes_atomic(target, f.data)
             elif f.url.startswith("data:"):
                 import base64
 
-                write_bytes_atomic(target, base64.b64decode(f.url.split(",", 1)[1]))
+                st = write_bytes_atomic(target, base64.b64decode(f.url.split(",", 1)[1]))
             elif f.url:
                 r = self.k.transport.request(HttpRequest("GET", f.url, {"Accept": "*/*"}, None, 600.0, stream_to=target), ctx.credential, job.cancel)
                 if not r.ok:
                     raise VendorError(f"downloading {f.name or f.url} failed: HTTP {r.status}")
             else:
                 continue
-            saved.append(self._file_entry(target, project, f))
+            saved.append(self._file_entry(target, project, f, st))
 
         # conversion to the requested format
         requested = str(opts.get("format") or "").lower()
@@ -608,10 +612,17 @@ class JobStore:
         return p if p.is_absolute() or project is None else project / p
 
     @staticmethod
-    def _file_entry(p: Path, project: Path | None, f: OutputFile) -> dict[str, Any]:
+    def _file_entry(p: Path, project: Path | None, f: OutputFile, st: Any = None) -> dict[str, Any]:
         rel = p.relative_to(project).as_posix() if project and p.is_relative_to(project) else str(p)
         fmt = (f.format or p.suffix.lstrip(".")).lower()
-        st = p.stat()
+        if st is None:
+            # written elsewhere (a download, a conversion): the identity of the file opened
+            # once, without following links, and fstat'ed through that descriptor
+            fd = os.open(str(p), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+            try:
+                st = os.fstat(fd)
+            finally:
+                os.close(fd)
         # identity at write time: a preview only ever reads this exact file (api._job_file)
         return {"path": rel, "kind": f.kind, "role": f.role, "format": fmt, "bytes": st.st_size, "mime": f.mime or "",
                 "ino": st.st_ino, "dev": st.st_dev, "mtime_ns": st.st_mtime_ns}

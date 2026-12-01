@@ -20,14 +20,18 @@ class EstimateNumbers(unittest.TestCase):
         for bad in (float("nan"), float("inf"), -1, "-1e9", "NaN", True, "x"):
             with self.assertRaises(InvalidRequest):
                 cost_number(bad, "max_tokens", 1000)
-        self.assertEqual(cost_number(1e12, "max_tokens", 1000), 1000)
+        self.assertEqual(cost_number(1000, "max_tokens", 1000), 1000)
+        with self.assertRaises(InvalidRequest):  # round 5: over the limit is refused, not clamped
+            cost_number(1e12, "max_tokens", 1000)
 
     def test_gateway_estimate_refuses_nan_and_negative(self):
         for body in (b'{"max_tokens":NaN}', b'{"max_tokens":Infinity}', b'{"max_tokens":-1e9}', b'{"max_tokens":1e400}',
                      b'{"generationConfig":{"maxOutputTokens":-5}}'):
             with self.assertRaises(_BadBody, msg=body):
                 request_estimate(TOK, "m", body)
-        self.assertTrue(math.isfinite(request_estimate(TOK, "m", b'{"max_tokens":1e15}')))
+        self.assertTrue(math.isfinite(request_estimate(TOK, "m", b'{"max_tokens":2000000}')))
+        with self.assertRaises(_BadBody):  # round 5: over the limit is refused, not clamped
+            request_estimate(TOK, "m", b'{"max_tokens":1e15}')
 
     def test_contract_options_refuse_nan(self):
         for opts, params in (({"max_tokens": float("nan")}, {}), ({}, {"max_tokens": -1}), ({}, {"duration": float("inf")}),

@@ -104,7 +104,7 @@ class QuotaTracker:
             pending = sum(float(v.get("usd") or 0) for k, v in (d.get("pending") or {}).items() if k != job_id)
             total = spent + pending + float(usd or 0)
             if not math.isfinite(total):  # a poisoned ledger entry: fail closed
-                return "the spend ledger holds a value that is not a finite amount; refused until it is repaired"
+                return "the spend ledger holds a value that is not a finite amount; refused until it is repaired on the spend page"
             if total > float(per_day):
                 return (f"today's spend ${spent:.2f} plus ${pending:.2f} reserved by running jobs plus this job would pass "
                         f"the daily limit ${float(per_day):.2f}")
@@ -112,6 +112,33 @@ class QuotaTracker:
             return None
 
         return self._store.update(_upd)
+
+    @staticmethod
+    def _bad(e: list[Any]) -> bool:
+        """A ledger entry whose amount is not a finite number, not negative (older code could
+        write NaN)."""
+        return len(e) < 2 or not finite_usd(e[1])
+
+    def repair(self) -> dict[str, int]:
+        """Rewrite ledger entries whose amount is not a finite number to $0, marked as
+        without price, and drop such reservations; the user starts this from the spend page."""
+        fixed = {"events": 0, "pending": 0}
+
+        def _upd(d: dict[str, Any]) -> None:
+            for r in (d.get("credentials") or {}).values():
+                for e in r.get("events") or []:
+                    if self._bad(e):
+                        while len(e) < 6:
+                            e.append(False)
+                        e[1], e[4] = 0.0, True
+                        fixed["events"] += 1
+            pend = d.get("pending") or {}
+            for k in [k for k, v in pend.items() if not finite_usd((v or {}).get("usd") if isinstance(v, dict) else None)]:
+                pend.pop(k)
+                fixed["pending"] += 1
+
+        self._store.update(_upd)
+        return fixed
 
     def release(self, job_id: str) -> None:
         self._store.update(lambda d: d.setdefault("pending", {}).pop(job_id, None))
@@ -154,9 +181,12 @@ class QuotaTracker:
         by_cap: dict[str, dict[str, float]] = {}
         by_vendor: dict[str, dict[str, float]] = {}
         by_cred: dict[str, dict[str, float]] = {}
-        unpriced = 0
+        unpriced = bad = 0
         for cid, r in (self._store.load().get("credentials") or {}).items():
             for e in r.get("events") or []:
+                if self._bad(e):
+                    bad += 1  # counted however old: it still blocks until repaired
+                    continue
                 if e[0] < since:
                     continue
                 cap = e[2] if len(e) > 2 else ""
@@ -176,6 +206,7 @@ class QuotaTracker:
             "by_vendor": by_vendor,
             "by_credential": by_cred,
             "calls_without_price": unpriced,
+            "ledger_bad": bad,
         }
 
     def usage(self, cid: str, now: float | None = None) -> dict[str, Any]:
@@ -225,6 +256,11 @@ class QuotaTracker:
             if lim is None:
                 continue
             used = sum((e[field] if field is not None else 1.0) for e in events if now - e[0] < window)
+            if not math.isfinite(used):  # a poisoned ledger entry: the cap counts as reached until repaired
+                t = now + window
+                if t > until:
+                    until, why = t, f"{label}: the spend ledger holds an amount that is not a finite number (repair it on the spend page)"
+                continue
             if used >= float(lim):
                 t = self._window_reset(events, window, float(lim), field, now) or (now + window)
                 if t > until:

@@ -166,8 +166,8 @@ def relay(resp: Any, status: int, headers: dict[str, str], sink: Any, max_bytes:
 
 
 class RedactingSink:
-    """A sink that replaces a secret before it is relayed, holding back only a tail that
-    could still become the secret (as the platform does)."""
+    """A sink that replaces a secret before it is relayed, holding back only a tail that is
+    a beginning of the secret (as the platform does), so other bytes are never delayed."""
 
     def __init__(self, inner: Any, secret: str) -> None:
         self.inner, self.secret, self.buf = inner, secret.encode(), b""
@@ -176,10 +176,12 @@ class RedactingSink:
         self.inner.head(status, headers)
 
     def write(self, data: bytes) -> None:
-        self.buf = (self.buf + data).replace(self.secret, b"[redacted]")
-        keep = len(self.secret) - 1
-        if len(self.buf) > keep:
-            out, self.buf = (self.buf[:-keep], self.buf[-keep:]) if keep else (self.buf, b"")
+        buf = (self.buf + data).replace(self.secret, b"[redacted]")
+        # hold back only the longest tail that is still the start of the secret; everything
+        # before it can no longer become the secret, so it goes out now
+        keep = next((n for n in range(min(len(self.secret) - 1, len(buf)), 0, -1) if buf.endswith(self.secret[:n])), 0)
+        out, self.buf = buf[:len(buf) - keep], buf[len(buf) - keep:]
+        if out:
             self.inner.write(out)
 
     def end(self) -> None:

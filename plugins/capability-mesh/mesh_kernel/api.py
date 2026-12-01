@@ -282,6 +282,7 @@ PANEL: dict[str, Callable[[MeshKernel, dict[str, Any]], Any]] = {
     "spend.get": lambda k, p: {"guard": {**k.settings()["spend_guard"], "timezone_set": bool(k.settings()["spend_guard"].get("timezone")),
                                          "timezone": k.settings()["spend_guard"].get("timezone") or "Asia/Shanghai"},
                                "stats": k.quota.stats(int(p.get("days") or 30), k.settings()["spend_guard"].get("timezone"))},
+    "spend.repair_ledger": lambda k, p: k.quota.repair(),
     "spend.set": lambda k, p: k.set_spend_guard(p.get("enabled"), p.get("per_call_usd"), p.get("per_day_usd"), p.get("timezone")),
     # jobs
     "jobs.list": lambda k, p: k.jobs.list(int(p.get("limit") or 50), p.get("status")),

@@ -81,7 +81,9 @@ def write_json(path: Path, data: Any, private: bool = False) -> None:
     write_bytes_atomic(path, raw, private=private, tmp=tmp)
 
 
-def write_bytes_atomic(path: Path, raw: bytes, private: bool = False, tmp: Path | None = None) -> None:
+def write_bytes_atomic(path: Path, raw: bytes, private: bool = False, tmp: Path | None = None) -> os.stat_result:
+    """Write through a temporary file and rename it into place. Returns the written file's
+    own fstat (identity taken from the open file, not from the path afterwards)."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = tmp or path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
@@ -95,6 +97,7 @@ def write_bytes_atomic(path: Path, raw: bytes, private: bool = False, tmp: Path 
                 os.fsync(f.fileno())
             except OSError:
                 pass
+            st = os.fstat(f.fileno())
         for attempt in range(5):
             try:
                 os.replace(tmp, path)
@@ -108,6 +111,7 @@ def write_bytes_atomic(path: Path, raw: bytes, private: bool = False, tmp: Path 
             tmp.unlink()
         except OSError:
             pass
+    return st
 
 
 class CrossProcessLock:
@@ -406,7 +410,7 @@ def deep_merge(base: dict[str, Any], extra: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-#: upper bounds for numbers that drive a cost estimate (larger values are clamped to these)
+#: upper bounds for numbers that drive a cost estimate (larger values are refused)
 MAX_OUT_TOKENS = 2_000_000.0
 MAX_SECONDS = 24 * 3600.0
 MAX_COUNT = 1000.0
@@ -414,8 +418,8 @@ MAX_COUNT = 1000.0
 
 def cost_number(v: Any, name: str, maximum: float) -> float:
     """The one check for every number a spend estimate uses (contract options, vendor
-    params, gateway request bodies): finite and not negative, else InvalidRequest;
-    values above ``maximum`` are clamped to it."""
+    params, gateway request bodies): finite, not negative and at most ``maximum``, else
+    InvalidRequest (an over-limit value is refused, never clamped under the estimate)."""
     import math
 
     from .errors import InvalidRequest
@@ -424,11 +428,15 @@ def cost_number(v: Any, name: str, maximum: float) -> float:
         raise InvalidRequest(f"{name} must be a number")
     try:
         f = float(v)
+    except OverflowError:  # an integer too large for a float (e.g. 400 digits)
+        raise InvalidRequest(f"{name} is too large (at most {maximum:g})") from None
     except (TypeError, ValueError):
         raise InvalidRequest(f"{name} must be a number") from None
     if not math.isfinite(f) or f < 0:
         raise InvalidRequest(f"{name} must be a finite number, not negative")
-    return min(f, float(maximum))
+    if f > float(maximum):
+        raise InvalidRequest(f"{name} is too large (at most {maximum:g})")
+    return f
 
 
 def finite_usd(v: Any) -> bool:

@@ -11,9 +11,10 @@ hash, not the key). Each connection must send its request head within
 AUTH_SECONDS and carry that key (Authorization: Bearer, x-api-key,
 x-goog-api-key, api-key or ?key=); otherwise it gets a 401 and is closed. So
 other processes in the namespace cannot hold the job's connection slots.
-Authenticated connections may stay quiet up to IDLE_SECONDS, longer than the
+Authenticated connections may stay quiet (both directions) up to IDLE_SECONDS, longer than the
 gateway's own upstream timeout, so a slow answer is never cut off here while
-the vendor still bills it. The gateway behind still checks the key, framing,
+the vendor still bills it. Idle means no bytes in either direction; when one side
+ends its stream only that direction is closed. The gateway behind still checks the key, framing,
 limits, model and spend. The forwarder exits when its stdin closes.
 """
 import hashlib
@@ -37,21 +38,65 @@ DENY = (b"HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent
         % len(_DENY_BODY)) + _DENY_BODY
 
 
-def pipe(src, dst):
+class Link:
+    """One forwarded connection. Idle means no bytes in either direction for IDLE_SECONDS:
+    a long answer keeps the link alive while the request side has long been quiet."""
+
+    def __init__(self):
+        self.last = time.monotonic()
+        self.dead = False
+
+    def touch(self):
+        self.last = time.monotonic()
+
+    def idle(self):
+        return time.monotonic() - self.last > IDLE_SECONDS
+
+
+def poll_seconds():
+    return max(0.05, min(30.0, IDLE_SECONDS / 4))
+
+
+def send_all(dst, data, link):
+    view = memoryview(data)
+    while view:
+        try:
+            n = dst.send(view)
+        except socket.timeout:
+            if link.dead or link.idle():
+                raise OSError("idle")
+            continue
+        link.touch()
+        view = view[n:]
+
+
+def pipe(src, dst, link):
+    """Copy src to dst. At src's end of stream only dst's write side is closed (a half
+    close), so the other direction keeps flowing; idleness or an error ends both."""
     try:
-        while True:
-            data = src.recv(65536)
+        while not link.dead:
+            try:
+                data = src.recv(65536)
+            except socket.timeout:
+                if link.idle():
+                    break
+                continue
             if not data:
-                break
-            dst.sendall(data)
+                try:
+                    dst.shutdown(socket.SHUT_WR)
+                except OSError:
+                    pass
+                return
+            link.touch()
+            send_all(dst, data, link)
     except OSError:
         pass
-    finally:
-        for s in (src, dst):
-            try:
-                s.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
+    link.dead = True
+    for s in (src, dst):
+        try:
+            s.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
 
 
 def key_of(head):
@@ -103,14 +148,16 @@ def serve(client, path, want, pending, authed):
             return
         authed_slot = True
         upstream = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        upstream.settimeout(IDLE_SECONDS)
-        client.settimeout(IDLE_SECONDS)
+        upstream.settimeout(10)
         upstream.connect(path)
         upstream.sendall(head)
-        t = threading.Thread(target=pipe, args=(upstream, client), daemon=True)
+        link = Link()
+        upstream.settimeout(poll_seconds())
+        client.settimeout(poll_seconds())
+        t = threading.Thread(target=pipe, args=(upstream, client, link), daemon=True)
         t.start()
-        pipe(client, upstream)
-        t.join(IDLE_SECONDS)
+        pipe(client, upstream, link)
+        t.join()
         upstream.close()
     except OSError:
         pass
