@@ -46,28 +46,24 @@ class Item1StoredInputAndBackground(unittest.TestCase):
         self.assertIn(b"background", data)
         self.assertEqual(len(sender.calls), 0)
 
-    def test_stored_input_is_estimated_at_the_context_limit(self):
-        for body in (b'{"model":"m","previous_response_id":"resp_1","input":"go on"}', b'{"model":"m","conversation":"conv_1"}',
-                     b'{"contents":[],"cachedContent":"cachedContents/x"}'):
-            self.assertAlmostEqual(request_estimate(TOK, "m", body, limits=self.LIM), TOK("m", 400000.0, 128000.0), msg=body)
-            with self.assertRaises(_BadBody, msg=body):  # context size unknown: refused, never estimated from the body
-                request_estimate(TOK, "m", body)
-
-    def test_missing_output_limit_uses_the_models_maximum(self):
-        body = b'{"model":"m","input":"x"}'
-        self.assertAlmostEqual(request_estimate(TOK, "m", body, limits=self.LIM), TOK("m", len(body) / 3.0, 128000.0))
-        self.assertAlmostEqual(request_estimate(TOK, "m", body), TOK("m", len(body) / 3.0, 32768.0), msg="unknown model: 32768")
-        self.assertAlmostEqual(request_estimate(TOK, "m", b'{"max_output_tokens":100}', limits=self.LIM),
+    def test_estimate_is_a_soft_guide(self):
+        # by the user's decision: no output limit -> a typical 8192 tokens, and input the vendor
+        # keeps (previous_response_id, conversation, cachedContent) is estimated from the body
+        for body in (b'{"model":"m","input":"x"}', b'{"model":"m","previous_response_id":"resp_1","input":"go on"}',
+                     b'{"model":"m","conversation":"conv_1"}', b'{"contents":[],"cachedContent":"cachedContents/x"}'):
+            self.assertAlmostEqual(request_estimate(TOK, "m", body), TOK("m", len(body) / 3.0, 8192.0), msg=body)
+        self.assertAlmostEqual(request_estimate(TOK, "m", b'{"max_output_tokens":100}'),
                                TOK("m", len(b'{"max_output_tokens":100}') / 3.0, 100.0), msg="an explicit limit still wins")
 
-    def test_model_limits_from_models_dev(self):
-        from helpers import seed_models_dev
-
-        k, _ = standalone_kernel([], real_home=Path(tempfile.mkdtemp()))
-        seed_models_dev(k, {"openai": {"models": {"gpt-x": {"cost": {"input": 1.0, "output": 10.0},
-                                                            "limit": {"context": 400000, "output": 128000}}}}})
-        self.assertEqual(k.model_limits("openai", "gpt-x"), {"context": 400000.0, "output": 128000.0})
-        self.assertIsNone(k.model_limits("openai", "nope"))
+    def test_over_the_cap_is_booked_without_an_error(self):
+        gw, cred, _ = _gw([{"method": "POST", "url": f"{OAI}/responses",
+                            "json": {"usage": {"input_tokens": 1000, "output_tokens": 200000}}}])
+        self.addCleanup(gw.close)
+        url, key = gw.open(cred, OAI, BEARER, allowed_models={"m"}, protocol="openai", pricer=TOK,
+                           guard=lambda total: "over $1" if total > 1.0 else None)
+        self.assertEqual(_req(gw.port, _prefix(url) + "/responses", key, b'{"model":"m","previous_response_id":"r","input":"x"}')[0], 200)
+        u = gw.close_session(key)
+        self.assertAlmostEqual(u["cost_usd"], round(TOK("m", 1000, 200000), 6), places=6, msg="the real usage is booked as it is")
 
     def test_unreadable_or_incomplete_usage_is_estimated(self):
         start = json.dumps({"type": "message_start", "message": {"usage": {"input_tokens": 10, "output_tokens": 1}}})

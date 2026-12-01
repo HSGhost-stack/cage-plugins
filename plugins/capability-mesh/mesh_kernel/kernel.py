@@ -299,15 +299,6 @@ class MeshKernel:
             return None
         return float(cost["input"]), float(cost["output"] if finite_usd(cost.get("output")) and cost.get("output") else cost["input"])
 
-    def model_limits(self, adapter_id: str, model: str) -> dict[str, float] | None:
-        """models.dev's ``limit`` for a model ({"context", "output"} tokens), from the same
-        provider order as prices; None when unknown."""
-        info = self._models_dev_info(adapter_id, model, need=lambda i: isinstance(i.get("limit"), dict))
-        lim = (info or {}).get("limit") or {}
-        out = {k: float(lim[k]) for k in ("context", "output")
-               if isinstance(lim.get(k), (int, float)) and not isinstance(lim.get(k), bool) and lim[k] > 0}
-        return out or None
-
     def _models_dev_cost(self, adapter_id: str, model: str) -> dict[str, Any] | None:
         """models.dev's cost entry for a model: from the credential's own provider, else the
         first other provider listing it; only entries with a valid input price."""

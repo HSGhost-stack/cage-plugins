@@ -58,7 +58,6 @@ class H1UnreadableUsageIsBookedAtTheEstimate(unittest.TestCase):
         codes = [post(gw.port, _prefix(url) + "/v1beta/models/gemini-2.5-pro:streamGenerateContent", key, b'{"contents":[]}',
                       header="x-goog-api-key")[0] for _ in range(5)]
         self.assertIn(402, codes)
-        # round 6: the larger default output estimate trips the guard one request earlier
         self.assertGreater(gw.close_session(key)["cost_usd"], 0.7, "the real usage from the array is booked")
 
     def test_stream_without_usage_books_the_estimate(self):

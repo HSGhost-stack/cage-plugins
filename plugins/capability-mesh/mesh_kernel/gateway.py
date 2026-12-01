@@ -106,8 +106,6 @@ class GatewaySession:
     unpriced: int = 0
     #: 2xx answers without readable usage, booked at their estimate
     estimated: int = 0
-    #: model -> {"context": tokens, "output": tokens} (models.dev limits) or None
-    limits: Any = None
     #: vendor-side tools (web search / fetch, code execution) allowed for this job's group
     vendor_tools: bool = True
     #: vendor-side remote MCP servers allowed (off by default: the vendor would reach any URL)
@@ -190,7 +188,7 @@ class LocalGateway:
     # ---- sessions ----
     def open(self, credential: Credential, upstream: str, auth: AuthSpec | None, ttl: float = 6 * 3600,
              extra_headers: dict[str, str] | None = None, allowed_models: "set[str] | frozenset[str] | None" = None,
-             pricer: Any = None, guard: Any = None, protocol: str = "", deny_hint: str = "", limits: Any = None,
+             pricer: Any = None, guard: Any = None, protocol: str = "", deny_hint: str = "",
              vendor_tools: bool = True, remote_mcp: bool = False, extra_betas: Any = (), tool_prices: dict[str, float] | None = None) -> tuple[str, str]:
         """Return (base_url, key) for one job."""
         self._ensure()
@@ -198,7 +196,7 @@ class LocalGateway:
         sid = pysecrets.token_hex(8)
         sess = GatewaySession(hashlib.sha256(key.encode()).hexdigest(), f"/s/{sid}", credential, upstream.rstrip("/"), auth,
                               dict(extra_headers or {}), time.time() + ttl, allowed_models=frozenset(allowed_models or ()),
-                              pricer=pricer, guard=guard, protocol=protocol, deny_hint=deny_hint, limits=limits,
+                              pricer=pricer, guard=guard, protocol=protocol, deny_hint=deny_hint,
                               vendor_tools=vendor_tools, remote_mcp=remote_mcp, extra_betas=frozenset(extra_betas or ()),
                               tool_prices={k: float(v) for k, v in (tool_prices or {}).items() if finite_usd(v)})
         with self._lock:
@@ -324,8 +322,7 @@ class LocalGateway:
         est, est_priced, tools_unpriced = 0.0, False, False
         if model is not None and sess.pricer is not None and kind != "count":
             try:
-                e = request_estimate(sess.pricer, model, body, kind=kind, unpriced=None,
-                                     limits=(sess.limits(model) if sess.limits else None), protocol=sess.protocol)
+                e = request_estimate(sess.pricer, model, body, kind=kind, unpriced=None)
             except _BadBody as exc:
                 self._err(h, exc.status, "invalid_request_error", str(exc))
                 return
@@ -690,22 +687,16 @@ def model_allowed(model: str, allowed: "frozenset[str] | set[str]") -> bool:
     return model in allowed
 
 
-def request_estimate(pricer: Any, model: str, body: bytes | None, kind: str = "generate", unpriced: Any = 0.0,
-                     limits: dict[str, Any] | None = None, protocol: str = "") -> Any:
-    """Upper estimate for one request before it is sent: its input size plus its own
-    output limit (when it names none: the model's own maximum output from ``limits``, else
-    32768 tokens; none for embeddings), times the number of answers it asks for (OpenAI
-    ``n``, Gemini ``candidateCount``). Input the vendor keeps on its side (OpenAI
-    ``previous_response_id`` / ``conversation``, Gemini ``cachedContent``) is estimated at
-    the model's context limit, and refused when that is unknown. Values over the limits
-    are refused. ``unpriced`` is returned when the model has no price."""
+def request_estimate(pricer: Any, model: str, body: bytes | None, kind: str = "generate", unpriced: Any = 0.0) -> Any:
+    """A rough guide for one request before it is sent (the spend guard is a soft
+    reminder, by the user's decision, not exact accounting): its input size plus its own
+    output limit (or DEFAULT_OUTPUT_TOKENS when it names none; none for embeddings), times
+    the number of answers it asks for (OpenAI ``n``/``best_of``, Gemini ``candidateCount``).
+    The real usage is booked afterwards. Values over the hard limits are refused.
+    ``unpriced`` is returned when the model has no price."""
     from .util import MAX_COUNT
 
-    def limit(name: str) -> float | None:
-        v = (limits or {}).get(name)
-        return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 < v <= MAX_OUT_TOKENS * 10 else None
-
-    out_tokens = 0.0 if kind == "embed" else min(limit("output") or UNKNOWN_OUTPUT_TOKENS, MAX_OUT_TOKENS)
+    out_tokens = 0.0 if kind == "embed" else DEFAULT_OUTPUT_TOKENS
     in_tokens = len(body or b"") / 3.0
     answers = 1.0
 
@@ -744,21 +735,16 @@ def request_estimate(pricer: Any, model: str, body: bytes | None, kind: str = "g
                         answers = max(answers, count(gen[ck], ck))
         if outs:
             out_tokens = max(outs)
-        stored = [k for k in ("previous_response_id", "conversation", "cachedContent", "cached_content") if doc.get(k)]
-        if stored:
-            ctx = limit("context")
-            if ctx is None:
-                raise _BadBody(403, f"{stored[0]} refers to input kept by the vendor, and this model's context size is unknown, "
-                                    "so its cost cannot be estimated")
-            in_tokens = max(in_tokens, ctx)
+        # input the vendor keeps on its side is not in the body: estimated from the body
+        # as anything else; its real size arrives in the usage that is booked afterwards
     c = pricer(model, in_tokens, out_tokens * answers)
     if c is None:
         return unpriced
     return float(c) if finite_usd(c) else float("nan")  # the caller refuses a non-finite estimate
 
 
-#: estimated output when a request names no limit and the model's own maximum is unknown
-UNKNOWN_OUTPUT_TOKENS = 32768.0
+#: estimated output when a request names no limit (a typical default; a guide, not a cap)
+DEFAULT_OUTPUT_TOKENS = 8192.0
 
 
 def _tok(v: Any) -> int:
