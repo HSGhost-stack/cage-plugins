@@ -5,7 +5,10 @@ import { dataUrlToBytes, mountViewer } from "./viewer3d.js";
 const PAGES = ["caps", "creds", "routes", "spend", "jobs", "review"];
 const CAPS = ["chat", "code", "image.generate", "image.edit", "vision", "audio.speech", "audio.transcribe", "audio.music", "video.generate", "3d.generate"];
 const VIEWABLE_3D = ["glb", "gltf", "obj"];
-const S = { page: "jobs", status: null, jobFilter: "all", selectedJob: null, timer: null, media: false };
+const S = { page: "jobs", status: null, jobFilter: "all", selectedJob: null, timer: null, media: false,
+  hostVisible: true, docVisible: true, onVisible: null };
+// the page counts as visible only when neither the host window nor the document is hidden
+const visible = () => S.hostVisible && S.docVisible;
 
 // ---------- tiny DOM helpers ----------
 function h(tag, props, ...kids) {
@@ -77,18 +80,39 @@ async function go(page) {
   main.textContent = "";
   sweepBlobs();
   main.append(h("p", { class: "muted" }, t("common.loading")));
+  S.onVisible = null;
   await guard(() => RENDER[page](main));
-  refreshCounts();
+  // the nav counts are not re-read on every page change: they are read at start and when the
+  // window becomes visible again, and the jobs and review pages update them from their own data
+}
+
+function setHeldCount(n) {
+  const c = document.getElementById("count-jobs");
+  if (c) c.textContent = n ? String(n) : "";
+}
+
+function setReviewCount(cat) {
+  const r = document.getElementById("count-review");
+  const n = cat ? (cat.drafts || []).length + (cat.pending_hosts || []).length : 0;
+  if (r) r.textContent = n ? String(n) : "";
 }
 
 async function refreshCounts() {
   const held = await guard(() => panel("jobs.list", { status: "needs_confirmation", limit: 50 }));
-  const c = document.getElementById("count-jobs");
-  if (c) c.textContent = held && held.length ? String(held.length) : "";
+  if (held) setHeldCount(held.length);
   const cat = await guard(() => panel("catalog.status"));
-  const r = document.getElementById("count-review");
-  const n = cat ? (cat.drafts || []).length + (cat.pending_hosts || []).length : 0;
-  if (r) r.textContent = n ? String(n) : "";
+  if (cat) setReviewCount(cat);
+}
+
+function setVisibility(hostVisible, docVisible) {
+  const was = visible();
+  if (hostVisible !== undefined) S.hostVisible = hostVisible;
+  if (docVisible !== undefined) S.docVisible = docVisible;
+  if (!was && visible()) {
+    // back from hidden: refresh once (the jobs page redraws its list, which also updates the held count)
+    if (S.onVisible) S.onVisible();
+    else refreshCounts();
+  }
 }
 
 // ---------- page 1: capabilities ----------
@@ -541,6 +565,7 @@ async function renderJobs(main) {
   const drawList = async () => {
     const jobs = await guard(() => panel("jobs.list", { limit: 100 }));
     if (!jobs) return;
+    setHeldCount(jobs.filter((j) => j.status === "needs_confirmation").length);
     const want = FILTERS[S.jobFilter];
     const shown = jobs.filter((j) => !want || want.includes(j.status));
     listBox.textContent = "";
@@ -591,7 +616,9 @@ async function renderJobs(main) {
   };
   await drawList();
   if (S.selectedJob) drawDetail();
-  S.timer = setInterval(() => { if (S.page === "jobs") drawList(); }, 3000);
+  // polled every 3 s only while the page is visible; paused while hidden, redrawn once on return
+  S.timer = setInterval(() => { if (S.page === "jobs" && visible()) drawList(); }, 3000);
+  S.onVisible = () => { if (S.page === "jobs") { drawList(); if (S.selectedJob) drawDetail(true); } };
 }
 
 function fileCard(job, f) {
@@ -673,6 +700,7 @@ function lineDiff(a, b) {
 
 async function renderReview(main) {
   const cat = await panel("catalog.status");
+  setReviewCount(cat);
   main.textContent = "";
   main.append(h("h2", {}, t("nav.review")));
   if (!cat.drafts.length && !cat.pending_hosts.length) main.append(h("p", { class: "muted" }, t("review.empty")));
@@ -714,6 +742,8 @@ const RENDER = { caps: renderCaps, creds: renderCreds, routes: renderRoutes, spe
 
 // ---------- start ----------
 on("ui/themeChanged", applyTheme);
+on("ui/visibilityChanged", (p) => setVisibility(p.visible !== false, undefined));
+document.addEventListener("visibilitychange", () => setVisibility(undefined, document.visibilityState !== "hidden"));
 try {
   const info = await request("ui/initialize", { protocolVersion: 1 });
   applyTheme(info.theme);
@@ -723,4 +753,5 @@ try {
 } catch (_e) {
   setLocale(navigator.language);
 }
-go(S.page);
+await go(S.page);
+refreshCounts();  // once at start; the jobs or review page may already have set its own count
