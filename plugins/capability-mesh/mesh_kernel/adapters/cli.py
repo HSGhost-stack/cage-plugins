@@ -187,6 +187,12 @@ class CliAgentAdapter(Adapter):
                 pricer=(lambda m, i, o, cache_read=0, cache_write=0, _a=up.adapter: self.kernel.token_cost(_a, m, i, o, cache_read, cache_write))
                 if billed else None,
                 guard=(lambda cost, _j=ctx.job_id: self.kernel.job_cost_guard(_j, cost)) if billed else None,
+                limits=lambda m, _a=up.adapter: self.kernel.model_limits(_a, m),
+                # the routing group's switches for vendor-side tools; betas and tool prices are catalog data
+                vendor_tools=bool((ctx.group or {}).get("vendor_tools", True)),
+                remote_mcp=bool((ctx.group or {}).get("remote_mcp", False)),
+                extra_betas=[str(b) for b in g.get("anthropic_betas") or []],
+                tool_prices={str(k): v for k, v in (g.get("tool_prices") or {}).items()},
             )
             node_bound = ctx.transport.name == "platform" and (ctx.credential.egress or {}).get("mode") == "node"
             if node_bound:

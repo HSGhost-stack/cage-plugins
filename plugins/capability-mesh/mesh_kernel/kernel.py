@@ -299,11 +299,24 @@ class MeshKernel:
             return None
         return float(cost["input"]), float(cost["output"] if finite_usd(cost.get("output")) and cost.get("output") else cost["input"])
 
+    def model_limits(self, adapter_id: str, model: str) -> dict[str, float] | None:
+        """models.dev's ``limit`` for a model ({"context", "output"} tokens), from the same
+        provider order as prices; None when unknown."""
+        info = self._models_dev_info(adapter_id, model, need=lambda i: isinstance(i.get("limit"), dict))
+        lim = (info or {}).get("limit") or {}
+        out = {k: float(lim[k]) for k in ("context", "output")
+               if isinstance(lim.get(k), (int, float)) and not isinstance(lim.get(k), bool) and lim[k] > 0}
+        return out or None
+
     def _models_dev_cost(self, adapter_id: str, model: str) -> dict[str, Any] | None:
         """models.dev's cost entry for a model: from the credential's own provider, else the
         first other provider listing it; only entries with a valid input price."""
         from .util import finite_usd
 
+        info = self._models_dev_info(adapter_id, model, need=lambda i: isinstance(i.get("cost"), dict) and finite_usd(i["cost"].get("input")))
+        return info["cost"] if info else None
+
+    def _models_dev_info(self, adapter_id: str, model: str, need: Any) -> dict[str, Any] | None:
         try:
             doc = self.schemas.models_dev()
         except MeshError:
@@ -316,9 +329,8 @@ class MeshKernel:
         providers += [p for p in doc if p not in providers]
         for p in providers:
             info = ((doc.get(p) or {}).get("models") or {}).get(model)
-            cost = (info or {}).get("cost") if isinstance(info, dict) else None
-            if isinstance(cost, dict) and finite_usd(cost.get("input")):
-                return cost
+            if isinstance(info, dict) and need(info):
+                return info
         return None
 
     def cache_price(self, adapter_id: str, model: str, price_in: float) -> tuple[float, float]:
@@ -683,6 +695,7 @@ class MeshKernel:
             route_hints=hints,
             job_id=str(rec.get("id") or ""),
             aux_models=list(member.aux_models or []),
+            group=dict(rec.get("group") or {}),
         )
         if preflight:
             from .adapters.base import reserved_violations
@@ -948,7 +961,8 @@ class MeshKernel:
             listening = session.listening(p.port) if hasattr(session, "listening") else None
             if listening is not True:  # unknown is refused too, never taken as a pass
                 raise InvalidRequest("nothing of this sign-in listens on that local port" if listening is False
-                                     else "cannot confirm that this sign-in listens on that local port")
+                                     else "cannot confirm that this sign-in listens on that local port (its processes cannot be "
+                                          "inspected); cancel and start the sign-in again, or use the sign-in's code instead")
         elif session is not None and not getattr(session, "callback_learned", True):
             # only this login's own authorize URL (the CLI's known endpoint or its recipe's) may
             # name the callback; any other page leaves the one-time learning unused

@@ -23,10 +23,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .adapters.base import AdapterResult, OutputFile, Poll
-from .errors import AgentFailed, Cancelled, Interrupted, InvalidRequest, MeshError, NotFound, VendorError
+from .errors import AgentFailed, Cancelled, Interrupted, InvalidRequest, MeshError, NotFound, OutputError, VendorError
 from .routing import AllRoutesFailed, RouteMember, failover_kind
 from .transport.base import HttpRequest
-from .util import JsonStore, ext_for_mime, iso, new_id, read_json, write_bytes_atomic
+from .util import JsonStore, ext_for_mime, iso, new_id, open_dir_chain, read_json, write_bytes_atomic
 
 if TYPE_CHECKING:
     from .kernel import MeshKernel
@@ -538,7 +538,22 @@ class JobStore:
 
     def _save_outputs(self, job: Job, ctx: Any, res: AdapterResult) -> list[dict[str, Any]]:
         out_dir, project = self._out_dir(job)
-        out_dir.mkdir(parents=True, exist_ok=True)
+        root = project if project is not None else self.k.state_dir
+        try:
+            # every component below the project is opened without following links; all
+            # files are then created under this descriptor, so a symlink an agent plants
+            # (a folder or a file name) can never send a write outside the folder
+            dfd = open_dir_chain(root, out_dir.relative_to(root))
+        except OSError as exc:
+            raise InvalidRequest(f"the output folder {out_dir} cannot be used (a link or not a folder?): {exc.strerror or exc}") from None
+        try:
+            return self._save_into(job, ctx, res, out_dir, project, dfd)
+        except OSError as exc:
+            raise OutputError(f"saving the output failed: {exc.strerror or exc}") from None
+        finally:
+            os.close(dfd)
+
+    def _save_into(self, job: Job, ctx: Any, res: AdapterResult, out_dir: Path, project: Path | None, dfd: int) -> list[dict[str, Any]]:
         opts = job.rec["request"].get("options") or {}
         stem_base = _safe_name(opts.get("filename") or "", "")
         primaries = [f for f in res.files if f.role == "primary"]
@@ -552,7 +567,7 @@ class JobStore:
             while True:
                 p = out_dir / (name if n == 0 else f"{stem}-{n}{suf}")
                 try:
-                    os.close(os.open(str(p), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644))
+                    os.close(os.open(p.name, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0), 0o644, dir_fd=dfd))
                     break
                 except FileExistsError:
                     n += 1
@@ -577,15 +592,17 @@ class JobStore:
             target = unique(name)
             st = None
             if f.data is not None:
-                st = write_bytes_atomic(target, f.data)
+                st = write_bytes_atomic(target, f.data, dir_fd=dfd)
             elif f.url.startswith("data:"):
                 import base64
 
-                st = write_bytes_atomic(target, base64.b64decode(f.url.split(",", 1)[1]))
+                st = write_bytes_atomic(target, base64.b64decode(f.url.split(",", 1)[1]), dir_fd=dfd)
             elif f.url:
-                r = self.k.transport.request(HttpRequest("GET", f.url, {"Accept": "*/*"}, None, 600.0, stream_to=target), ctx.credential, job.cancel)
+                r = self.k.transport.request(HttpRequest("GET", f.url, {"Accept": "*/*"}, None, 600.0, stream_to=target, stream_dir_fd=dfd),
+                                             ctx.credential, job.cancel)
                 if not r.ok:
                     raise VendorError(f"downloading {f.name or f.url} failed: HTTP {r.status}")
+                st = r.stat
             else:
                 continue
             saved.append(self._file_entry(target, project, f, st))

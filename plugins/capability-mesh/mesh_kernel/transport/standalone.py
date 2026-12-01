@@ -157,6 +157,7 @@ class StandaloneTransport(Transport):
             timeout=req.timeout,
             proxy=proxy,
             stream_to=req.stream_to,
+            stream_dir_fd=req.stream_dir_fd,
             max_bytes=req.max_bytes,
             follow_redirects=req.auth is None,
             sink=(RedactingSink(req.sink, secret) if (secret and req.sink is not None) else req.sink),

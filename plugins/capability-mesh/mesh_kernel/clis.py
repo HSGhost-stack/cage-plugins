@@ -226,8 +226,9 @@ class LoginSession:
         ``port``? /proc/<pid>/net/tcp* lists the whole network namespace, so each LISTEN row's
         socket inode must be one of the tree's own open sockets (/proc/<pid>/fd). Processes
         whose fds cannot be read (a root-owned ``sudo``/``ip netns exec`` hop) are skipped.
-        If none can be read, a LISTEN row in the tree's own namespace is the fallback.
-        None only when /proc has no TCP tables at all; the caller then refuses."""
+        None when no process of the tree can be read (or there are no TCP tables): nothing
+        can be verified, and the caller refuses. There is no namespace-wide fallback: the
+        root hop sits in the host namespace, whose table lists every host listener."""
         import os
 
         if not Path("/proc/self/net/tcp").exists():
@@ -250,6 +251,8 @@ class LoginSession:
                     inodes.add(link[8:-1])
         want = f"{port:04X}"
         loop4 = ("0100007F", "00000000")
+        if not readable:
+            return None
         tables = 0
         for pid in tree:
             for name in ("tcp", "tcp6"):
@@ -262,7 +265,7 @@ class LoginSession:
                     cols = row.split()
                     if len(cols) > 9 and cols[3] == "0A":  # LISTEN
                         addr, _, p = cols[1].partition(":")
-                        if p == want and (name == "tcp6" or addr in loop4) and (cols[9] in inodes or not readable):
+                        if p == want and (name == "tcp6" or addr in loop4) and cols[9] in inodes:
                             return True
         return False if tables else None
 

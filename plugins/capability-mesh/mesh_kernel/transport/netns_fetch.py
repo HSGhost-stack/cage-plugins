@@ -2,8 +2,10 @@
 Helper run under a platform namespace prefix: performs one key-less HTTP request
 from inside the credential's network namespace and prints the result as JSON.
 
-stdin:  {"method","url","headers","body_b64","timeout","stream_to","max_bytes"}
-stdout: {"status","headers","body_b64"|"path"} or {"error": "..."}
+stdin:  {"method","url","headers","body_b64","timeout","stream_stdout","max_bytes"}
+stdout: {"status","headers","body_b64"} or {"error": "..."}; with ``stream_stdout`` a
+        2xx answer is one head line {"status","headers","stream":true} and then the raw
+        body. This helper never writes files (it may run as another user).
 """
 
 from __future__ import annotations
@@ -33,21 +35,37 @@ def main() -> None:
         body=base64.b64decode(job["body_b64"]) if job.get("body_b64") else None,
         timeout=float(job.get("timeout") or 120),
         proxy=None,
-        stream_to=Path(job["stream_to"]) if job.get("stream_to") else None,
         max_bytes=int(job.get("max_bytes") or 512 * 1024 * 1024),
         follow_redirects=True,  # key-less only; auth headers are dropped on redirect
+        sink=_StdoutSink() if job.get("stream_stdout") else None,
     )
     try:
         r = urllib_send(out, None)
     except Exception as exc:  # reported to the parent, never raised
+        if out.sink is not None and out.sink.started:
+            sys.stdout.flush()
+            os._exit(3)  # cut off mid-body: the exit code tells the parent, not the stream
         print(json.dumps({"error": f"{exc.__class__.__name__}: {exc}"}))
         return
-    res = {"status": r.status, "headers": r.headers}
-    if r.path is not None:
-        res["path"] = str(r.path)
-    else:
-        res["body_b64"] = base64.b64encode(r.body).decode("ascii")
-    print(json.dumps(res))
+    if r.streamed:
+        return  # head and body already written
+    print(json.dumps({"status": r.status, "headers": r.headers, "body_b64": base64.b64encode(r.body).decode("ascii")}), flush=True)
+
+
+class _StdoutSink:
+    keep_copy = False
+    started = False
+
+    def head(self, status, headers):
+        self.started = True
+        sys.stdout.write(json.dumps({"status": status, "headers": headers, "stream": True}) + "\n")
+        sys.stdout.flush()
+
+    def write(self, data):
+        sys.stdout.buffer.write(data)
+
+    def end(self):
+        sys.stdout.buffer.flush()
 
 
 if __name__ == "__main__":

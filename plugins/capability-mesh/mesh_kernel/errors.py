@@ -41,6 +41,12 @@ class NotSupported(MeshError):
     code = "not_supported"
 
 
+class OutputError(MeshError):
+    """A result could not be saved into the output folder."""
+
+    code = "output_error"
+
+
 class NotFound(MeshError):
     code = "not_found"
 

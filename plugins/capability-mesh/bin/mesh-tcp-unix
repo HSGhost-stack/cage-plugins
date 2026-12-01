@@ -30,6 +30,7 @@ MAX_PENDING = 512  # connections that have not shown the key yet (each closed af
 MAX_AUTHED = 256
 AUTH_SECONDS = 5
 GATEWAY_UPSTREAM_SECONDS = 900  # LocalGateway's upstream timeout
+LINGER_SECONDS = 2.0  # after the gateway has finished its answer, how long the client may still take to close
 IDLE_SECONDS = GATEWAY_UPSTREAM_SECONDS + 120
 MAX_HEAD = 64 * 1024
 
@@ -154,9 +155,18 @@ def serve(client, path, want, pending, authed):
         link = Link()
         upstream.settimeout(poll_seconds())
         client.settimeout(poll_seconds())
-        t = threading.Thread(target=pipe, args=(upstream, client, link), daemon=True)
+        t = threading.Thread(target=pipe, args=(client, upstream, link), daemon=True)
         t.start()
-        pipe(client, upstream, link)
+        pipe(upstream, client, link)  # the answer: returns once the gateway is done (it closes after each answer)
+        # the answer is flushed and the client's write side closed: a client that neither closes
+        # nor sends may keep its slot only for a short linger, not up to IDLE_SECONDS
+        t.join(LINGER_SECONDS)
+        link.dead = True
+        for s in (client, upstream):
+            try:
+                s.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
         t.join()
         upstream.close()
     except OSError:

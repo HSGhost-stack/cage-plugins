@@ -64,6 +64,8 @@ class HttpRequest:
     #: ``sink.write(chunk)`` per piece, ``sink.end()`` at the end. Other answers (and
     #: transports that cannot stream) return whole, with the sink untouched.
     sink: Any = None
+    #: an open directory descriptor ``stream_to`` is created under (no symlink can redirect it)
+    stream_dir_fd: int | None = None
 
     @staticmethod
     def json_body(method: str, url: str, obj: Any, headers: dict[str, str] | None = None, **kw: Any) -> "HttpRequest":
@@ -80,6 +82,7 @@ class HttpResponse:
     url: str = ""
     path: Path | None = None  # set when streamed to disk
     streamed: bool = False  # the body was also relayed to the request's sink
+    stat: Any = None  # fstat of the file written for ``stream_to`` (its identity)
 
     @property
     def ok(self) -> bool:

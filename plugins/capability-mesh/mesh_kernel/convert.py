@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from .errors import NotSupported
-from .util import child_env, read_json
+from .util import child_env, read_json, write_bytes_atomic
 
 GLB_MAGIC = 0x46546C67
 CHUNK_JSON = 0x4E4F534A
@@ -45,7 +45,7 @@ def free_stem(out_dir: Path, stem: str, exts: tuple[str, ...]) -> str:
         try:
             for e in exts:
                 p = out_dir / f"{cand}.{e}"
-                os.close(os.open(str(p), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644))
+                os.close(os.open(str(p), os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0), 0o644))
                 made.append(p)
             return cand
         except FileExistsError:
@@ -120,12 +120,12 @@ def glb_to_gltf(src: Path, out_dir: Path, stem: str) -> list[Path]:
     gltf = out_dir / f"{stem}.gltf"
     binp = out_dir / f"{stem}.bin"
     if bin_chunk:
-        binp.write_bytes(bin_chunk)
+        write_bytes_atomic(binp, bin_chunk)  # renamed into place: a planted link is replaced, not written through
         bufs = doc.get("buffers") or [{}]
         bufs[0] = {"byteLength": len(bin_chunk), "uri": binp.name}
         doc["buffers"] = bufs
         paths.append(binp)
-    gltf.write_text(json.dumps(doc, indent=2), encoding="utf-8")
+    write_bytes_atomic(gltf, json.dumps(doc, indent=2).encode("utf-8"))
     if not bin_chunk:
         binp.unlink(missing_ok=True)  # reserved but not needed
     return [gltf] + paths
@@ -169,7 +169,7 @@ def gltf_to_glb(src: Path, dst: Path) -> Path:
             img["mimeType"] = "image/png" if uri.lower().endswith(".png") or "image/png" in uri else "image/jpeg"
     doc["buffers"] = [{"byteLength": len(blob)}] if blob else []
     dst.parent.mkdir(parents=True, exist_ok=True)
-    dst.write_bytes(write_glb(doc, bytes(blob)))
+    write_bytes_atomic(dst, write_glb(doc, bytes(blob)))
     return dst
 
 

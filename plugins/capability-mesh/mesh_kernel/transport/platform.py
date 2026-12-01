@@ -48,7 +48,7 @@ from ..errors import (
 )
 from .base import AuthSpec, CliLaunch, EgressStatus, HttpRequest, HttpResponse, Transport
 from .sender import relay, Outgoing, Sender, urllib_send
-from ..util import child_env
+from ..util import child_env, store_stream
 
 PLATFORM_HOST = "platform.invalid"
 #: request field for a recipe sent inline to /v1/oauth/login (extra_hosts feature)
@@ -253,7 +253,8 @@ class PlatformTransport(Transport):
                 raise SecretMissing("request needs a credential for its secret")
             return self._inject_send(req, credential, cancel)
         node = self._node_of(credential)
-        out = Outgoing(req.method, req.url, dict(req.headers), req.body, req.timeout, None, req.stream_to, req.max_bytes, follow_redirects=True)
+        out = Outgoing(req.method, req.url, dict(req.headers), req.body, req.timeout, None, req.stream_to, req.max_bytes, follow_redirects=True,
+                       stream_dir_fd=req.stream_dir_fd)
         out.headers.setdefault("User-Agent", "agent-mesh-kernel")
         if not node:
             return self.local_sender(out, cancel)
@@ -300,20 +301,9 @@ class PlatformTransport(Transport):
                 return relay(resp, resp.status, headers, req.sink, req.max_bytes, req.url)  # already redacted by the host
             if req.stream_to is not None and 200 <= resp.status < 300:
                 target = Path(req.stream_to)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                tmp = Path(str(target) + ".part")
-                total = 0
-                with tmp.open("wb") as f:
-                    while True:
-                        chunk = resp.read(1 << 16)
-                        if not chunk:
-                            break
-                        total += len(chunk)
-                        if total > req.max_bytes:
-                            raise TransportError("download too large", retryable=False)
-                        f.write(chunk)
-                tmp.replace(target)
-                return HttpResponse(resp.status, headers, b"", req.url, target)
+                st = store_stream(target, iter(lambda: resp.read(1 << 16), b""), dir_fd=req.stream_dir_fd, max_bytes=req.max_bytes,
+                                  too_big=lambda: TransportError("download too large", retryable=False))
+                return HttpResponse(resp.status, headers, b"", req.url, target, stat=st)
             body = resp.read(req.max_bytes + 1)
             if len(body) > req.max_bytes:
                 raise TransportError("response too large", retryable=False)
@@ -334,7 +324,9 @@ class PlatformTransport(Transport):
             "headers": out.headers,
             "body_b64": base64.b64encode(out.body).decode("ascii") if out.body else "",
             "timeout": out.timeout,
-            "stream_to": str(out.stream_to) if out.stream_to else "",
+            # the helper may run as another user inside the namespace: it never writes files; a
+            # download comes back on its stdout and is stored here, under the checked folder
+            "stream_stdout": out.stream_to is not None,
             "max_bytes": out.max_bytes,
         }
         proc = subprocess.Popen(
@@ -351,6 +343,8 @@ class PlatformTransport(Transport):
                         proc.kill()
                         return
             threading.Thread(target=_watch, daemon=True).start()
+        if out.stream_to is not None:
+            return self._namespace_download(proc, job, out, cancel)
         stdout, stderr = proc.communicate(json.dumps(job).encode("utf-8"), timeout=out.timeout + 30)
         if cancel is not None and cancel.is_set():
             raise Cancelled("request cancelled")
@@ -361,7 +355,50 @@ class PlatformTransport(Transport):
         if res.get("error"):
             raise TransportError(f"namespace fetch failed: {res['error']}")
         body = base64.b64decode(res.get("body_b64") or "")
-        return HttpResponse(int(res["status"]), res.get("headers") or {}, body, out.url, Path(res["path"]) if res.get("path") else None)
+        return HttpResponse(int(res["status"]), res.get("headers") or {}, body, out.url)
+
+    @staticmethod
+    def _namespace_download(proc: Any, job: dict[str, Any], out: Outgoing, cancel: threading.Event | None) -> HttpResponse:
+        """The helper prints one JSON head line, then (for a 2xx) the raw body."""
+        assert proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
+        err = bytearray()
+        threading.Thread(target=lambda: err.extend(proc.stderr.read()), daemon=True).start()
+        timer = threading.Timer(out.timeout + 30, proc.kill)
+        timer.start()
+        try:
+            proc.stdin.write(json.dumps(job).encode("utf-8"))
+            proc.stdin.close()
+            line = proc.stdout.readline(1 << 20)
+            try:
+                head = json.loads(line.decode("utf-8"))
+            except ValueError:
+                raise TransportError(f"namespace fetch failed: {err.decode('utf-8', 'replace')[-300:]}") from None
+            if head.get("error"):
+                raise TransportError(f"namespace fetch failed: {head['error']}")
+            status, headers = int(head["status"]), head.get("headers") or {}
+            if not head.get("stream"):
+                return HttpResponse(status, headers, base64.b64decode(head.get("body_b64") or ""), out.url)
+            assert out.stream_to is not None
+
+            def body() -> Any:
+                while True:
+                    chunk = proc.stdout.read(1 << 16)
+                    if not chunk:
+                        break
+                    yield chunk
+                # checked before the file is renamed into place: a cut-off body is never kept
+                if cancel is not None and cancel.is_set():
+                    raise Cancelled("request cancelled")
+                if proc.wait() != 0:
+                    raise TransportError("namespace fetch was cut off")
+
+            st = store_stream(Path(out.stream_to), body(), dir_fd=out.stream_dir_fd,
+                              max_bytes=out.max_bytes, too_big=lambda: TransportError("download too large", retryable=False))
+            return HttpResponse(status, headers, b"", out.url, Path(out.stream_to), stat=st)
+        finally:
+            timer.cancel()
+            if proc.poll() is None:
+                proc.kill()
 
     # ---- secrets ----
     def _remote(self, credential: Credential) -> dict[str, Any] | None:

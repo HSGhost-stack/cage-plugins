@@ -25,7 +25,7 @@ from typing import Any, Callable
 from urllib.parse import urlparse
 
 from ..errors import Cancelled, TransportError
-from ..util import write_bytes_atomic
+from ..util import store_stream, write_bytes_atomic
 from .base import HttpResponse
 
 
@@ -44,6 +44,7 @@ class Outgoing:
     #: follow redirects (only key-less requests do; auth headers are dropped on the way)
     follow_redirects: bool = False
     sink: Any = None
+    stream_dir_fd: int | None = None
 
 
 Sender = Callable[[Outgoing, "threading.Event | None"], HttpResponse]
@@ -149,14 +150,18 @@ def relay(resp: Any, status: int, headers: dict[str, str], sink: Any, max_bytes:
     """Pass a 2xx answer to ``sink`` piece by piece as it arrives (SSE included), keeping a
     copy for usage accounting."""
     read = getattr(resp, "read1", None) or resp.read
+    keep = getattr(sink, "keep_copy", True)
     sink.head(status, headers)
     body = bytearray()
+    total = 0
     while True:
         chunk = read(1 << 16)
         if not chunk:
             break
-        body += chunk
-        if len(body) > max_bytes:
+        total += len(chunk)
+        if keep:
+            body += chunk
+        if total > max_bytes:
             raise TransportError(f"response exceeds {max_bytes} bytes", retryable=False)
         sink.write(chunk)
     end = getattr(sink, "end", None)
@@ -218,20 +223,10 @@ def urllib_send(out: Outgoing, cancel: threading.Event | None = None) -> HttpRes
             if out.sink is not None and out.stream_to is None and 200 <= status < 300:
                 return relay(resp, status, headers, out.sink, out.max_bytes, out.url)
             if out.stream_to is not None and 200 <= status < 300:
-                total = 0
-                tmp = Path(str(out.stream_to) + ".part")
-                tmp.parent.mkdir(parents=True, exist_ok=True)
-                with tmp.open("wb") as f:
-                    while True:
-                        chunk = resp.read(1 << 16)
-                        if not chunk:
-                            break
-                        total += len(chunk)
-                        if total > out.max_bytes:
-                            raise TransportError(f"download exceeds {out.max_bytes} bytes", retryable=False)
-                        f.write(chunk)
-                tmp.replace(out.stream_to)
-                return HttpResponse(status, headers, b"", out.url, Path(out.stream_to))
+                st = store_stream(Path(out.stream_to), iter(lambda: resp.read(1 << 16), b""), dir_fd=out.stream_dir_fd,
+                                  max_bytes=out.max_bytes,
+                                  too_big=lambda: TransportError(f"download exceeds {out.max_bytes} bytes", retryable=False))
+                return HttpResponse(status, headers, b"", out.url, Path(out.stream_to), stat=st)
             body = resp.read(out.max_bytes + 1)
             if len(body) > out.max_bytes:
                 raise TransportError(f"response exceeds {out.max_bytes} bytes", retryable=False)
@@ -312,6 +307,6 @@ class ReplaySender:
         else:
             body = str(spec.get("text", "")).encode("utf-8")
         if out.stream_to is not None and 200 <= status < 300:
-            write_bytes_atomic(Path(out.stream_to), body)
-            return HttpResponse(status, headers, b"", out.url, Path(out.stream_to))
+            st = write_bytes_atomic(Path(out.stream_to), body, dir_fd=out.stream_dir_fd)
+            return HttpResponse(status, headers, b"", out.url, Path(out.stream_to), stat=st)
         return HttpResponse(status, headers, body, out.url)

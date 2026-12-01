@@ -108,6 +108,8 @@ class CallContext:
     route_hints: dict[str, Any] = field(default_factory=dict)  # catalog field_map etc.
     job_id: str = ""
     aux_models: list[str] = field(default_factory=list)
+    #: the routing group's settings as stored with the job (allow_write, vendor_tools, ...)
+    group: dict[str, Any] = field(default_factory=dict)
     log: Callable[[str], None] = lambda _msg: None
 
     # ---- inputs that name files ----

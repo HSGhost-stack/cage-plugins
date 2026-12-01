@@ -74,44 +74,124 @@ def read_json(path: Path, default: Any = None) -> Any:
 
 def write_json(path: Path, data: Any, private: bool = False) -> None:
     """Atomic write (tmp + replace). ``private`` creates the file 0600 on POSIX."""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     raw = (json.dumps(data, indent=2, ensure_ascii=False, sort_keys=False) + "\n").encode("utf-8")
-    write_bytes_atomic(path, raw, private=private, tmp=tmp)
+    write_bytes_atomic(Path(path), raw, private=private)
 
 
-def write_bytes_atomic(path: Path, raw: bytes, private: bool = False, tmp: Path | None = None) -> os.stat_result:
-    """Write through a temporary file and rename it into place. Returns the written file's
-    own fstat (identity taken from the open file, not from the path afterwards)."""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = tmp or path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-    flags = os.O_CREAT | os.O_WRONLY | os.O_TRUNC
-    fd = os.open(str(tmp), flags, 0o600 if private else 0o644)
+#: POSIX with openat-style calls: files are created under an open directory descriptor
+_DIR_FD = os.open in os.supports_dir_fd and os.replace in os.supports_dir_fd and hasattr(os, "O_NOFOLLOW")
+_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+_DIRECTORY = getattr(os, "O_DIRECTORY", 0)
+
+
+def open_dir_chain(root: Path, rel: "Path | str" = "", create: bool = True) -> int:
+    """A descriptor for ``root/rel``, walked one component at a time with O_NOFOLLOW (and
+    created when missing), so no component below ``root`` can be a symlink, now or later:
+    everything written under the descriptor stays in that directory. The caller closes it."""
+    parts = [x for x in Path(rel).parts if x not in ("", ".")]
+    if any(x == ".." or "/" in x or "\\" in x for x in parts):
+        raise ValueError("a relative folder without '..' is required")
+    root = Path(root)
+    if create:
+        root.mkdir(parents=True, exist_ok=True)
+    fd = os.open(str(root), os.O_RDONLY | _DIRECTORY)
     try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(raw)
-            f.flush()
+        for part in parts:
             try:
-                os.fsync(f.fileno())
+                nfd = os.open(part, os.O_RDONLY | _DIRECTORY | _NOFOLLOW, dir_fd=fd)
+            except FileNotFoundError:
+                if not create:
+                    raise
+                try:
+                    os.mkdir(part, 0o755, dir_fd=fd)
+                except FileExistsError:
+                    pass
+                nfd = os.open(part, os.O_RDONLY | _DIRECTORY | _NOFOLLOW, dir_fd=fd)
+            os.close(fd)
+            fd = nfd
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def store_stream(path: Path, chunks: Any, private: bool = False, dir_fd: int | None = None,
+                 max_bytes: int | None = None, too_big: Any = None) -> os.stat_result:
+    """Write ``chunks`` (bytes pieces) to ``path`` through a fresh temporary file and rename
+    it into place. The temporary name is random and opened O_CREAT|O_EXCL|O_NOFOLLOW at
+    0600, under ``dir_fd`` (or the parent opened without following a link), so a planted
+    symlink is never followed; the rename replaces whatever sits at the name, never
+    writing through it. Returns the fstat of the file written (its identity)."""
+    import secrets as _secrets
+
+    path = Path(path)
+    name = path.name
+    tmp = f".{name}.{_secrets.token_hex(8)}.part"
+    if not _DIR_FD:  # no openat: a path-based fallback (still O_EXCL on a random name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = path.with_name(tmp)
+        fd = os.open(str(tmp_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0) | _NOFOLLOW, 0o600)
+        try:
+            st = _write_fd(fd, chunks, private, max_bytes, too_big)
+            for attempt in range(5):
+                try:
+                    os.replace(tmp_path, path)
+                    break
+                except PermissionError:
+                    if attempt == 4:
+                        raise
+                    time.sleep(0.05)
+        finally:
+            try:
+                tmp_path.unlink()
             except OSError:
                 pass
-            st = os.fstat(f.fileno())
-        for attempt in range(5):
-            try:
-                os.replace(tmp, path)
-                break
-            except PermissionError:
-                if attempt == 4:
-                    raise
-                time.sleep(0.05)
-    finally:
+        return st
+    own = dir_fd is None
+    if own:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        dir_fd = os.open(str(path.parent), os.O_RDONLY | _DIRECTORY | _NOFOLLOW)
+    try:
+        fd = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY | _NOFOLLOW, 0o600, dir_fd=dir_fd)
         try:
-            tmp.unlink()
+            st = _write_fd(fd, chunks, private, max_bytes, too_big)
+            os.replace(tmp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+        finally:
+            try:
+                os.unlink(tmp, dir_fd=dir_fd)
+            except OSError:
+                pass
+        return st
+    finally:
+        if own:
+            os.close(dir_fd)
+
+
+def _write_fd(fd: int, chunks: Any, private: bool, max_bytes: int | None, too_big: Any) -> os.stat_result:
+    total = 0
+    with os.fdopen(fd, "wb") as f:
+        for chunk in chunks:
+            if not chunk:
+                continue
+            total += len(chunk)
+            if max_bytes is not None and total > max_bytes:
+                raise too_big() if too_big else ValueError(f"more than {max_bytes} bytes")
+            f.write(chunk)
+        f.flush()
+        try:
+            os.fsync(f.fileno())
         except OSError:
             pass
-    return st
+        if not private and hasattr(os, "fchmod"):
+            os.fchmod(f.fileno(), 0o644)
+        return os.fstat(f.fileno())
+
+
+def write_bytes_atomic(path: Path, raw: bytes, private: bool = False, dir_fd: int | None = None) -> os.stat_result:
+    """Write through a temporary file and rename it into place (see ``store_stream``).
+    Returns the written file's own fstat (identity taken from the open file, not from the
+    path afterwards)."""
+    return store_stream(path, [raw], private=private, dir_fd=dir_fd)
 
 
 class CrossProcessLock:

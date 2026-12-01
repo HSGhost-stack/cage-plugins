@@ -58,7 +58,8 @@ class H1UnreadableUsageIsBookedAtTheEstimate(unittest.TestCase):
         codes = [post(gw.port, _prefix(url) + "/v1beta/models/gemini-2.5-pro:streamGenerateContent", key, b'{"contents":[]}',
                       header="x-goog-api-key")[0] for _ in range(5)]
         self.assertIn(402, codes)
-        self.assertGreater(gw.close_session(key)["cost_usd"], 1.0)
+        # round 6: the larger default output estimate trips the guard one request earlier
+        self.assertGreater(gw.close_session(key)["cost_usd"], 0.7, "the real usage from the array is booked")
 
     def test_stream_without_usage_books_the_estimate(self):
         sse = "data: " + json.dumps({"choices": [{"delta": {"content": "hi"}}]}) + "\n\ndata: [DONE]\n\n"
@@ -213,13 +214,9 @@ class M3ListenerCheckWithForeignHops(unittest.TestCase):
         self.assertIs(self._listening([self.child.pid, 1], self.port), False, "a foreign listener is still refused")
         self.assertIs(self._listening([os.getpid(), 1], self.port), True)
 
-    def test_no_readable_process_falls_back_to_the_namespace(self):
-        self.assertIs(self._listening([1], self.port), True)
-        free = socket.socket()
-        free.bind(("127.0.0.1", 0))
-        p = free.getsockname()[1]
-        free.close()
-        self.assertIs(self._listening([1], p), False)
+    def test_no_readable_process_cannot_be_verified(self):
+        # round 6: no namespace-wide fallback (the root hop's table is the host's): unknown
+        self.assertIsNone(self._listening([1], self.port))
 
     def test_unknown_is_refused(self):
         k, _ = standalone_kernel([], real_home=Path(tempfile.mkdtemp()))

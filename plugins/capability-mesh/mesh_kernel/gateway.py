@@ -106,6 +106,16 @@ class GatewaySession:
     unpriced: int = 0
     #: 2xx answers without readable usage, booked at their estimate
     estimated: int = 0
+    #: model -> {"context": tokens, "output": tokens} (models.dev limits) or None
+    limits: Any = None
+    #: vendor-side tools (web search / fetch, code execution) allowed for this job's group
+    vendor_tools: bool = True
+    #: vendor-side remote MCP servers allowed (off by default: the vendor would reach any URL)
+    remote_mcp: bool = False
+    #: extra anthropic-beta names (without date) allowed on top of ANTHROPIC_BETAS
+    extra_betas: frozenset[str] = frozenset()
+    #: tool kind -> USD per use, from the catalog; tools without a price are an unpriced part
+    tool_prices: dict[str, float] = field(default_factory=dict)
     cache_read: int = 0
     cache_write: int = 0
     stopped: str = ""
@@ -180,14 +190,17 @@ class LocalGateway:
     # ---- sessions ----
     def open(self, credential: Credential, upstream: str, auth: AuthSpec | None, ttl: float = 6 * 3600,
              extra_headers: dict[str, str] | None = None, allowed_models: "set[str] | frozenset[str] | None" = None,
-             pricer: Any = None, guard: Any = None, protocol: str = "", deny_hint: str = "") -> tuple[str, str]:
+             pricer: Any = None, guard: Any = None, protocol: str = "", deny_hint: str = "", limits: Any = None,
+             vendor_tools: bool = True, remote_mcp: bool = False, extra_betas: Any = (), tool_prices: dict[str, float] | None = None) -> tuple[str, str]:
         """Return (base_url, key) for one job."""
         self._ensure()
         key = "mesh-" + pysecrets.token_urlsafe(32)
         sid = pysecrets.token_hex(8)
         sess = GatewaySession(hashlib.sha256(key.encode()).hexdigest(), f"/s/{sid}", credential, upstream.rstrip("/"), auth,
                               dict(extra_headers or {}), time.time() + ttl, allowed_models=frozenset(allowed_models or ()),
-                              pricer=pricer, guard=guard, protocol=protocol, deny_hint=deny_hint)
+                              pricer=pricer, guard=guard, protocol=protocol, deny_hint=deny_hint, limits=limits,
+                              vendor_tools=vendor_tools, remote_mcp=remote_mcp, extra_betas=frozenset(extra_betas or ()),
+                              tool_prices={k: float(v) for k, v in (tool_prices or {}).items() if finite_usd(v)})
         with self._lock:
             self._sessions[sess.key_hash] = sess
         return f"http://127.0.0.1:{self.port}/s/{sid}", key
@@ -299,17 +312,31 @@ class LocalGateway:
             hint = sess.deny_hint or "add it to the routing member's auxiliary models on the routing-group page"
             self._err(h, 403, "permission_error", f"model {model!r} was refused for this job (allowed: {allowed}); to allow it, {hint}")
             return
+        # vendor-side tools: remote MCP and unknown betas refused; search / fetch / code execution
+        # allowed by the group's switch, priced from the catalog or counted as an unpriced part
+        try:
+            tools = check_vendor_tools(sess, body, h.headers)
+        except _BadBody as exc:
+            self._err(h, exc.status, "permission_error", str(exc))
+            return
         # reserve this request's estimate before forwarding, so parallel requests cannot all pass the guard
         kind = request_kind(rest, sess.protocol)
-        est, est_priced = 0.0, False
+        est, est_priced, tools_unpriced = 0.0, False, False
         if model is not None and sess.pricer is not None and kind != "count":
             try:
-                e = request_estimate(sess.pricer, model, body, kind=kind, unpriced=None)
+                e = request_estimate(sess.pricer, model, body, kind=kind, unpriced=None,
+                                     limits=(sess.limits(model) if sess.limits else None), protocol=sess.protocol)
             except _BadBody as exc:
                 self._err(h, exc.status, "invalid_request_error", str(exc))
                 return
             est, est_priced = (0.0, False) if e is None else (e, True)
-        if sess.protocol == "openai" and kind == "generate" and rest.endswith("/chat/completions"):
+            for tkind, uses in tools:
+                price = sess.tool_prices.get(tkind)
+                if price is None:
+                    tools_unpriced = True
+                elif est_priced:
+                    est += uses * price
+        if sess.protocol == "openai" and kind == "generate" and rest.endswith("/completions"):
             body = with_stream_usage(body)  # a chat stream reports its usage only when asked to
         if not finite_usd(est):  # fail closed: never add a value the guard cannot compare
             self._err(h, 402, "spend_limit", "this request's spend estimate is not a finite amount")
@@ -335,9 +362,13 @@ class LocalGateway:
                 sess.reserved -= est
                 if relay.started:
                     # cut off mid-answer (the CLI went away, or the stream broke): the vendor may
-                    # have billed it, so the estimate is booked
+                    # have billed it, so the estimate is booked; without a price it is unpriced
                     sess.requests += 1
-                    sess.cost += est
+                    sess.estimated += 1
+                    if est_priced:
+                        sess.cost += est
+                    if not est_priced or tools_unpriced:
+                        sess.unpriced += 1
             if not relay.started:
                 self._reply(h, 502, ('{"error":{"type":"gateway_error","code":"%s","message":%s}}' % (exc.code, _json_str(str(exc)))).encode())
             return
@@ -365,9 +396,12 @@ class LocalGateway:
                 if c is not None and not finite_usd(c):
                     c = None
                     sess.stopped = "a request's price is not a finite amount; the job is stopped"
-                if c is None:
-                    sess.unpriced += 1
-                else:
+                if c is not None and found and 200 <= resp.status < 300:
+                    # priced vendor tools are booked at their conservative estimate (uses x price)
+                    c += sum(uses * sess.tool_prices[t] for t, uses in tools if t in sess.tool_prices)
+                if c is None or (tools_unpriced and 200 <= resp.status < 300):
+                    sess.unpriced += 1  # no price, or a vendor tool fee that is not known
+                if c is not None:
                     sess.cost += c
             if sess.guard is not None:
                 reason = sess.guard(sess.cost + sess.reserved)
@@ -466,6 +500,90 @@ ANTHROPIC_READ = re.compile(r"^/v1/models(?:/[A-Za-z0-9._-]+)?$")
 ALLOWED_PATHS = {"openai": (OPENAI_CALL, OPENAI_READ), "anthropic": (ANTHROPIC_CALL, ANTHROPIC_READ)}
 
 
+#: anthropic-beta names (the date suffix removed) the CLIs send in normal use; any other
+#: value is refused (the catalog's ``gateway.anthropic_betas`` can add names). Remote MCP
+#: (``mcp-client``) is allowed only when the group allows remote MCP.
+ANTHROPIC_BETAS = frozenset({
+    "claude-code", "interleaved-thinking", "fine-grained-tool-streaming", "context-management", "context-1m", "oauth",
+    "token-counting", "prompt-caching", "extended-cache-ttl", "token-efficient-tools", "output-128k", "effort",
+    "structured-outputs", "tool-search-tool", "advanced-tool-use", "web-search", "web-fetch", "code-execution", "computer-use",
+})
+_DATE_TAIL = re.compile(r"-(?:\d{4}-\d{2}-\d{2}|\d{8})$")
+#: vendor-side tool types -> tool kind
+_OPENAI_TOOLS = {"web_search": "web_search", "web_search_preview": "web_search", "file_search": "file_search",
+                 "code_interpreter": "code_execution", "image_generation": "image_generation"}
+_ANTHROPIC_TOOLS = (("web_search_", "web_search"), ("web_fetch_", "web_fetch"), ("code_execution_", "code_execution"))
+_GEMINI_TOOLS = {"googleSearch": "web_search", "google_search": "web_search", "googleSearchRetrieval": "web_search",
+                 "google_search_retrieval": "web_search", "enterpriseWebSearch": "web_search", "enterprise_web_search": "web_search",
+                 "urlContext": "web_fetch", "url_context": "web_fetch", "codeExecution": "code_execution",
+                 "code_execution": "code_execution", "googleMaps": "maps", "google_maps": "maps"}
+DEFAULT_TOOL_USES = 10
+
+
+def check_vendor_tools(sess: Any, body: bytes | None, headers: Any) -> list[tuple[str, int]]:
+    """The vendor-side tools a request asks for, as (kind, conservative number of uses).
+    Remote MCP (OpenAI ``mcp`` tools, Anthropic ``mcp_servers`` or the ``mcp-client`` beta)
+    and anthropic-beta values outside the allow-list are refused (403); search, fetch and
+    code execution are refused only when the group switched vendor tools off."""
+    protocol = getattr(sess, "protocol", "")
+    try:
+        doc = json.loads(body) if body else {}
+    except ValueError:
+        doc = {}
+    doc = doc if isinstance(doc, dict) else {}
+    found: list[tuple[str, int]] = []
+    mcp = False
+
+    def uses(t: dict[str, Any]) -> int:
+        n = t.get("max_uses")
+        return int(n) if isinstance(n, int) and not isinstance(n, bool) and 0 < n <= 1000 else DEFAULT_TOOL_USES
+
+    tools = doc.get("tools") if isinstance(doc.get("tools"), list) else []
+    if protocol == "openai":
+        for t in tools:
+            typ = str((t or {}).get("type") or "") if isinstance(t, dict) else ""
+            if typ == "mcp":
+                mcp = True
+            kind = _OPENAI_TOOLS.get(typ) or ("web_search" if typ.startswith("web_search") else None)
+            if kind:
+                found.append((kind, uses(t)))
+        if doc.get("web_search_options") is not None:
+            found.append(("web_search", DEFAULT_TOOL_USES))
+    elif protocol == "anthropic":
+        if doc.get("mcp_servers"):
+            mcp = True
+        for t in tools:
+            typ = str((t or {}).get("type") or "") if isinstance(t, dict) else ""
+            for prefix, kind in _ANTHROPIC_TOOLS:
+                if typ.startswith(prefix):
+                    found.append((kind, uses(t)))
+        allowed = ANTHROPIC_BETAS | getattr(sess, "extra_betas", frozenset())
+        for raw in (headers.get_all("anthropic-beta") if hasattr(headers, "get_all") else [headers.get("anthropic-beta")]) or []:
+            for v in str(raw or "").split(","):
+                v = v.strip()
+                if not v:
+                    continue
+                name = _DATE_TAIL.sub("", v.lower())
+                if name == "mcp-client":
+                    mcp = True
+                elif name not in allowed:
+                    raise _BadBody(403, f"anthropic-beta {v!r} is not allowed through Mesh (allowed: Mesh's list plus the catalog's "
+                                        "gateway.anthropic_betas)")
+    elif protocol == "gemini":
+        for t in tools:
+            if isinstance(t, dict):
+                for key in t:
+                    if key in _GEMINI_TOOLS:
+                        found.append((_GEMINI_TOOLS[key], DEFAULT_TOOL_USES))
+    if mcp and not getattr(sess, "remote_mcp", False):
+        raise _BadBody(403, "remote MCP servers run by the vendor are off for this routing group (the vendor would reach any "
+                            "address for the agent); allow them in the group's settings if you trust them")
+    if found and not getattr(sess, "vendor_tools", True):
+        raise _BadBody(403, f"vendor-side tools ({', '.join(sorted({k for k, _ in found}))}) are off for this routing group; "
+                            "turn on 允许厂商端联网工具 for the group to use them")
+    return found
+
+
 def request_kind(path: str, protocol: str = "") -> str:
     """count (free token counting), embed (no output tokens) or generate."""
     if path.endswith(("/messages/count_tokens", ":countTokens", "/responses/input_tokens")):
@@ -476,7 +594,8 @@ def request_kind(path: str, protocol: str = "") -> str:
 
 
 def with_stream_usage(body: bytes | None) -> bytes | None:
-    """An OpenAI chat request that streams, asked to report its usage in the last event."""
+    """An OpenAI chat or completions request that streams, asked to report its usage in the
+    last event."""
     try:
         doc = json.loads(body) if body else None
     except ValueError:
@@ -555,6 +674,9 @@ def request_model(path: str, body: bytes | None, protocol: str = "", method: str
         if call.match(path):
             if method != "POST":
                 raise _BadBody(403, "this request method is not allowed through Mesh")
+            if protocol == "openai" and isinstance(doc, dict) and doc.get("background") is not None and doc.get("background") is not False:
+                # answered later, billed later, read only through /responses/<id>: never seen here
+                raise _BadBody(403, "background responses are not allowed through Mesh (their cost cannot be seen)")
             return body_model
         if method == "GET" and not body and read.match(path):
             return None
@@ -568,14 +690,23 @@ def model_allowed(model: str, allowed: "frozenset[str] | set[str]") -> bool:
     return model in allowed
 
 
-def request_estimate(pricer: Any, model: str, body: bytes | None, kind: str = "generate", unpriced: Any = 0.0) -> Any:
+def request_estimate(pricer: Any, model: str, body: bytes | None, kind: str = "generate", unpriced: Any = 0.0,
+                     limits: dict[str, Any] | None = None, protocol: str = "") -> Any:
     """Upper estimate for one request before it is sent: its input size plus its own
-    output limit (or 8192 tokens when it names none; none for embeddings), times the
-    number of answers it asks for (OpenAI ``n``, Gemini ``candidateCount``). Values over
-    the limits are refused. ``unpriced`` is returned when the model has no price."""
+    output limit (when it names none: the model's own maximum output from ``limits``, else
+    32768 tokens; none for embeddings), times the number of answers it asks for (OpenAI
+    ``n``, Gemini ``candidateCount``). Input the vendor keeps on its side (OpenAI
+    ``previous_response_id`` / ``conversation``, Gemini ``cachedContent``) is estimated at
+    the model's context limit, and refused when that is unknown. Values over the limits
+    are refused. ``unpriced`` is returned when the model has no price."""
     from .util import MAX_COUNT
 
-    out_tokens = 0.0 if kind == "embed" else 8192.0
+    def limit(name: str) -> float | None:
+        v = (limits or {}).get(name)
+        return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 < v <= MAX_OUT_TOKENS * 10 else None
+
+    out_tokens = 0.0 if kind == "embed" else min(limit("output") or UNKNOWN_OUTPUT_TOKENS, MAX_OUT_TOKENS)
+    in_tokens = len(body or b"") / 3.0
     answers = 1.0
 
     def bad_constant(name: str) -> Any:
@@ -590,7 +721,9 @@ def request_estimate(pricer: Any, model: str, body: bytes | None, kind: str = "g
     try:
         doc = json.loads(body, parse_constant=bad_constant) if body else {}
     except ValueError:
-        doc = {}
+        # not JSON the estimate can read (e.g. a number with thousands of digits): the limits
+        # in it cannot be checked, so it is refused rather than estimated at the defaults
+        raise _BadBody(400, "the request body is not valid JSON") from None
     def count(v: Any, name: str) -> float:
         try:
             return max(1.0, cost_number(v, name, MAX_COUNT))
@@ -599,8 +732,9 @@ def request_estimate(pricer: Any, model: str, body: bytes | None, kind: str = "g
 
     if isinstance(doc, dict):
         outs = [check(doc[k], k) for k in ("max_tokens", "max_output_tokens", "max_completion_tokens") if doc.get(k) is not None]
-        if doc.get("n") is not None:
-            answers = count(doc["n"], "n")
+        for nk in ("n", "best_of"):  # best_of: legacy completions generate that many server-side
+            if doc.get(nk) is not None:
+                answers = max(answers, count(doc[nk], nk))
         for gk in ("generationConfig", "generation_config"):  # Gemini accepts both spellings
             gen = doc.get(gk)
             if isinstance(gen, dict):
@@ -610,10 +744,21 @@ def request_estimate(pricer: Any, model: str, body: bytes | None, kind: str = "g
                         answers = max(answers, count(gen[ck], ck))
         if outs:
             out_tokens = max(outs)
-    c = pricer(model, len(body or b"") / 3.0, out_tokens * answers)
+        stored = [k for k in ("previous_response_id", "conversation", "cachedContent", "cached_content") if doc.get(k)]
+        if stored:
+            ctx = limit("context")
+            if ctx is None:
+                raise _BadBody(403, f"{stored[0]} refers to input kept by the vendor, and this model's context size is unknown, "
+                                    "so its cost cannot be estimated")
+            in_tokens = max(in_tokens, ctx)
+    c = pricer(model, in_tokens, out_tokens * answers)
     if c is None:
         return unpriced
     return float(c) if finite_usd(c) else float("nan")  # the caller refuses a non-finite estimate
+
+
+#: estimated output when a request names no limit and the model's own maximum is unknown
+UNKNOWN_OUTPUT_TOKENS = 32768.0
 
 
 def _tok(v: Any) -> int:
@@ -670,14 +815,24 @@ def read_usage(body: bytes) -> tuple[int, int, int, int, bool]:
             continue
         for u in (d.get("usage"), (d.get("response") or {}).get("usage") if isinstance(d.get("response"), dict) else None,
                   (d.get("message") or {}).get("usage") if isinstance(d.get("message"), dict) else None):
-            if isinstance(u, dict):
+            if isinstance(u, dict) and any(_is_count(u.get(k)) for k in USAGE_KEYS):
                 found = True
                 tin = max(tin, _tok(u.get("input_tokens") or u.get("prompt_tokens")))
                 tout = max(tout, _tok(u.get("output_tokens") or u.get("completion_tokens")))
         g = d.get("usageMetadata")
-        if isinstance(g, dict):
+        if isinstance(g, dict) and any(_is_count(g.get(k)) for k in ("promptTokenCount", "candidatesTokenCount", "totalTokenCount")):
             found = True
             tin = max(tin, _tok(g.get("promptTokenCount")))
             tout = max(tout, _tok(g.get("candidatesTokenCount")) + _tok(g.get("thoughtsTokenCount")))
+    types = {d.get("type") for d in docs if isinstance(d, dict)}
+    if "message_start" in types and "message_stop" not in types and "message_delta" not in types:
+        found = False  # an Anthropic stream that ended before its final usage: not the real count
     cr, cw = cache_usage_of(body, docs)
     return tin, tout, cr, cw, found
+
+
+USAGE_KEYS = ("input_tokens", "prompt_tokens", "output_tokens", "completion_tokens")
+
+
+def _is_count(v: Any) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and 0 <= v <= 1e12

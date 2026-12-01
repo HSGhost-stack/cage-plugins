@@ -432,6 +432,8 @@ function editRoute(g, routes, creds, adapters) {
   const foBoxes = ["quota", "error", "egress"].map((f) => [f, h("input", { type: "checkbox", checked: grp.failover_on.includes(f) })]);
   const afterIn = h("input", { type: "checkbox", checked: grp.failover_after_submit !== false });
   const writeIn = h("input", { type: "checkbox", checked: !!grp.allow_write });
+  const toolsIn = h("input", { type: "checkbox", checked: grp.vendor_tools !== false });
+  const mcpIn = h("input", { type: "checkbox", checked: !!grp.remote_mcp });
   const defIn = h("input", { type: "checkbox", checked: routes.defaults[grp.capability] === grp.id && !!g });
   const membersBox = h("div", { class: "members" });
   const rows = [];
@@ -467,6 +469,8 @@ function editRoute(g, routes, creds, adapters) {
     h("div", { class: "inline" }, h("span", { class: "lbl" }, t("routes.failover")), foBoxes.map(([f, b]) => h("label", { class: "check" }, b, t("fo." + f)))),
     h("label", { class: "check" }, afterIn, t("routes.afterSubmit")),
     h("label", { class: "check" }, writeIn, t("routes.allowWrite")),
+    h("label", { class: "check" }, toolsIn, t("routes.vendorTools")),
+    h("label", { class: "check" }, mcpIn, t("routes.remoteMcp")),
     h("div", { class: "lbl" }, t("routes.members")), membersBox, h("button", { onclick: () => addRow({}) }, t("routes.addMember")),
     h("label", { class: "check" }, defIn, t("routes.makeDefault")));
   modal(g ? (g.title || g.id) : t("routes.add"), body, (close) => [
@@ -475,7 +479,7 @@ function editRoute(g, routes, creds, adapters) {
       const group = {
         id: idIn.value.trim(), title: titleIn.value.trim(), capability: capSel.value, mode: modeSel.value,
         tags: tagBoxes.filter(([, b]) => b.checked).map(([p]) => p), failover_on: foBoxes.filter(([, b]) => b.checked).map(([f]) => f),
-        failover_after_submit: afterIn.checked, allow_write: writeIn.checked,
+        failover_after_submit: afterIn.checked, allow_write: writeIn.checked, vendor_tools: toolsIn.checked, remote_mcp: mcpIn.checked,
         members: rows.filter((r) => r.credSel.value).map((r) => ({ credential: r.credSel.value, model: r.modelIn.value.trim(), params: r.params,
           aux_models: r.auxIn.value.split(",").map((x) => x.trim()).filter(Boolean) })),
       };

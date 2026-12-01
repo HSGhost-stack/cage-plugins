@@ -71,6 +71,11 @@ class RoutingGroup:
     tags: list[str] = field(default_factory=list)
     #: code agents in this group may write to the workspace (sandbox=workspace-write); off by default
     allow_write: bool = False
+    #: code agents may use the vendor's own search / fetch / code execution (on by default;
+    #: each such call is counted with an unpriced part unless the catalog prices the tool)
+    vendor_tools: bool = True
+    #: code agents may have the vendor connect to remote MCP servers (off by default)
+    remote_mcp: bool = False
 
     def validate(self) -> "RoutingGroup":
         if self.mode not in MODES:
@@ -98,6 +103,8 @@ class RoutingGroup:
             title=str(d.get("title") or ""),
             tags=[str(t) for t in d.get("tags") or [] if str(t) in PREFERENCES],
             allow_write=bool(d.get("allow_write", False)),
+            vendor_tools=bool(d.get("vendor_tools", True)),
+            remote_mcp=bool(d.get("remote_mcp", False)),
         )
 
 
