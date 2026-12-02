@@ -155,6 +155,35 @@ class PlatformBrowserTests(unittest.TestCase):
         self.assertEqual(v["opened"][0]["where"], "panel")
         self.assertEqual([e for e in plat.log if e["op"] == "browser"], [])
 
+    def test_device_code_fallback_skips_the_environment_browser(self) -> None:
+        k, plat, tmp = self.kernel(("secrets", "inject", "release", "nodes", "egress", "netns", "events", "browser"))
+        fake = script(tmp / "bin/codex", FAKE_LOGIN)
+        k.put_credential({"id": "cx", "adapter": "codex_cli", "kind": "subscription", "mode": "official_client", "extra": {"bin": str(fake)}})
+        first = k.cli_login("cx")
+        self.assertTrue(first["can_device"], "a browser-flow login can be restarted with a code")
+        self.assertFalse(first["device"])
+        k.clis.login_cancel(first["session"])
+        before = len([e for e in plat.log if e["op"] == "browser"])
+        v = k.cli_login("cx", device=True)
+        self.assertTrue(v["device"])
+        self.assertFalse(v["can_device"])
+        v = wait_for(lambda: (lambda x: x if x["done"] and len(x["opened"]) == 2 else None)(k.clis.login_view(v["session"])))
+        self.assertIn("args=login --device-auth", "\n".join(v["lines"]))
+        self.assertEqual(v["opened"][0], {"url": AUTH_URL, "opened": False, "where": "panel"}, "for the user's own browser")
+        self.assertIn("error", v["opened"][1], "the host check still applies")
+        self.assertEqual(len([e for e in plat.log if e["op"] == "browser"]), before, "nothing opened in the environment")
+
+    def test_login_command_flag(self) -> None:
+        k, _, tmp = self.kernel(("secrets", "inject", "release", "nodes", "egress", "netns", "events", "browser"))
+        k.put_credential({"id": "gm", "adapter": "gemini_cli", "kind": "subscription", "mode": "official_client",
+                          "extra": {"bin": str(script(tmp / "bin/gemini", "print('x')"))}})
+        k.put_credential({"id": "cx", "adapter": "codex_cli", "kind": "subscription", "mode": "official_client",
+                          "extra": {"bin": str(script(tmp / "bin/codex", FAKE_LOGIN))}})
+        flags = {c["id"]: c.get("login_cmd") for c in k.list_credentials(False)}
+        self.assertEqual(flags, {"gm": False, "cx": True})
+        with self.assertRaises(Exception):
+            k.cli_login("gm", device=True)
+
 
 if __name__ == "__main__":
     unittest.main()

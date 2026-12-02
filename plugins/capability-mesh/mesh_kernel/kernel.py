@@ -888,6 +888,8 @@ class MeshKernel:
             a = self._builtin.get(c.adapter)
             if isinstance(a, CliAgentAdapter):
                 d["cli"] = a.cli_name
+                # no login command (Gemini CLI signs in on its first interactive start): the panel explains instead
+                d["login_cmd"] = bool((self.clis.specs.get(a.cli_name, {}).get("login") or {}).get("argv"))
                 d["oauth_recipe"] = (self.oauth_recipe_for(a.cli_name) or {}).get("id") if c.kind == "subscription" else None
             om = self.oauth.info(c.id)
             if om:
@@ -920,22 +922,37 @@ class MeshKernel:
             raise InvalidRequest(f"credential {cred.id!r} is not a CLI credential")
         return a.cli_name
 
-    def cli_login(self, cred_id: str) -> dict[str, Any]:
+    def cli_login(self, cred_id: str, device: bool = False) -> dict[str, Any]:
+        """Start the CLI's own login. With the environment browser the CLI's browser flow is
+        used; ``device`` (or no environment browser) runs the CLI's device-code login instead,
+        whose page the user opens in a browser of their own: the fallback when the
+        environment browser cannot open the sign-in page."""
         cred = self.credentials.get(cred_id)
         if cred.kind != "subscription" or cred.mode != "official_client":
             raise InvalidRequest("the CLI's own login is for official-client credentials")
         name = self._cli_of(cred)
-        env_browser = self.env_browser()
+        login = self.clis.spec(name).get("login") or {}
+        has_device = bool(login.get("argv") and login.get("argv_browser") and login["argv"] != login["argv_browser"])
+        if device and not has_device:
+            raise NotSupported("this CLI has no device-code sign-in")
+        env_browser = self.env_browser() and not device
         warning = ""
         if self.transport.name == "platform" and not env_browser and (cred.egress or {}).get("mode") == "node":
-            warning = ("this host app has no environment browser: the sign-in page opens in your own browser and will not go "
-                       "through this credential's node")
+            warning = ("the sign-in page opens in your own browser and will not go through this credential's node; "
+                       "the CLI itself still does")
+
         def on_open(url: str, sess: Any) -> dict[str, Any]:
+            if device:  # the user's own browser: checked, never opened in the environment
+                return {"url": self.check_signin_url(cred.id, url, sess), "opened": False, "where": "panel"}
             return self.open_signin_url(cred.id, url, sess)
 
         on_open.check = lambda url, sess: self.check_signin_url(cred.id, url, sess)  # type: ignore[attr-defined]
-        return self.clis.login_start(name, cred, self.transport.name == "platform",
-                                     on_open=on_open, env_browser=env_browser, warning=warning)
+        v = self.clis.login_start(name, cred, self.transport.name == "platform",
+                                  on_open=on_open, env_browser=env_browser, warning=warning)
+        sess = self.clis.session_of(v["session"])
+        sess.device = device or not env_browser
+        sess.can_device = has_device and env_browser
+        return sess.view()
 
     def env_browser(self) -> bool:
         has = getattr(self.transport, "has", None)

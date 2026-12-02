@@ -279,7 +279,7 @@ PANEL: dict[str, Callable[[MeshKernel, dict[str, Any]], Any]] = {
     "clis.install_cancel": lambda k, p: k.clis.install_cancel(str(p["name"])),
     "clis.install": lambda k, p: k.clis.install_async(str(p["name"])),
     "clis.remove": lambda k, p: k.clis.remove_private(str(p["name"]), str(p["version"])),
-    "cli.login_start": lambda k, p: k.cli_login(str(p["id"])),
+    "cli.login_start": lambda k, p: k.cli_login(str(p["id"]), bool(p.get("device"))),
     "cli.login_poll": lambda k, p: k.clis.login_view(str(p["session"])),
     "cli.login_input": lambda k, p: k.clis.login_input(str(p["session"]), str(p.get("text") or "")),
     "cli.login_cancel": lambda k, p: k.clis.login_cancel(str(p["session"])),

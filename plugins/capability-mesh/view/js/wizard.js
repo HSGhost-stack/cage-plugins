@@ -265,6 +265,14 @@ export function secretBox(cred, onSaved) {
   return box;
 }
 
+// Is this sign-in page's redirect a local callback (only reachable inside the environment)?
+function loopbackRedirect(u) {
+  try {
+    const r = new URL(new URL(u).searchParams.get("redirect_uri") || "");
+    return r.protocol === "http:" && ["localhost", "127.0.0.1"].includes(r.hostname);
+  } catch (_e) { return false; }
+}
+
 export function loginBox(cred, onDone) {
   const box = h("div", { class: "stack tight" });
   const out = h("pre", { class: "log", style: "display:none" });
@@ -273,21 +281,50 @@ export function loginBox(cred, onDone) {
   const inputRow = h("div", { class: "row", style: "display:none" }, input);
   let session = null, tick = 0;
   const envBrowser = !!(S.status && S.status.env_browser);
+  const status = h("div", { class: "muted small" }, t("wiz.loginHint"));
+  if (cred.cli && cred.login_cmd === false) {
+    // no login command: the tool signs in on its own first start (Gemini CLI)
+    box.append(h("div", { class: "row" }, icon("user"), h("b", {}, t("wiz.loginTitle"))),
+      h("div", { class: "note" }, t("sub.noLoginCmd")), h("div", {}, btn(t("wiz.checkLogin"), () => onDone(), { size: "sm" })));
+    return box;
+  }
+  const start = async (device) => {
+    if (session) { const old = session; session = null; await guard(() => panel("cli.login_cancel", { session: old })); }
+    const v = await guard(() => panel("cli.login_start", { id: cred.id, device: !!device }));
+    if (!v) return;
+    session = v.session;
+    status.textContent = t(v.device ? "sub.deviceRunning" : "wiz.loginRunning");
+    draw(v);
+    clearInterval(tick);
+    tick = setInterval(async () => {
+      if (!box.isConnected) { clearInterval(tick); return; }
+      const p = await guard(() => panel("cli.login_poll", { session: v.session }));
+      if (p && p.session === session) draw(p); else if (!p) clearInterval(tick);
+    }, 1500);
+  };
   const draw = (v) => {
     out.textContent = (v.lines || []).join("\n");
     out.style.display = out.textContent ? "" : "none";
     links.textContent = "";
-    if (v.warning) links.append(h("div", { class: "small err" }, v.warning));
+    if (v.warning) links.append(h("div", { class: "small muted" }, v.warning));
     const opened = new Set((v.opened || []).filter((o) => o.opened).map((o) => o.url));
-    for (const o of v.opened || []) if (o.error) links.append(h("div", { class: "small err" }, t("sub.refused", { e: o.error })));
+    // the environment browser could not open a page: refused by the host, or not opened
+    const envFailed = (v.opened || []).some((o) => o.error || (o.where === "environment browser" && !o.opened));
+    if (envFailed && !v.done) {
+      links.append(h("div", { class: "note err small" }, t(v.can_device ? "sub.envFailedDevice" : "sub.envFailed")));
+      if (v.can_device) links.append(btn(t("sub.useDevice"), () => start(true), { kind: "primary", size: "sm", icon: "key" }));
+    }
     for (const u of v.urls || []) {
       let host = "";
       try { host = new URL(u).host; } catch (_e) { continue; }
       if (opened.has(u)) { links.append(badge("info", t("sub.openedEnv", { h: host }))); continue; }
-      links.append(envBrowser
-        ? btn(`${t("sub.openEnv")} ${host}`, () => guard(() => panel("cli.login_open", { id: cred.id, url: u, session: v.session })), { size: "sm", icon: "globe" })
-        : btn(`${t("sub.open")} ${host}`, () => openUrl(u), { size: "sm", icon: "globe" }));
+      const own = v.device || !envBrowser || envFailed;
+      if (own && loopbackRedirect(u)) continue; // its callback is inside the environment: no other browser can finish it
+      links.append(own
+        ? btn(t("sub.openOwn", { h: host }), () => openUrl(u), { size: "sm", icon: "globe" })
+        : btn(`${t("sub.openEnv")} ${host}`, () => guard(() => panel("cli.login_open", { id: cred.id, url: u, session: v.session })), { size: "sm", icon: "globe" }));
     }
+    if ((v.codes || []).length) links.append(h("span", { class: "small muted" }, t("sub.codeHint")));
     for (const c of v.codes || []) links.append(h("span", { class: "chip mono" }, c));
     inputRow.style.display = v.done ? "none" : "";
     if (v.done) {
@@ -296,21 +333,10 @@ export function loginBox(cred, onDone) {
       onDone();
     }
   };
-  const status = h("div", { class: "muted small" }, t("wiz.loginHint"));
   box.append(h("div", { class: "row" }, icon("user"), h("b", {}, t("wiz.loginTitle"))), status,
     h("div", { class: "row wrap" }, btn(t("wiz.login"), async () => {
       if (cred.mode === "inject") return oauth();
-      const v = await guard(() => panel("cli.login_start", { id: cred.id }));
-      if (!v) return;
-      session = v.session;
-      status.textContent = t("wiz.loginRunning");
-      draw(v);
-      clearInterval(tick);
-      tick = setInterval(async () => {
-        if (!box.isConnected) { clearInterval(tick); return; }
-        const p = await guard(() => panel("cli.login_poll", { session }));
-        if (p) draw(p); else clearInterval(tick);
-      }, 1500);
+      return start(false);
     }, { kind: "primary", icon: "user" }), btn(t("wiz.checkLogin"), () => onDone(), { size: "sm" })),
     links, out,
     h("div", {}, inputRow, h("div", { class: "row", style: "margin-top:6px" }, btn(t("sub.send"), async () => {

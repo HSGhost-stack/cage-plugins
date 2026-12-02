@@ -112,6 +112,10 @@ class LoginSession:
         self.codes: list[str] = []
         self.opened: list[dict[str, Any]] = []
         self.warning = warning
+        #: a device-code login (pages open in the user's own browser), and whether this
+        #: browser-flow login may be restarted as one (set by the kernel)
+        self.device = False
+        self.can_device = False
         #: the local callback this login really uses (port -> exact path), learned once, from the
         #: redirect_uri of the CLI's own first accepted authorize URL
         self.callbacks: dict[int, str] = {}
@@ -274,7 +278,8 @@ class LoginSession:
         with self._lock:
             rc = self.proc.poll()
             return {"session": self.id, "done": rc is not None, "exit_code": rc, "lines": list(self.lines[-60:]), "urls": list(self.urls),
-                    "codes": list(self.codes), "opened": list(self.opened), "warning": self.warning}
+                    "codes": list(self.codes), "opened": list(self.opened), "warning": self.warning,
+                    "device": self.device, "can_device": self.can_device}
 
 
 class CliManager:
