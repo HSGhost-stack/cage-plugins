@@ -52,6 +52,9 @@ DESKTOP_APPS_SINCE = (0, 2, 1)
 # Roles: a plugin can fill one of the application's fixed parts. Older
 # applications reject roles, so engines.cage must name one that reads them.
 ROLES_SINCE = (0, 2, 2)
+# searchClient.mcpConfig.fallbackFiles, where other versions of the app keep
+# the same file, is read from 0.2.9; older applications reject the field.
+FALLBACK_FILES_SINCE = (0, 2, 9)
 ROLES = {"search": "host", "accounts": "guest"}
 DEB_PACKAGE = re.compile(r"^[a-z0-9][a-z0-9+.-]{1,62}$")
 APT_WORD = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,62}$")
@@ -773,9 +776,17 @@ def accounts(data):
             fail(f"{where}: searchClient is required, so that the application uses the project search tools")
         only(f"{where}: searchClient", client, {"mcpConfig", "route"})
         config = client.get("mcpConfig")
-        only(f"{where}: searchClient.mcpConfig", config, {"format", "file", "key", "table"})
+        only(f"{where}: searchClient.mcpConfig", config, {"format", "file", "fallbackFiles", "key", "table"})
         if not home_path(config.get("file")):
             fail(f"{where}: searchClient.mcpConfig.file must be a path in the home folder, written ~/...")
+        if "fallbackFiles" in config:
+            fallbacks = config["fallbackFiles"]
+            if (not isinstance(fallbacks, list) or not 0 < len(fallbacks) <= 3 or not all(home_path(f) for f in fallbacks)
+                    or len({config["file"], *fallbacks}) != len(fallbacks) + 1):
+                fail(f"{where}: searchClient.mcpConfig.fallbackFiles must be up to three other paths in the home folder, written ~/...")
+            floor = tuple(int(part) for part in re.sub(r"^(>=|\^)", "", data["engines"]["cage"]).split("."))
+            if floor < FALLBACK_FILES_SINCE:
+                fail(f"{where}: fallbackFiles need engines.cage of at least {'.'.join(map(str, FALLBACK_FILES_SINCE))}")
         if config.get("format") == "json":
             keys = config.get("key")
             if "table" in config or not isinstance(keys, list) or not 0 < len(keys) <= 4 or not all(CONFIG_KEY.match(str(k)) for k in keys):

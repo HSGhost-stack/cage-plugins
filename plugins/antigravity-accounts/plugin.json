@@ -1,10 +1,10 @@
 {
   "name": "antigravity-accounts",
   "displayName": "Antigravity Accounts",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Keeps several Antigravity accounts signed in side by side, each in its own window, and reports who is signed in and how much quota each model has left. Needs the Antigravity plugin. Reads Antigravity's own files and asks a running account's app for its status on 127.0.0.1.",
   "icon": "icon.png",
-  "engines": { "cage": ">=0.2.2" },
+  "engines": { "cage": ">=0.2.9" },
   "kind": "guest",
   "permissions": [],
   "categories": ["developer", "productivity"],
@@ -30,7 +30,7 @@
         },
         "quota": { "kinds": ["model"] },
         "searchClient": {
-          "mcpConfig": { "format": "json", "file": "~/.gemini/config/mcp_config.json", "key": ["mcpServers"] },
+          "mcpConfig": { "format": "json", "file": "~/.gemini/config/mcp_config.json", "fallbackFiles": ["~/.gemini/antigravity/mcp_config.json"], "key": ["mcpServers"] },
           "route": { "instructions": "~/.gemini/GEMINI.md" }
         }
       }
