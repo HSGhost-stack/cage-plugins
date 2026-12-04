@@ -8,8 +8,10 @@ adapter never opens; what it reads, under the account's home folder:
   ~/.gemini/antigravity/daemon/hub_<pid>.json
         written by the account's running Antigravity: the local port of its
         language server. While the app runs, the adapter asks that server,
-        on 127.0.0.1 only, for the user's status: email, plan and the quota
-        of every model. Nothing is changed by asking.
+        on 127.0.0.1 only, for the user's status (email, plan, models) and
+        for the quota summary: groups of models that share a weekly and a
+        five-hour limit, as Antigravity's own settings show them. Nothing is
+        changed by asking.
   ~/.config/Antigravity/app_storage.json
         the address of the last sign-in, for when the app is not running.
   ~/.gemini/antigravity/antigravity_state.pbtxt
@@ -31,6 +33,8 @@ from datetime import datetime
 from pathlib import Path
 
 STATUS_PATH = "exa.language_server_pb.LanguageServerService/GetUserStatus"
+SUMMARY_PATH = "exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary"
+MODELS_IN_GROUP = re.compile(r"models within this group:\s*(.+)$", re.I | re.S)
 LAST_LOGIN_KEY = "agy.onboarding.lastLoginUsername"
 SELECTED_MODEL = re.compile(r'^\s*last_selected_agent_model:\s*"?([^"\s]+)"?\s*$', re.M)
 EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -57,7 +61,7 @@ TOOLS = [
      "description": "Reports who is signed in to one Antigravity account, from its running app or the files in its home folder.",
      "inputSchema": ACCOUNT_SCHEMA},
     {"name": "account_quota",
-     "description": "Reports how much quota each model of one Antigravity account has left, asked of its running app.",
+     "description": "Reports how much quota each group of models of one Antigravity account has left (its tightest weekly or five-hour limit), asked of its running app.",
      "inputSchema": ACCOUNT_SCHEMA},
 ]
 
@@ -95,6 +99,12 @@ def live_status(home):
     """The running app's user status, None when it does not run.
 
     Raises Unreachable when it runs but does not answer."""
+    return ask_app(home, STATUS_PATH)
+
+
+def ask_app(home, method):
+    """One answer of the running app's language server, None when it does
+    not run. Raises Unreachable when it runs but does not answer."""
     hubs = glob.glob(str(home / ".gemini/antigravity/daemon/hub_*.json"))
     hubs.sort(key=lambda p: os.path.getmtime(p) if os.path.exists(p) else 0, reverse=True)
     running = False
@@ -108,7 +118,7 @@ def live_status(home):
             continue
         running = True
         request = urllib.request.Request(
-            "http://127.0.0.1:%d/%s" % (port, STATUS_PATH), data=b"{}", method="POST",
+            "http://127.0.0.1:%d/%s" % (port, method), data=b"{}", method="POST",
             headers={"Content-Type": "application/json", "Connect-Protocol-Version": "1",
                      "x-codeium-csrf-token": token})
         try:
@@ -205,6 +215,71 @@ def model_windows(status, now):
     return windows, default if isinstance(default, str) else ""
 
 
+def fraction_of(bucket):
+    """What is left of a bucket, 0 to 1; None when it is not counted so."""
+    if bucket.get("disabled"):
+        return None
+    if "remainingFraction" not in bucket:
+        # Protobuf JSON leaves out zero: a reset but no fraction is used up;
+        # a bucket counted in amounts instead has no fraction to show.
+        return 0.0 if "resetTime" in bucket and "remainingAmount" not in bucket else None
+    value = bucket.get("remainingFraction")
+    if not isinstance(value, (int, float)) or isinstance(value, bool) or value != value:
+        return None
+    return min(1.0, max(0.0, float(value)))
+
+
+def group_key(group, buckets):
+    """A key that stays the same between readings: the bucket ids' common
+    stem (gemini-weekly, gemini-5h: gemini), else the group's name."""
+    stems = {text(b.get("bucketId"), 80).rsplit("-", 1)[0] for b in buckets}
+    if len(stems) == 1 and "" not in stems:
+        return stems.pop()
+    return re.sub(r"[^a-z0-9]+", "-", text(group.get("displayName"), 80).lower()).strip("-")
+
+
+def group_windows(summary, now):
+    """One window per group of models, with its tightest limit.
+
+    Every model of a group is held by all of its limits at once (a weekly
+    and a five-hour one), so what the group has left is the least of them.
+    The label names that limit and what the others have left. Also the
+    model names of each group, from its description, by key."""
+    response = summary.get("response") if isinstance(summary, dict) else None
+    groups = response.get("groups") if isinstance(response, dict) else None
+    windows, members = [], {}
+    for group in groups if isinstance(groups, list) else []:
+        if not isinstance(group, dict):
+            continue
+        buckets = [b for b in group.get("buckets") or [] if isinstance(b, dict) and fraction_of(b) is not None]
+        if not buckets:
+            continue
+        key = group_key(group, buckets)
+        if not key or any(w["key"] == key for w in windows):
+            continue
+        name = text(group.get("displayName"), 60) or key
+        tightest = min(buckets, key=lambda b: (fraction_of(b), -unix_time(b.get("resetTime"))))
+        others = ["%s %d%%" % (text(b.get("window"), 20) or text(b.get("bucketId"), 20), round(fraction_of(b) * 100))
+                  for b in buckets if b is not tightest]
+        label = "%s · %s" % (name, text(tightest.get("window"), 20) or text(tightest.get("displayName"), 40))
+        if others:
+            label += " (%s)" % ", ".join(others)
+        windows.append({"key": key[:80], "label": label[:80], "kind": "model",
+                        "remaining_percent": round(fraction_of(tightest) * 100, 2),
+                        "resets_at": unix_time(tightest.get("resetTime")), "observed_at": now})
+        match = MODELS_IN_GROUP.search(text(group.get("description"), 2000))
+        members[key[:80]] = [n.strip() for n in match.group(1).split(",") if n.strip()] if match else []
+    return windows, members
+
+
+def model_label(status, model):
+    data = user_of(status).get("cascadeModelConfigData")
+    for config in (data or {}).get("clientModelConfigs") or [] if isinstance(data, dict) else []:
+        if isinstance(config, dict) and ((config.get("modelOrAlias") or {}).get("model")) == model:
+            return text(config.get("label"), 80)
+    return ""
+
+
 def quota(home):
     scope = selected_model(home)
     try:
@@ -215,10 +290,26 @@ def quota(home):
         # Not running, or nobody signed in: nothing to read now. The last
         # reading stays where the workbench keeps it.
         return {"status": "unavailable", "scope": scope, "windows": []}
-    windows, default = model_windows(status, int(time.time()))
+    now = int(time.time())
+    windows, default = model_windows(status, now)
     keys = [w["key"] for w in windows]
     if scope not in keys:
         scope = default if default in keys else ""
+    # The summary is the quota Antigravity shows. The status's per-model
+    # figure follows only one of a group's limits, so it is the fallback
+    # for an app too old to give a summary.
+    try:
+        summary = ask_app(home, SUMMARY_PATH)
+    except Unreachable:
+        summary = None
+    groups, members = group_windows(summary, now)
+    if groups:
+        # The model in use counts against its group: the one whose models
+        # its label starts with. Unknown, every group counts.
+        label = model_label(status, scope).lower()
+        scope = next((key for key, names in members.items()
+                      if label and any(label.startswith(n.lower()) for n in names)), "")
+        return {"status": "reported", "scope": scope, "windows": groups}
     return {"status": "reported" if windows else "unavailable", "scope": scope, "windows": windows}
 
 
@@ -246,7 +337,7 @@ def answer(message):
     params = message.get("params") if isinstance(message.get("params"), dict) else {}
     if method == "initialize":
         return {"protocolVersion": params.get("protocolVersion") or "2024-11-05", "capabilities": {"tools": {}},
-                "serverInfo": {"name": "antigravity-accounts", "version": "0.1.0"}}
+                "serverInfo": {"name": "antigravity-accounts", "version": "0.1.2"}}
     if method == "tools/list":
         return {"tools": TOOLS}
     if method == "tools/call":

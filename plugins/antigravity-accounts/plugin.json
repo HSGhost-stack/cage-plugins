@@ -1,7 +1,7 @@
 {
   "name": "antigravity-accounts",
   "displayName": "Antigravity Accounts",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Keeps several Antigravity accounts signed in side by side, each in its own window, and reports who is signed in and how much quota each model has left. Needs the Antigravity plugin. Reads Antigravity's own files and asks a running account's app for its status on 127.0.0.1.",
   "icon": "icon.png",
   "engines": { "cage": ">=0.2.9" },
