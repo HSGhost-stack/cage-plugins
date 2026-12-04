@@ -1,8 +1,8 @@
 {
   "name": "codex-accounts",
   "displayName": "Codex Accounts",
-  "version": "0.1.0",
-  "description": "Keeps several Codex accounts signed in side by side, each in its own window and terminal, and reports who is signed in and how much of the five-hour and weekly limits is left. Needs the Codex plugin. Reads Codex's own files only.",
+  "version": "0.1.1",
+  "description": "Keeps several Codex accounts signed in side by side, each in its own window and terminal, and reports who is signed in and how much of the five-hour and weekly limits is left. Needs the Codex plugin.",
   "icon": "icon.png",
   "engines": { "cage": ">=0.2.2" },
   "kind": "guest",

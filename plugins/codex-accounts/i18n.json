@@ -1,62 +1,62 @@
 {
   "zh-CN": {
     "displayName": "Codex 多账号",
-    "description": "让多个 Codex 账号同时登录、并排使用，每个账号有自己的窗口和终端，并显示登录的是谁、5 小时和每周额度还剩多少。需要先安装 Codex 插件。只读取 Codex 自己的文件。"
+    "description": "让多个 Codex 账号同时登录、并排使用，每个账号有自己的窗口和终端，并显示登录的是谁、5 小时和每周额度还剩多少。需要先安装 Codex 插件。"
   },
   "zh-TW": {
     "displayName": "Codex 多帳號",
-    "description": "讓多個 Codex 帳號同時登入、並排使用，每個帳號有自己的視窗和終端機，並顯示登入的是誰、5 小時和每週額度還剩多少。需要先安裝 Codex 外掛。只讀取 Codex 自己的檔案。"
+    "description": "讓多個 Codex 帳號同時登入、並排使用，每個帳號有自己的視窗和終端機，並顯示登入的是誰、5 小時和每週額度還剩多少。需要先安裝 Codex 外掛。"
   },
   "ru": {
     "displayName": "Аккаунты Codex",
-    "description": "Позволяет держать несколько аккаунтов Codex одновременно, у каждого своё окно и терминал, и показывает, кто вошёл и сколько осталось от пятичасового и недельного лимитов. Нужен плагин Codex. Читает только собственные файлы Codex."
+    "description": "Позволяет держать несколько аккаунтов Codex одновременно, у каждого своё окно и терминал, и показывает, кто вошёл и сколько осталось от пятичасового и недельного лимитов. Нужен плагин Codex."
   },
   "ar": {
     "displayName": "حسابات Codex",
-    "description": "يتيح إبقاء عدة حسابات Codex مسجلة الدخول جنبًا إلى جنب، لكل حساب نافذته وطرفيته، ويعرض من سجّل الدخول وكم تبقى من حد الساعات الخمس والحد الأسبوعي. يتطلب إضافة Codex. يقرأ ملفات Codex فقط."
+    "description": "يتيح إبقاء عدة حسابات Codex مسجلة الدخول جنبًا إلى جنب، لكل حساب نافذته وطرفيته، ويعرض من سجّل الدخول وكم تبقى من حد الساعات الخمس والحد الأسبوعي. يتطلب إضافة Codex."
   },
   "fa": {
     "displayName": "حساب‌های Codex",
-    "description": "چند حساب Codex را هم‌زمان و کنار هم واردشده نگه می‌دارد؛ هر حساب پنجره و ترمینال خودش را دارد و نشان می‌دهد چه کسی وارد شده و چقدر از سهمیهٔ پنج‌ساعته و هفتگی مانده است. به افزونهٔ Codex نیاز دارد. فقط فایل‌های خود Codex را می‌خواند."
+    "description": "چند حساب Codex را هم‌زمان و کنار هم واردشده نگه می‌دارد؛ هر حساب پنجره و ترمینال خودش را دارد و نشان می‌دهد چه کسی وارد شده و چقدر از سهمیهٔ پنج‌ساعته و هفتگی مانده است. به افزونهٔ Codex نیاز دارد."
   },
   "ko": {
     "displayName": "Codex 계정",
-    "description": "여러 Codex 계정을 동시에 로그인해 나란히 쓰고, 계정마다 창과 터미널을 따로 두며, 누가 로그인했는지와 5시간·주간 한도가 얼마나 남았는지 보여 줍니다. Codex 플러그인이 필요합니다. Codex 자체 파일만 읽습니다."
+    "description": "여러 Codex 계정을 동시에 로그인해 나란히 쓰고, 계정마다 창과 터미널을 따로 두며, 누가 로그인했는지와 5시간·주간 한도가 얼마나 남았는지 보여 줍니다. Codex 플러그인이 필요합니다."
   },
   "es": {
     "displayName": "Cuentas de Codex",
-    "description": "Mantiene varias cuentas de Codex con la sesión iniciada a la vez, cada una con su propia ventana y terminal, y muestra quién ha iniciado sesión y cuánto queda de los límites de cinco horas y semanal. Necesita el complemento Codex. Solo lee los archivos de Codex."
+    "description": "Mantiene varias cuentas de Codex con la sesión iniciada a la vez, cada una con su propia ventana y terminal, y muestra quién ha iniciado sesión y cuánto queda de los límites de cinco horas y semanal. Necesita el complemento Codex."
   },
   "my": {
     "displayName": "Codex အကောင့်များ",
-    "description": "Codex အကောင့်များစွာကို တစ်ပြိုင်နက် ဝင်ထားပြီး ဘေးချင်းယှဉ် သုံးနိုင်သည်။ အကောင့်တစ်ခုစီတွင် ကိုယ်ပိုင် ဝင်းဒိုးနှင့် တာမီနယ် ရှိပြီး မည်သူ ဝင်ထားသည်၊ ၅ နာရီနှင့် အပတ်စဉ် ကန့်သတ်ချက် မည်မျှ ကျန်သည်ကို ပြသည်။ Codex ပလပ်ဂင် လိုအပ်သည်။ Codex ၏ ဖိုင်များကိုသာ ဖတ်သည်။"
+    "description": "Codex အကောင့်များစွာကို တစ်ပြိုင်နက် ဝင်ထားပြီး ဘေးချင်းယှဉ် သုံးနိုင်သည်။ အကောင့်တစ်ခုစီတွင် ကိုယ်ပိုင် ဝင်းဒိုးနှင့် တာမီနယ် ရှိပြီး မည်သူ ဝင်ထားသည်၊ ၅ နာရီနှင့် အပတ်စဉ် ကန့်သတ်ချက် မည်မျှ ကျန်သည်ကို ပြသည်။ Codex ပလပ်ဂင် လိုအပ်သည်။"
   },
   "be": {
     "displayName": "Акаўнты Codex",
-    "description": "Дазваляе трымаць некалькі акаўнтаў Codex адначасова, у кожнага сваё акно і тэрмінал, і паказвае, хто ўвайшоў і колькі засталося ад пяцігадзіннага і тыднёвага лімітаў. Патрэбны плагін Codex. Чытае толькі ўласныя файлы Codex."
+    "description": "Дазваляе трымаць некалькі акаўнтаў Codex адначасова, у кожнага сваё акно і тэрмінал, і паказвае, хто ўвайшоў і колькі засталося ад пяцігадзіннага і тыднёвага лімітаў. Патрэбны плагін Codex."
   },
   "ps": {
     "displayName": "د Codex حسابونه",
-    "description": "څو Codex حسابونه په یو وخت او څنګ په څنګ ننوتي ساتي، هر حساب خپله کړکۍ او ټرمینل لري، او ښيي چې څوک ننوتی او د پنځه ساعته او اوونیز حد څومره پاتې دی. د Codex پلگ‌ان ته اړتیا لري. یوازې د Codex خپلې دوتنې لولي."
+    "description": "څو Codex حسابونه په یو وخت او څنګ په څنګ ننوتي ساتي، هر حساب خپله کړکۍ او ټرمینل لري، او ښيي چې څوک ننوتی او د پنځه ساعته او اوونیز حد څومره پاتې دی. د Codex پلگ‌ان ته اړتیا لري."
   },
   "prs": {
     "displayName": "حساب‌های Codex",
-    "description": "چند حساب Codex را هم‌زمان و پهلوی هم واردشده نگه می‌دارد؛ هر حساب کلکین و ترمینل خود را دارد و نشان می‌دهد کی وارد شده و چقدر از سهمیهٔ پنج‌ساعته و هفته‌وار باقی مانده است. به افزونهٔ Codex ضرورت دارد. تنها فایل‌های خود Codex را می‌خواند."
+    "description": "چند حساب Codex را هم‌زمان و پهلوی هم واردشده نگه می‌دارد؛ هر حساب کلکین و ترمینل خود را دارد و نشان می‌دهد کی وارد شده و چقدر از سهمیهٔ پنج‌ساعته و هفته‌وار باقی مانده است. به افزونهٔ Codex ضرورت دارد."
   },
   "am": {
     "displayName": "የCodex መለያዎች",
-    "description": "ብዙ የCodex መለያዎችን በአንድ ጊዜ ገብተው ጎን ለጎን እንዲሠሩ ያደርጋል፤ እያንዳንዱ መለያ የራሱ መስኮትና ተርሚናል አለው፣ ማን እንደገባና የ5 ሰዓትና የሳምንት ገደብ ምን ያህል እንደቀረ ያሳያል። የCodex ተሰኪ ያስፈልጋል። የCodexን ፋይሎች ብቻ ያነባል።"
+    "description": "ብዙ የCodex መለያዎችን በአንድ ጊዜ ገብተው ጎን ለጎን እንዲሠሩ ያደርጋል፤ እያንዳንዱ መለያ የራሱ መስኮትና ተርሚናል አለው፣ ማን እንደገባና የ5 ሰዓትና የሳምንት ገደብ ምን ያህል እንደቀረ ያሳያል። የCodex ተሰኪ ያስፈልጋል።"
   },
   "so": {
     "displayName": "Akoonnada Codex",
-    "description": "Waxay kuu oggolaanaysaa in dhowr akoon oo Codex ah ay hal mar galaan oo dhinac dhinac u shaqeeyaan, akoon kastaana leeyahay daaqad iyo terminal u gaar ah, waxayna muujisaa cidda gashay iyo inta ka hartay xadka shanta saacadood iyo kan toddobaadka. Waxay u baahan tahay plugin-ka Codex. Waxay akhrisaa oo keliya faylasha Codex."
+    "description": "Waxay kuu oggolaanaysaa in dhowr akoon oo Codex ah ay hal mar galaan oo dhinac dhinac u shaqeeyaan, akoon kastaana leeyahay daaqad iyo terminal u gaar ah, waxayna muujisaa cidda gashay iyo inta ka hartay xadka shanta saacadood iyo kan toddobaadka. Waxay u baahan tahay plugin-ka Codex."
   },
   "ti": {
     "displayName": "ናይ Codex ሕሳባት",
-    "description": "ብዙሕ ናይ Codex ሕሳባት ብሓንሳብ ኣቲዮም ጎኒ ንጎኒ ክሰርሑ ይገብር፤ ነፍሲ ወከፍ ሕሳብ ናቱ መስኮትን ተርሚናልን ኣለዎ፣ መን ከም ዝኣተወን ናይ 5 ሰዓትን ናይ ሰሙንን ገደብ ክንደይ ከም ዝተረፈን የርኢ። ናይ Codex ተሰካዒ የድሊ። ናይ Codex ፋይላት ጥራይ ይንበብ።"
+    "description": "ብዙሕ ናይ Codex ሕሳባት ብሓንሳብ ኣቲዮም ጎኒ ንጎኒ ክሰርሑ ይገብር፤ ነፍሲ ወከፍ ሕሳብ ናቱ መስኮትን ተርሚናልን ኣለዎ፣ መን ከም ዝኣተወን ናይ 5 ሰዓትን ናይ ሰሙንን ገደብ ክንደይ ከም ዝተረፈን የርኢ። ናይ Codex ተሰካዒ የድሊ።"
   },
   "fr": {
     "displayName": "Comptes Codex",
-    "description": "Garde plusieurs comptes Codex connectés côte à côte, chacun avec sa propre fenêtre et son terminal, et indique qui est connecté et ce qu'il reste des limites de cinq heures et hebdomadaire. Nécessite le plugin Codex. Lit uniquement les fichiers de Codex."
+    "description": "Garde plusieurs comptes Codex connectés côte à côte, chacun avec sa propre fenêtre et son terminal, et indique qui est connecté et ce qu'il reste des limites de cinq heures et hebdomadaire. Nécessite le plugin Codex."
   }
 }

@@ -2,22 +2,32 @@
 """Codex account adapter.
 
 Answers, for one Codex account, who is signed in and how much of its usage
-limits is left, from Codex's own files under the account's home folder:
+limits is left:
 
   ~/.codex/auth.json                  the sign-in; only the id_token's claims
                                       (email, plan, workspace) are read
+  codex app-server                    Codex's own program, started for the
+                                      account's home and asked for the
+                                      limits as they are now
+                                      (account/rateLimits/read); it asks
+                                      nothing else and stops at once
   ~/.codex/sessions/**/rollout-*.jsonl
-                                      conversation logs; the last token_count
-                                      event carries the usage limits
+                                      conversation logs, when the program is
+                                      missing or does not answer: the last
+                                      token_count event carries the limits
 
-It never starts Codex, signs in, refreshes a token or writes anything, and it
-never returns a token. Called by the workbench only, one JSON-RPC message per
-line on stdin and stdout.
+The logs alone left an account without a reading until it had a
+conversation, and with an old one when it had none lately.
+
+It never signs in or reads a token itself, and it never returns one. Codex's
+program may renew the account's sign-in as it does whenever it runs. Called
+by the workbench only, one JSON-RPC message per line on stdin and stdout.
 """
 
 import base64
 import json
 import os
+import select
 import shutil
 import subprocess
 import sys
@@ -35,6 +45,9 @@ PROFILE_CLAIMS = "https://api.openai.com/profile"
 # How far back to look: the newest logs first, a bounded amount of each.
 MAX_LOGS = 40
 TAIL_BYTES = 4 << 20
+# Codex's program: the one the Codex app installs, else one on the PATH.
+CODEX_PROGRAMS = ("/usr/lib/chatgpt/resources/codex",)
+LIVE_TIMEOUT = 20
 
 ACCOUNT_SCHEMA = {
     "type": "object",
@@ -51,7 +64,7 @@ TOOLS = [
      "description": "Reports who is signed in to one Codex account, read from the sign-in file in its home folder.",
      "inputSchema": ACCOUNT_SCHEMA},
     {"name": "account_quota",
-     "description": "Reports how much of the five-hour and weekly usage limits of one Codex account is left, read from its latest conversation log.",
+     "description": "Reports how much of the five-hour and weekly usage limits of one Codex account is left, asked of Codex itself, or read from its latest conversation log when it cannot answer.",
      "inputSchema": ACCOUNT_SCHEMA},
 ]
 
@@ -207,32 +220,110 @@ def window_name(minutes, fallback):
     return "window_%dm" % minutes, label
 
 
-def quota(home):
-    limits, observed = latest_limits(home)
-    if limits is None:
-        return {"status": "unavailable", "scope": "", "windows": []}
-    now = int(time.time())
-    observed = min(observed, now)
+def codex_program():
+    for path in CODEX_PROGRAMS:
+        if os.path.isfile(path) and os.access(path, os.X_OK):
+            return path
+    return shutil.which("codex")
+
+
+def live_limits(home):
+    """The limits as Codex's server has them now, None when it cannot say.
+
+    Starts `codex app-server` for the account's home, asks only
+    account/rateLimits/read and stops it."""
+    program = codex_program()
+    if not program or not codex_dir(home).is_dir():
+        return None
+    env = dict(os.environ, CODEX_HOME=str(codex_dir(home)), HOME=str(home))
+    try:
+        child = subprocess.Popen([program, "app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL, cwd=str(home), env=env)
+    except OSError:
+        return None
+    try:
+        messages = [
+            {"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "cage-codex-accounts", "version": "0.1.1"}}},
+            {"method": "initialized"},
+            {"id": 2, "method": "account/rateLimits/read"},
+        ]
+        child.stdin.write(b"".join(json.dumps(m).encode() + b"\n" for m in messages))
+        child.stdin.flush()
+        deadline = time.monotonic() + LIVE_TIMEOUT
+        pending = b""
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0 or not select.select([child.stdout], [], [], left)[0]:
+                return None
+            chunk = os.read(child.stdout.fileno(), 1 << 16)
+            if not chunk:
+                return None
+            pending += chunk
+            if len(pending) > 8 << 20:
+                return None
+            *lines, pending = pending.split(b"\n")
+            for raw in lines:
+                try:
+                    message = json.loads(raw)
+                except ValueError:
+                    continue
+                if isinstance(message, dict) and message.get("id") == 2:
+                    result = message.get("result")
+                    limits = result.get("rateLimits") if isinstance(result, dict) else None
+                    return limits if isinstance(limits, dict) else None
+    except (OSError, ValueError):
+        return None
+    finally:
+        try:
+            child.kill()
+        except OSError:
+            pass
+        try:
+            child.wait(timeout=5)
+        except subprocess.SubprocessError:
+            pass
+
+
+def number(value):
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) and value == value else None
+
+
+def limit_windows(limits, observed, live):
+    """One window per limit, from the server's answer (live) or a log."""
     windows = []
     for slot in ("primary", "secondary"):
         window = limits.get(slot)
         if not isinstance(window, dict):
             continue
-        used = window.get("used_percent")
-        if not isinstance(used, (int, float)) or isinstance(used, bool) or used != used:
+        used = number(window.get("usedPercent" if live else "used_percent"))
+        if used is None:
             continue
-        minutes = window.get("window_minutes")
+        minutes = window.get("windowDurationMins" if live else "window_minutes")
         key, label = window_name(minutes, slot)
         if any(w["key"] == key for w in windows):
             key, label = slot, slot.capitalize()
-        resets_at = unix_time(window.get("resets_at"))
-        if resets_at <= 0:
-            seconds = window.get("resets_in_seconds")  # Older Codex versions.
-            if isinstance(seconds, (int, float)) and not isinstance(seconds, bool) and seconds >= 0:
+        resets_at = unix_time(window.get("resetsAt" if live else "resets_at"))
+        if resets_at <= 0 and not live:
+            seconds = number(window.get("resets_in_seconds"))  # Older Codex versions.
+            if seconds is not None and seconds >= 0:
                 resets_at = observed + int(seconds)
         windows.append({"key": key, "label": label, "kind": "window",
                         "remaining_percent": round(min(100.0, max(0.0, 100.0 - float(used))), 2),
                         "resets_at": max(0, resets_at), "observed_at": observed})
+    return windows
+
+
+def quota(home):
+    now = int(time.time())
+    limits = live_limits(home)
+    if limits is not None:
+        windows = limit_windows(limits, now, True)
+        if windows:
+            return {"status": "reported", "scope": "", "windows": windows}
+    limits, observed = latest_limits(home)
+    if limits is None:
+        return {"status": "unavailable", "scope": "", "windows": []}
+    windows = limit_windows(limits, min(observed, now), False)
     if not windows:
         return {"status": "unavailable", "scope": "", "windows": []}
     return {"status": "reported", "scope": "", "windows": windows}
@@ -262,7 +353,7 @@ def answer(message):
     params = message.get("params") if isinstance(message.get("params"), dict) else {}
     if method == "initialize":
         return {"protocolVersion": params.get("protocolVersion") or "2024-11-05", "capabilities": {"tools": {}},
-                "serverInfo": {"name": "codex-accounts", "version": "0.1.0"}}
+                "serverInfo": {"name": "codex-accounts", "version": "0.1.1"}}
     if method == "tools/list":
         return {"tools": TOOLS}
     if method == "tools/call":
