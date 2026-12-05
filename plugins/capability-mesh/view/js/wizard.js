@@ -5,15 +5,23 @@
 import { notify, panel, request } from "./rpc.js";
 import { t } from "./i18n.js";
 import { CAP_ICON, badge, btn, field, guard, h, icon, modal, priceText, select, vendorMark } from "./ui.js";
-import { S, capName, loadStatus, loadVendors, openUrl, platform, testText, vendorTitle } from "./app.js";
+import { S, capName, loadStatus, loadVendors, openUrl, platform, stateBadge, testText, vendorTitle } from "./app.js";
 
 const GROUPS = ["subscription", "api_key", "local", "other"];
 const STEPS = () => [t("wiz.s1"), t("wiz.s2"), t("wiz.s3"), t("wiz.s4")];
 
 export async function openWizard(opts = {}) {
-  const [vendors] = await Promise.all([guard(() => loadVendors(true)), guard(() => loadStatus())]);
+  const [vendors, , acctsData] = await Promise.all([
+    guard(() => loadVendors(true)),
+    guard(() => loadStatus()),
+    opts.account || opts.vendor ? Promise.resolve(null) : guard(() => panel("accounts.list")),
+  ]);
   if (!vendors) return;
-  const W = { vendor: null, cred: null, tested: null, models: null, picks: new Set(), capability: opts.capability || null, finished: false };
+  const W = {
+    vendor: null, cred: null, tested: null, models: null, picks: new Set(),
+    capability: opts.capability || null, finished: false, fromSaved: false,
+    accounts: (acctsData && acctsData.accounts) || [],
+  };
   const m = modal({ title: t("wiz.title"), wide: true, steps: true, onClose: () => { if (W.finished || W.cred) opts.onFinish && opts.onFinish(); } });
   if (opts.account) {
     // "manage models" of an existing account: straight to the model list
@@ -29,7 +37,7 @@ export async function openWizard(opts = {}) {
   step1(m, W, vendors);
 }
 
-// ---------- step 1: vendor ----------
+// ---------- step 1: vendor (or pick an already-saved account) ----------
 function step1(m, W, vendors) {
   m.steps(STEPS(), 0);
   const search = h("input", { type: "search", placeholder: t("wiz.search"), style: "width:100%" });
@@ -37,16 +45,44 @@ function step1(m, W, vendors) {
   const capToggle = W.capability ? h("label", { class: "check small" }, h("input", { type: "checkbox", checked: true, onchange: (e) => { onlyCap = e.target.checked; draw(); } }),
     t("wiz.onlyCap", { cap: capName(W.capability) })) : null;
   const groupsEl = h("div", { class: "vgroups" });
+  const vendorById = new Map(vendors.map((v) => [v.id, v]));
   const draw = () => {
     const q = search.value.trim().toLowerCase();
     groupsEl.textContent = "";
+    const saved = (W.accounts || []).filter((a) => {
+      const v = vendorById.get(a.vendor);
+      const caps = (v && v.capabilities) || [];
+      if (onlyCap && W.capability && caps.length && !caps.includes(W.capability)) return false;
+      if (!q) return true;
+      const hay = [a.id, a.label, a.vendor, v && v.title, v && v.title_zh, ...caps.map(capName),
+        ...(a.models_enabled || []).map((x) => x.model)].filter(Boolean).join(" ").toLowerCase();
+      return hay.includes(q);
+    });
+    if (saved.length) {
+      groupsEl.append(h("div", { class: "stack tight" },
+        h("div", { class: "row" }, h("h3", {}, t("wiz.existingAccounts")), h("span", { class: "muted small" }, t("wiz.existingAccountsSub"))),
+        h("div", { class: "vgrid" }, saved.map((a) => {
+          const v = vendorById.get(a.vendor) || { id: a.vendor, title: a.vendor, capabilities: [] };
+          const caps = v.capabilities || [];
+          const more = caps.slice(2).map(capName);
+          const chips = h("div", { class: "chips" }, caps.slice(0, 2).map((c) => h("span", { class: "chip" }, capName(c))),
+            more.length ? h("span", { class: "chip", title: more.join("、") }, "+" + more.length) : null);
+          const nModels = (a.models_enabled || []).length;
+          const desc = vendorTitle(v) + " · " + (nModels ? t("wiz.enabledN", { n: nModels }) : t("acct.noModels"));
+          const mark = a.state && a.state !== "ok" ? stateBadge(a) : badge("info", t("wiz.useSaved"));
+          return h("button", { class: "vcard", type: "button", onclick: () => { W.vendor = v; W.cred = a; W.fromSaved = true; step3(m, W, vendors, true); } },
+            h("div", { class: "vt" }, vendorMark(v.id, vendorTitle(v)), h("span", { class: "grow ellipsis" }, a.label || a.id)),
+            h("div", { class: "vd" }, desc),
+            h("div", { class: "vfoot" }, chips, mark));
+        }))));
+    }
     for (const g of GROUPS) {
       const list = vendors.filter((v) => v.group === g)
         .filter((v) => !onlyCap || v.capabilities.includes(W.capability))
         .filter((v) => !q || [v.id, v.title, v.title_zh, ...(v.capabilities || []).map(capName)].join(" ").toLowerCase().includes(q));
       if (!list.length) continue;
       groupsEl.append(h("div", { class: "stack tight" }, h("div", { class: "row" }, h("h3", {}, t("vgroup." + g)), h("span", { class: "muted small" }, t("vgroupd." + g))),
-        h("div", { class: "vgrid" }, list.map((v) => vendorCard(v, () => { W.vendor = v; W.cred = null; W.tested = null; step2(m, W, vendors); })))));
+        h("div", { class: "vgrid" }, list.map((v) => vendorCard(v, () => { W.vendor = v; W.cred = null; W.tested = null; W.fromSaved = false; step2(m, W, vendors); })))));
     }
     if (!groupsEl.childNodes.length) groupsEl.append(h("p", { class: "muted" }, t("common.noMatch")));
   };
@@ -383,14 +419,24 @@ async function step3(m, W, vendors, manage = false) {
   const r = await guard(() => panel("accounts.models", { id: W.cred.id }));
   if (!r) { m.set(h("div", { class: "note err" }, t("wiz.modelsFailed")), [btn(t("common.close"), () => m.close())]); return; }
   W.models = r;
-  W.picks = new Set(r.models.filter((x) => x.default).map((x) => x.model + "\u0000" + x.capability));
+  const initial = manage
+    ? r.models.filter((x) => x.enabled)
+    : (W.capability ? r.models.filter((x) => x.default && x.capability === W.capability) : r.models.filter((x) => x.default));
+  W.picks = new Set(initial.map((x) => x.model + "\u0000" + x.capability));
   const search = h("input", { type: "search", placeholder: t("wiz.searchModels"), style: "width:100%" });
+  const hasCap = !!(W.capability && r.capabilities.includes(W.capability));
+  let onlyCap = hasCap;
+  const capToggle = hasCap ? h("label", { class: "check small" },
+    h("input", { type: "checkbox", checked: true, onchange: (e) => { onlyCap = e.target.checked; draw(); } }),
+    t("wiz.onlyCapModels", { cap: capName(W.capability) })) : null;
+  const orderedCaps = hasCap ? [W.capability, ...r.capabilities.filter((c) => c !== W.capability)] : r.capabilities;
   const listEl = h("div", { class: "picks" });
   const count = h("span", { class: "muted small" });
   const draw = () => {
     const q = search.value.trim().toLowerCase();
     listEl.textContent = "";
-    for (const cap of r.capabilities) {
+    const capsToShow = onlyCap && hasCap ? [W.capability] : orderedCaps;
+    for (const cap of capsToShow) {
       const rows = r.models.filter((x) => x.capability === cap && (!q || x.model.toLowerCase().includes(q)));
       if (!rows.length) continue;
       listEl.append(h("div", { class: "stack tight" }, h("div", { class: "row" }, h("span", { class: "capicon", style: "width:24px;height:24px" }, icon(CAP_ICON[cap])), h("h3", {}, capName(cap))),
@@ -409,8 +455,11 @@ async function step3(m, W, vendors, manage = false) {
   draw(); counted();
   const src = r.source === "live" ? t("wiz.srcLive") : r.source === "cli" ? t("wiz.srcCli") : t("wiz.srcCatalog");
   const head = h("div", { class: "stack tight" }, h("div", { class: "row" }, h("span", { class: "grow muted small" }, src), count),
-    r.error && r.source !== "live" ? h("div", { class: "note warn small" }, t("wiz.liveFailed", { e: r.error })) : null, search);
-  m.set([head, listEl], [manage ? null : btn(t("common.back"), () => step2(m, W, vendors), { kind: "ghost" }), h("span", { class: "grow" }),
+    r.error && r.source !== "live" ? h("div", { class: "note warn small" }, t("wiz.liveFailed", { e: r.error })) : null, search, capToggle);
+  const backBtn = W.fromSaved
+    ? btn(t("common.back"), () => { W.fromSaved = false; W.cred = null; step1(m, W, vendors); }, { kind: "ghost" })
+    : (manage ? null : btn(t("common.back"), () => step2(m, W, vendors), { kind: "ghost" }));
+  m.set([head, listEl], [backBtn, h("span", { class: "grow" }),
     btn(t("common.cancel"), () => m.close(), { kind: "ghost" }),
     btn(manage ? t("common.save") : t("wiz.finish"), () => step4(m, W, vendors, manage), { kind: "primary" })]);
 }

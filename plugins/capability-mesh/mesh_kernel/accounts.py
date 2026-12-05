@@ -48,10 +48,11 @@ _KIND_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("video.generate", ("video", "kling", "veo", "sora", "hunyuanvideo", "wan2", "wanx-video", "seedance")),
     ("3d.generate", ("3d", "rodin", "trellis", "tripo", "hunyuan3d")),
     ("image.edit", ("kontext", "inpaint", "image-edit", "edit")),
-    ("image.generate", ("gpt-image", "dall-e", "flux", "stable-diffusion", "sdxl", "kolors", "cogview", "imagen", "seedream",
-                        "qwen-image", "wanx", "image")),
+    ("image.both", ("gpt-image", "gpt-img", "4o-image", "dall-e-2", "seedream", "qwen-image", "nano-banana", "img2", "flash-image")),
+    ("image.generate", ("dall-e", "flux", "stable-diffusion", "sdxl", "kolors", "cogview", "imagen", "wanx", "image")),
 )
-_VISION_HINTS = ("vision", "-vl", "vl-", "4o", "gpt-4.1", "gpt-5", "claude", "gemini", "glm-4v", "glm-4.5v", "pixtral", "llava", "grok-4")
+_VISION_HINTS = ("vision", "-vl", "vl-", "4o", "gpt-4.1", "gpt-4.5", "gpt-5", "o3", "o4", "claude", "gemini",
+                 "glm-4v", "glm-4.5v", "glm-4.6v", "kimi-k2.5", "pixtral", "llava", "grok-3", "grok-4")
 
 
 def kinds_of(model: str, info: dict[str, Any] | None = None) -> list[str]:
@@ -60,12 +61,18 @@ def kinds_of(model: str, info: dict[str, Any] | None = None) -> list[str]:
         mi = [str(x) for x in info["modalities"].get("input") or []]
         mo = [str(x) for x in info["modalities"].get("output") or []]
         out = []
-        if "text" in mo:
+        if "audio" in mi and "text" not in mi and "text" in mo:
+            out.append("audio.transcribe")
+        elif "text" in mo:
             out.append("chat")
             if "image" in mi:
                 out.append("vision")
         if "image" in mo:
             out.append("image.generate")
+            if "image" in mi:
+                out.append("image.edit")
+        if "video" in mo:
+            out.append("video.generate")
         if "audio" in mo and "text" not in mo:
             out.append("audio.speech")
         if out:
@@ -73,7 +80,11 @@ def kinds_of(model: str, info: dict[str, Any] | None = None) -> list[str]:
     low = model.lower()
     for kind, words in _KIND_RULES:
         if any(w in low for w in words):
-            return [] if kind == "skip" else [kind]
+            if kind == "skip":
+                return []
+            if kind == "image.both":
+                return ["image.generate", "image.edit"]
+            return [kind]
     out = ["chat"]
     if any(w in low for w in _VISION_HINTS):
         out.append("vision")
@@ -304,6 +315,13 @@ class Accounts:
     # ------------------------------------------------------------------
     # models (wizard step 3, account "manage models")
     # ------------------------------------------------------------------
+    @staticmethod
+    def _model_kinds(model: str, info: dict[str, Any] | None, caps: list[str], vendor: str) -> list[str]:
+        ks = [k for k in kinds_of(model, info) if k in caps]
+        if vendor == "openai-compatible" and "image.generate" in ks and "image.edit" in caps and "image.edit" not in ks and "dall-e-3" not in model.lower():
+            ks.append("image.edit")
+        return ks
+
     def models(self, cred_id: str) -> dict[str, Any]:
         """The models this account offers, by capability: the live list when the vendor has
         one (else the catalog's), each with a price when known and ``default`` for the ones
@@ -334,7 +352,7 @@ class Accounts:
         rows: dict[str, set[str]] = {}
         if source == "live":
             for n in names:
-                ks = [k for k in kinds_of(n, info_of(n)) if k in caps]
+                ks = self._model_kinds(n, info_of(n), caps, vendor)
                 if ks:
                     rows.setdefault(n, set()).update(ks)
         if source == "cli":
@@ -352,6 +370,9 @@ class Accounts:
                 source = "catalog"
         enabled = {(e.get("model"), e.get("capability")) for e in (cred.extra or {}).get("enabled_models") or [] if isinstance(e, dict)}
         enabled |= {(m.model, g.capability) for g in self.k.routes.list() for m in g.members if m.credential == cred.id}
+        for n, cap in enabled:
+            if isinstance(n, str) and cap in caps:
+                rows.setdefault(n, set()).add(cap)
         suggest = p.get("suggest") or {}
         picked_default: dict[str, str] = {}
         for cap, pats in suggest.items():
@@ -412,6 +433,7 @@ class Accounts:
                 raise InvalidRequest(f"unknown capability {cap!r}")
             clean.append((model, cap))
         before = {(e.get("model"), e.get("capability")) for e in (cred.extra or {}).get("enabled_models") or [] if isinstance(e, dict)}
+        before |= {(m.model, g.capability) for g in self.k.routes.list() for m in g.members if m.credential == cred.id}
         removed = before - set(clean)
         added: dict[str, list[str]] = {}
         new_default: list[str] = []
@@ -597,10 +619,12 @@ class Accounts:
             if cap not in a.capabilities:
                 continue
             info = self._models_dev((c.extra or {}).get("provider"))
+            vendor = self.vendor_of(c)
+            acaps = list(a.capabilities)
             names: set[str] = set()
             for e in (c.extra or {}).get("enabled_models") or []:
                 if isinstance(e, dict) and isinstance(e.get("model"), str):
-                    if e.get("capability") == cap or (e["model"] and cap in kinds_of(e["model"], info(e["model"]))):
+                    if e.get("capability") == cap or (e["model"] and cap in self._model_kinds(e["model"], info(e["model"]), acaps, vendor)):
                         names.add(e["model"])
             names |= {m.model for g in groups for m in g.members if m.credential == c.id}
             if getattr(a, "cli_name", None):

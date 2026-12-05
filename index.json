@@ -624,7 +624,7 @@
     },
     {
       "name": "capability-mesh",
-      "version": "0.2.3",
+      "version": "0.2.4",
       "description": "Lets Claude call other models for chat, coding, images, image understanding, speech, music, video and 3D models. Routing groups mix vendors and accounts with failover, spend limits and per-account network exits; results are saved as files in the project.",
       "permissions": [],
       "author": {
@@ -796,9 +796,9 @@
       },
       "runtime": "python3",
       "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/capability-mesh/icon.svg",
-      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/capability-mesh-0.2.3.tar.gz",
-      "sha256": "628fb504608b69161bca27762be896bd3cacb12f238b4401dd952b8c042413ed",
-      "bytes": 210996
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/capability-mesh-0.2.4.tar.gz",
+      "sha256": "12b6c7ee2c86d882633146db2708c2191d9f2f179d8b3a691a049b066aa16022",
+      "bytes": 212076
     },
     {
       "name": "chrome-devtools",

@@ -105,6 +105,37 @@ class ModelsStep(unittest.TestCase):
         self.assertEqual(r["source"], "catalog")
         self.assertIn("deepseek-chat", {m["model"] for m in r["models"]})
 
+    def test_image_models_support_both_generate_and_edit(self):
+        from mesh_kernel.accounts import kinds_of
+
+        self.assertEqual(kinds_of("gpt-image-1"), ["image.generate", "image.edit"])
+        self.assertEqual(kinds_of("gpt-img-2.6"), ["image.generate", "image.edit"])
+        self.assertEqual(kinds_of("gemini-2.5-flash-image"), ["image.generate", "image.edit"])
+        self.assertEqual(kinds_of("custom-img", {"modalities": {"input": ["text", "image"], "output": ["image"]}}),
+                         ["image.generate", "image.edit"])
+        self.assertEqual(kinds_of("whisper-x", {"modalities": {"input": ["audio"], "output": ["text"]}}),
+                         ["audio.transcribe"])
+        self.assertEqual(kinds_of("vid-x", {"modalities": {"input": ["text"], "output": ["video"]}}),
+                         ["video.generate"])
+        k, _ = kernel([{"method": "GET", "url": "https://relay.example.test/v1/models",
+                        "json": {"data": [{"id": "gpt-img-2.6"}, {"id": "flux-pro"}]}}])
+        call(k, "accounts.add", vendor="openai-compatible", base_url="https://relay.example.test/v1")
+        k.set_secret("openai-compatible-1", FAKE_KEY)
+        r = call(k, "accounts.models", id="openai-compatible-1")
+        pairs = {(m["model"], m["capability"]) for m in r["models"]}
+        self.assertIn(("gpt-img-2.6", "image.generate"), pairs)
+        self.assertIn(("gpt-img-2.6", "image.edit"), pairs)
+        self.assertIn(("flux-pro", "image.edit"), pairs)
+        # enabling one model for image.generate, then adding via orderEditor for image.edit,
+        # and ensuring accounts.models preserves it & enable_models can cleanly uncheck it
+        call(k, "accounts.enable_models", id="openai-compatible-1", models=[{"model": "flux-pro", "capability": "image.generate"}])
+        self.assertTrue(any(c["model"] == "flux-pro" for c in k.accounts.candidates("image.edit")))
+        call(k, "models.order", capability="image.edit", group={"members": [{"credential": "openai-compatible-1", "model": "custom-route-only"}]})
+        r2 = call(k, "accounts.models", id="openai-compatible-1")
+        self.assertIn(("custom-route-only", "image.edit"), {(m["model"], m["capability"]) for m in r2["models"]})
+        call(k, "accounts.enable_models", id="openai-compatible-1", models=[{"model": "flux-pro", "capability": "image.generate"}])
+        self.assertIsNone(k.routes.default_for("image.edit"), "unchecking a route-only model removes it from routes too")
+
 
 class EnableModels(unittest.TestCase):
     def setUp(self):
