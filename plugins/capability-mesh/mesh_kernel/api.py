@@ -263,7 +263,7 @@ PANEL: dict[str, Callable[[MeshKernel, dict[str, Any]], Any]] = {
     "egress.nodes": lambda k, p: k.transport.egress_nodes(),
     # code-agent CLIs and subscription sign-in
     # model-centred view (the panel's models / accounts pages and the add-model wizard)
-    "vendors": lambda k, p: k.accounts.vendors(),
+    "vendors": lambda k, p: k.accounts.vendors(refresh=bool(p.get("refresh"))),
     "models.view": lambda k, p: k.accounts.models_view(),
     "models.order": lambda k, p: k.accounts.put_order(str(p["capability"]), p.get("group") or {}),
     "models.save_plan": lambda k, p: k.accounts.save_plan(str(p["capability"]), str(p.get("title") or ""), p.get("group") or {}),
@@ -302,6 +302,7 @@ PANEL: dict[str, Callable[[MeshKernel, dict[str, Any]], Any]] = {
     "jobs.list": lambda k, p: k.jobs.list(int(p.get("limit") or 50), p.get("status")),
     "jobs.get": lambda k, p: k.jobs.get(str(p["job_id"]), detail=True),
     "jobs.confirm": lambda k, p: k.jobs.confirm(str(p["job_id"])),
+    "jobs.confirm_all": lambda k, p: k.jobs.confirm_all(),
     "jobs.cancel": lambda k, p: k.jobs.cancel(str(p["job_id"])),
     "jobs.preview": _preview,
     "jobs.preview_chunk": _preview_chunk,

@@ -374,6 +374,34 @@ class SharedSignIn(unittest.TestCase):
         self._sign_in()
         self.assertTrue(self.k.clis.existing_login("codex")["logged_in"])
 
+    def test_gemini_add_metadata_and_login_status_file_check(self):
+        added = call(self.k, "accounts.add", vendor="gemini-cli")
+        self.assertEqual((added["credential"]["cli"], added["credential"]["login_cmd"]), ("gemini", False))
+        cx = call(self.k, "accounts.add", vendor="codex")
+        self.assertEqual((cx["credential"]["cli"], cx["credential"]["login_cmd"]), ("codex", True))
+        v = {x["id"]: x for x in call(self.k, "vendors")}
+        self.assertFalse(v["gemini-cli"]["cli"]["login_cmd"])
+        self.assertTrue(v["codex"]["cli"]["login_cmd"])
+        cid = added["credential"]["id"]
+        self.assertEqual(call(self.k, "accounts.test", id=cid)["state"], "login_expired")
+        home = self.k.clis.home_of(self.k.credentials.get(cid))
+        (home / ".gemini").mkdir(parents=True, exist_ok=True)
+        (home / ".gemini/oauth_creds.json").write_text("{}")
+        self.assertEqual(call(self.k, "accounts.test", id=cid)["state"], "ok")
+
+    def test_vendors_refresh_bypasses_shared_login_cache(self):
+        v1 = {x["id"]: x for x in call(self.k, "vendors")}["codex"]["cli"]
+        self.assertFalse(v1["existing_login"])
+        (self.home / ".codex").mkdir(exist_ok=True)
+        (self.home / ".codex/auth.json").write_text("{}")
+        # without refresh, cached for 60s
+        v2 = {x["id"]: x for x in call(self.k, "vendors")}["codex"]["cli"]
+        self.assertFalse(v2["existing_login"])
+        # with refresh=True, detected immediately
+        v3 = {x["id"]: x for x in call(self.k, "vendors", refresh=True)}["codex"]["cli"]
+        self.assertTrue(v3["existing_login"])
+
+
     def test_the_node_runner_keeps_home(self):
         from mesh_kernel.credentials import Credential
         from mesh_kernel.transport.platform import PlatformTransport
@@ -385,6 +413,24 @@ class SharedSignIn(unittest.TestCase):
         launch = t.prepare_cli(cred, ["codex", "exec"], {"HOME": str(self.home)}, None)
         self.assertEqual(launch.argv[:3], ["/usr/local/lib/plugin-routes/run", "a" * 24, "--"])
         self.assertEqual(launch.env["HOME"], str(self.home), "the tool's own sign-in is found inside the node's network")
+
+
+class AlwaysAllowJobs(unittest.TestCase):
+    def test_confirm_all_releases_held_jobs_and_spend_guard_off_allows_future(self):
+        k, _ = kernel([{"method": "POST", "url": "https://api.openai.com/v1/images/generations",
+                        "json": {"data": [{"b64_json": base64.b64encode(b"\x89PNG\r\n\x1a\n").decode()}]}}])
+        k.put_credential({"id": "oa", "adapter": "openai", "kind": "api_key"})
+        k.set_secret("oa", FAKE_KEY)
+        k.put_route({"id": "img", "capability": "image.generate", "members": [{"credential": "oa", "model": "unpriced-img"}]}, make_default=True)
+        j1 = k.submit_job("image.generate", {"prompt": "a"})
+        j2 = k.submit_job("image.generate", {"prompt": "b"})
+        self.assertEqual((j1["status"], j2["status"]), ("needs_confirmation", "needs_confirmation"))
+        call(k, "spend.set", enabled=False)
+        rel = call(k, "jobs.confirm_all")
+        self.assertEqual(rel["count"], 2)
+        self.assertEqual(set(rel["confirmed"]), {j1["job_id"], j2["job_id"]})
+        j3 = k.submit_job("image.generate", {"prompt": "c"})
+        self.assertNotEqual(j3["status"], "needs_confirmation")
 
 
 class PanelScripts(unittest.TestCase):

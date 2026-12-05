@@ -16,14 +16,14 @@ export const capName = (c) => t("cap." + c);
 export const platform = () => (S.status && S.status.transport && S.status.transport.name) === "platform";
 
 export async function loadVendors(force) {
-  if (!S.vendors || force) S.vendors = await panel("vendors");
+  if (!S.vendors || force) S.vendors = await panel("vendors", force ? { refresh: true } : {});
   return S.vendors;
 }
 export function vendorTitle(v) {
   if (!v) return "";
   return (isZh() && v.title_zh) || v.title || v.id;
 }
-async function loadStatus() {
+export async function loadStatus() {
   if (!S.status) S.status = await panel("status");
   return S.status;
 }
@@ -509,11 +509,27 @@ function statusBadge(st) {
 }
 
 async function renderJobs(page) {
+  const spend = await guard(() => panel("spend.get", { days: 1 }));
+  let alwaysAllow = !(spend && spend.guard && spend.guard.enabled);
   page.textContent = "";
   const listBox = h("div", { class: "joblist" });
   const detail = h("div", { class: "jobdetail" }, h("p", { class: "muted" }, t("jobs.pick")));
   const filters = h("div", { class: "seg" }, Object.keys(FILTERS).map((f) => h("button", { class: S.jobFilter === f ? "on" : "", type: "button", onclick: () => { S.jobFilter = f; go("jobs"); } }, t("jobs." + f))));
-  page.append(pageHead(t("nav.jobs"), t("jobs.sub"), [filters]));
+  const allowToggle = switchEl(alwaysAllow, async (on, input) => {
+    const r = await guard(() => panel("spend.set", { enabled: !on }));
+    if (!r) { input.checked = !on; return; }
+    alwaysAllow = on;
+    if (on) {
+      const rel = await guard(() => panel("jobs.confirm_all"));
+      notify(rel && rel.count ? t("jobs.alwaysAllowOnReleased", { n: rel.count }) : t("jobs.alwaysAllowOn"));
+      drawList();
+      if (S.selectedJob) drawDetail();
+    } else {
+      notify(t("jobs.alwaysAllowOff"));
+    }
+  }, t("jobs.alwaysAllow"));
+  allowToggle.title = t("jobs.alwaysAllowHint");
+  page.append(pageHead(t("nav.jobs"), t("jobs.sub"), [allowToggle, filters]));
   const body = h("div", { class: "split" }, listBox, detail);
   page.append(body);
   let any = false;
@@ -550,9 +566,22 @@ async function renderJobs(page) {
     detail.append(h("div", { class: "row" }, h("h2", { class: "grow" }, capName(j.capability)), statusBadge(j.status)),
       h("div", { class: "muted small" }, `${t("jobs.id")} `, h("span", { class: "mono" }, j.job_id), " · ", jobTime(j)));
     if (j.status === "needs_confirmation") {
+      const alwaysBtn = btn(t("jobs.confirmAlways"), async () => {
+        const r = await guard(() => panel("spend.set", { enabled: false }));
+        if (!r) return;
+        alwaysAllow = true;
+        const cb = allowToggle.querySelector("input");
+        if (cb) cb.checked = true;
+        const rel = await guard(() => panel("jobs.confirm_all"));
+        notify(rel && rel.count ? t("jobs.alwaysAllowOnReleased", { n: rel.count }) : t("jobs.alwaysAllowOn"));
+        drawList();
+        drawDetail();
+      });
+      alwaysBtn.title = t("jobs.alwaysAllowHint");
       detail.append(h("div", { class: "held" }, h("p", {}, j.estimate_usd !== undefined ? t("jobs.heldTitle", { est: usd(j.estimate_usd) }) : t("jobs.heldTitleNoEst"),
         j.hold_reason ? h("span", { class: "muted small", style: "display:block;margin-top:2px" }, j.hold_reason) : null),
         btn(t("jobs.confirm"), async () => { await guard(() => panel("jobs.confirm", { job_id: j.job_id })); drawList(); drawDetail(); }, { kind: "primary" }),
+        alwaysBtn,
         btn(t("common.cancel"), async () => { await guard(() => panel("jobs.cancel", { job_id: j.job_id })); drawList(); drawDetail(); })));
     } else if (!j.done) {
       detail.append(h("div", {}, btn(t("jobs.cancel"), async () => { await guard(() => panel("jobs.cancel", { job_id: j.job_id })); drawList(); drawDetail(); }, { size: "sm" })));

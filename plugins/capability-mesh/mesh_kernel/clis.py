@@ -179,7 +179,9 @@ class LoginSession:
             with self._lock:
                 self.lines = (self.lines + [line])[-200:]
                 for u in URL_RE.findall(line):
-                    self._offer(u)
+                    u = u.rstrip(").,;:]")
+                    if u:
+                        self._offer(u)
                 for c in CODE_RE.findall(line):
                     if c not in self.codes:
                         self.codes.append(c)
@@ -547,12 +549,12 @@ class CliManager:
                 env[k] = os.environ[k]
         return env
 
-    def existing_login(self, name: str) -> dict[str, Any]:
+    def existing_login(self, name: str, refresh: bool = False) -> dict[str, Any]:
         """Is the installed tool signed in on its own (real HOME)? Answered by its status
         command, or by its sign-in file existing; cached for a minute. Only whether: the
         sign-in itself is never read."""
         now = time.time()
-        hit = self._shared_cache.get(name)
+        hit = None if refresh else self._shared_cache.get(name)
         if hit and now - hit[0] < 60:
             return hit[1]
         s = self.spec(name)
@@ -750,8 +752,22 @@ class CliManager:
 
     def login_status(self, name: str, cred: Credential) -> dict[str, Any]:
         s = self.spec(name)
-        status = (s.get("login") or {}).get("status")
+        login = s.get("login") or {}
+        status = login.get("status")
         if not status:
+            files = login.get("shared_files") or []
+            if files:
+                home = self.home_of(cred)
+                found = False
+                for rel in files:
+                    p = (home / rel[2:]) if str(rel).startswith("~/") else Path(str(rel))
+                    try:
+                        if p.is_file() and p.stat().st_size > 0:
+                            found = True
+                            break
+                    except OSError:
+                        continue
+                return {"known": True, "logged_in": found, "output": "" if found else "not signed in"}
             return {"known": False}
         env = child_env(self.prepare_home(name, cred, False))
         launch = self.transport.prepare_cli(cred, self.argv_for(name, cred) + list(status), env, str(self.home_of(cred)))
@@ -761,4 +777,5 @@ class CliManager:
             launch.cleanup()
         out = (r.stdout + r.stderr).decode("utf-8", "replace")
         out = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", out).strip()
-        return {"known": True, "logged_in": r.returncode == 0 and "not logged in" not in out.lower(), "output": out[-400:]}
+        low = out.lower()
+        return {"known": True, "logged_in": r.returncode == 0 and "not logged in" not in low and "not signed in" not in low, "output": out[-400:]}

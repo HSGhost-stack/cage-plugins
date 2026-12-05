@@ -5,13 +5,13 @@
 import { notify, panel, request } from "./rpc.js";
 import { t } from "./i18n.js";
 import { CAP_ICON, badge, btn, field, guard, h, icon, modal, priceText, select, vendorMark } from "./ui.js";
-import { S, capName, loadVendors, openUrl, platform, testText, vendorTitle } from "./app.js";
+import { S, capName, loadStatus, loadVendors, openUrl, platform, testText, vendorTitle } from "./app.js";
 
 const GROUPS = ["subscription", "api_key", "local", "other"];
 const STEPS = () => [t("wiz.s1"), t("wiz.s2"), t("wiz.s3"), t("wiz.s4")];
 
 export async function openWizard(opts = {}) {
-  const vendors = await guard(() => loadVendors(true));
+  const [vendors] = await Promise.all([guard(() => loadVendors(true)), guard(() => loadStatus())]);
   if (!vendors) return;
   const W = { vendor: null, cred: null, tested: null, models: null, picks: new Set(), capability: opts.capability || null, finished: false };
   const m = modal({ title: t("wiz.title"), wide: true, steps: true, onClose: () => { if (W.finished || W.cred) opts.onFinish && opts.onFinish(); } });
@@ -128,6 +128,16 @@ async function step2(m, W, vendors) {
       platform() ? h("div", { class: "small muted" }, t("wiz.sharedEgress")) : null,
       h("div", { class: "row wrap" }, use, separate));
     body.append(choice);
+  } else if (v.cli && v.cli.login_cmd === false && !v.cli.existing_login) {
+    body.append(h("div", { class: "note stack tight" },
+      h("div", { class: "small" }, t("sub.noLoginCmd")),
+      h("div", { class: "row wrap" }, btn(t("wiz.refreshLogin"), async () => {
+        const fresh = await guard(() => loadVendors(true));
+        if (!fresh) return;
+        const nv = fresh.find((x) => x.id === v.id);
+        if (nv) W.vendor = nv;
+        step2(m, W, fresh);
+      }, { kind: "primary", size: "sm" }))));
   }
   const go = btn(v.group === "subscription" ? t("wiz.createSub") : v.group === "local" ? t("wiz.connect") : t("wiz.createKey"), async () => {
     const r = await guard(() => panel("accounts.add", { vendor: v.id, label: label.value.trim(), egress: egressOf(), base_url: url ? url.value.trim() : "" }));
@@ -278,7 +288,13 @@ export function loginBox(cred, onDone) {
   const out = h("pre", { class: "log", style: "display:none" });
   const links = h("div", { class: "row wrap" });
   const input = h("input", { placeholder: t("sub.loginInput"), style: "flex:1" });
-  const inputRow = h("div", { class: "row", style: "display:none" }, input);
+  const sendBtn = btn(t("sub.send"), async () => {
+    if (!session || !input.value) return;
+    const v = await guard(() => panel("cli.login_input", { session, text: input.value }));
+    input.value = "";
+    if (v) draw(v);
+  }, { size: "sm" });
+  const inputRow = h("div", { class: "row", style: "display:none" }, input, sendBtn);
   let session = null, tick = 0;
   const envBrowser = !!(S.status && S.status.env_browser);
   const status = h("div", { class: "muted small" }, t("wiz.loginHint"));
@@ -309,10 +325,14 @@ export function loginBox(cred, onDone) {
     if (v.warning) links.append(h("div", { class: "small muted" }, v.warning));
     const opened = new Set((v.opened || []).filter((o) => o.opened).map((o) => o.url));
     // the environment browser could not open a page: refused by the host, or not opened
-    const envFailed = (v.opened || []).some((o) => o.error || (o.where === "environment browser" && !o.opened));
+    const envErrors = (v.opened || []).filter((o) => o.error).map((o) => o.error);
+    const envFailed = envErrors.length > 0 || (v.opened || []).some((o) => o.where === "environment browser" && !o.opened);
     if (envFailed && !v.done) {
-      links.append(h("div", { class: "note err small" }, t(v.can_device ? "sub.envFailedDevice" : "sub.envFailed")));
-      if (v.can_device) links.append(btn(t("sub.useDevice"), () => start(true), { kind: "primary", size: "sm", icon: "key" }));
+      links.append(h("div", { class: "note err small" }, t(v.can_device ? "sub.envFailedDevice" : "sub.envFailed"),
+        envErrors.length ? h("div", { class: "muted small", style: "margin-top:4px" }, envErrors[envErrors.length - 1]) : null));
+    }
+    if (v.can_device && !v.done) {
+      links.append(btn(t("sub.useDevice"), () => start(true), { kind: envFailed ? "primary" : "", size: "sm", icon: "key" }));
     }
     for (const u of v.urls || []) {
       let host = "";
@@ -338,13 +358,7 @@ export function loginBox(cred, onDone) {
       if (cred.mode === "inject") return oauth();
       return start(false);
     }, { kind: "primary", icon: "user" }), btn(t("wiz.checkLogin"), () => onDone(), { size: "sm" })),
-    links, out,
-    h("div", {}, inputRow, h("div", { class: "row", style: "margin-top:6px" }, btn(t("sub.send"), async () => {
-      if (!session || !input.value) return;
-      const v = await guard(() => panel("cli.login_input", { session, text: input.value }));
-      input.value = "";
-      if (v) draw(v);
-    }, { size: "sm" }))));
+    links, out, inputRow);
   if (cred.token_visible) box.append(h("div", { class: "muted small" }, t("vis." + cred.token_visible)));
   const oauth = async () => {
     const r = await guard(() => panel("credentials.oauth_start", { id: cred.id }));
@@ -425,6 +439,7 @@ async function step4(m, W, vendors, manage) {
 
 // ---------- reconnect an existing account (change key / sign in again / test) ----------
 export async function openConnect(acct, opts = {}) {
+  await guard(() => loadStatus());
   const cred = { ...acct };
   const m = modal({ title: t("wiz.reconnect", { name: acct.label || acct.id }), onClose: () => opts.onFinish && opts.onFinish() });
   const W = { cred, tested: null };

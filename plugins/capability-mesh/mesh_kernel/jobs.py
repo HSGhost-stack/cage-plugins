@@ -181,6 +181,20 @@ class JobStore:
         self._start(job)
         return self.view(job.rec)
 
+    def confirm_all(self) -> dict[str, Any]:
+        """User action from the panel: release every job currently waiting for confirmation."""
+        confirmed: list[str] = []
+        for p in sorted(self.dir.glob("j*.json"), key=lambda x: x.stat().st_mtime):
+            rec = read_json(p, None)
+            if not rec or rec.get("status") != "needs_confirmation":
+                continue
+            try:
+                self.confirm(rec["id"])
+                confirmed.append(rec["id"])
+            except MeshError:
+                continue
+        return {"confirmed": confirmed, "count": len(confirmed)}
+
     def _start(self, job: Job, resume: bool = False) -> None:
         t = threading.Thread(target=self._run, args=(job, resume), name=f"mesh-job-{job.id}", daemon=True)
         job.thread = t

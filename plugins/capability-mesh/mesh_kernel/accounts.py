@@ -110,7 +110,7 @@ class Accounts:
                 return p
         raise NotFound(f"unknown vendor {vendor!r}")
 
-    def vendors(self) -> list[dict[str, Any]]:
+    def vendors(self, refresh: bool = False) -> list[dict[str, Any]]:
         """The wizard's vendor cards, with what each can do; subscription vendors carry the
         detected command-line tool, if any."""
         clis = {c["name"]: c for c in self.k.clis.overview()}
@@ -119,7 +119,7 @@ class Accounts:
 
         names = [n for n, c in clis.items() if (c.get("selected") or {}).get("meets_minimum")]
         with ThreadPoolExecutor(max_workers=4) as pool:
-            list(pool.map(self.k.clis.existing_login, names))
+            list(pool.map(lambda n: self.k.clis.existing_login(n, refresh=refresh), names))
         added = {}
         for c in self.k.credentials.list():
             v = self.vendor_of(c)
@@ -140,10 +140,12 @@ class Accounts:
                 cli = clis.get(p["cli"]) or {}
                 best = cli.get("selected") or {}
                 installed = bool(best) and bool(best.get("meets_minimum"))
+                cli_spec = self.k.clis.specs.get(p["cli"], {})
                 item["cli"] = {
                     "name": p["cli"], "title": cli.get("title"), "installed": installed,
                     "version": best.get("version"), "outdated": bool(cli.get("outdated")), "missing": bool(cli.get("missing")),
                     "can_install": bool(cli.get("can_install_private")), "install": cli.get("install"),
+                    "login_cmd": bool((cli_spec.get("login") or {}).get("argv")),
                 }
                 if installed:
                     # the tool's own sign-in: offered as "use this account" when it is there
@@ -219,6 +221,15 @@ class Accounts:
             data["mode"] = "official_client"
         res = self.k.put_credential(data)
         cred = self.k.credentials.get(cid)
+        cred_view = dict(res["credential"])
+        cred_view["token_visible"] = cred.token_visible
+        cred_view["shared_login"] = self.k.clis.shares_login(cred)
+        adapter = self.k._builtin.get(cred.adapter)
+        if getattr(adapter, "cli_name", None):
+            cli_name = adapter.cli_name
+            cred_view["cli"] = cli_name
+            cred_view["login_cmd"] = bool((self.k.clis.specs.get(cli_name, {}).get("login") or {}).get("argv"))
+            cred_view["oauth_recipe"] = (self.k.oauth_recipe_for(cli_name) or {}).get("id") if cred.kind == "subscription" else None
         if self.k.clis.shares_login(cred):
             nxt = "test"
         elif cred.kind == "subscription":
@@ -227,7 +238,7 @@ class Accounts:
             nxt = "secret"
         else:
             nxt = "test"
-        return {"credential": res["credential"], "egress": res.get("egress"), "next": nxt}
+        return {"credential": cred_view, "egress": res.get("egress"), "next": nxt}
 
     # ------------------------------------------------------------------
     # connection test

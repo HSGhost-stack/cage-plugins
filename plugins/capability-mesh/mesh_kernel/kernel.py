@@ -52,7 +52,7 @@ from .transport import Transport, select_transport
 from .util import JsonStore, iso, new_id
 
 PLUGIN_NAME = "capability-mesh"
-VERSION = "0.2.1"
+VERSION = "0.2.3"
 FAST_CAPABILITIES = ("chat", "vision")
 FAST_WAIT_SECONDS = 20.0
 
