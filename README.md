@@ -41,7 +41,7 @@
   "version": "0.1.0",
   "description": "Shows processor load, memory and disk use.",
   "icon": "icon.svg",
-  "engines": { "cage": ">=0.1.8" },
+  "engines": { "cage": ">=0.2.0" },
   "kind": "guest",
   "permissions": [],
   "categories": ["system"],
@@ -56,7 +56,7 @@
 
 `permissions` 必须如实写明，没有就写空列表。可选值：`files`（读写文件）、`commands`（运行命令）、`screen`（查看屏幕）、`input`（控制键盘和鼠标）、`network`（访问网络）。
 
-`categories` 是插件在市场里的分类，上架时必须写 1 到 3 个：`desktop`（桌面控制）、`developer`（开发）、`system`（系统与状态）、`network`（网络）、`files`（文件）、`productivity`（效率）、`example`（示例）。
+`categories` 是插件在市场里的分类，上架时必须写 1 到 3 个：`desktop`（桌面控制）、`developer`（开发）、`system`（系统与状态）、`network`（网络）、`files`（文件）、`productivity`（效率）、`example`（示例）。0.2.0 之前的 Cage 读取清单时不接受 `categories`，因此写了 `engines` 的插件须把 `engines.cage` 的下界设为至少 `0.2.0`（如 `">=0.2.0"`），`scripts/build.py` 会拒绝更低的下界。
 
 带有按系统编译的程序的插件，放在 `targets/<目标>/<插件名>/` 下，每个目标一份，目标为 `darwin-arm64`、`darwin-x64`、`linux-arm64`、`linux-x64`、`win32-arm64` 或 `win32-x64`。不分系统的插件放在 `plugins/` 下。
 
@@ -146,6 +146,7 @@ Cage 客户端会根据当前界面语言自动显示插件名称与说明（若
 | [`sqlite`](plugins/sqlite) | [modelcontextprotocol/servers-archived](https://github.com/modelcontextprotocol/servers-archived) 2025.4.25 | MIT | 环境内 | 环境自带 Python 3（`pylock.json` SHA-256 锁定） |
 | [`knowledge-memory`](plugins/knowledge-memory) | [modelcontextprotocol/servers](https://github.com/modelcontextprotocol/servers/tree/v2.5.0/src/memory) v2.5.0（`@modelcontextprotocol/server-memory` 2.2.1） | Apache-2.0 AND MIT | 环境内 | 环境自带 Node.js 与 Python 3（随包锁定依赖，完全离线） |
 | [`blender`](plugins/blender) | [ahujasid/blender-mcp](https://github.com/ahujasid/blender-mcp) 1.3.1 | MIT | 这台电脑 | 本机 `uv`、Blender 3.0+ 及随附的插件 |
+| [`freecad`](plugins/freecad) | [neka-nat/freecad-mcp](https://github.com/neka-nat/freecad-mcp) 0.1.32 | MIT | 这台电脑 | 本机 `uv`、FreeCAD 及随附的插件 |
 
 ## 索引格式
 

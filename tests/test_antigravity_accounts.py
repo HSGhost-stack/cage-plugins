@@ -120,8 +120,8 @@ class AntigravityAccountsTests(unittest.TestCase):
         self.assertEqual(windows["MODEL_B"]["remaining_percent"], 0.0)  # Fraction left out: used up.
         self.assertEqual((windows["MODEL_B"]["label"], windows["MODEL_B"]["kind"]), ("Model B", "model"))
         self.assertTrue(before <= windows["MODEL_B"]["observed_at"] <= int(time.time()))
-        path, token, body = FakeLanguageServer.calls[-1]
-        self.assertEqual((path, token, body), ("/" + server.STATUS_PATH, TOKEN, b"{}"))
+        # The quota summary is asked for too (0.1.2); the status call carries the app's token.
+        self.assertIn(("/" + server.STATUS_PATH, TOKEN, b"{}"), FakeLanguageServer.calls)
 
     def test_unknown_selected_model_falls_back_to_default(self):
         self.write_hub()

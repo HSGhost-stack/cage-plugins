@@ -29,6 +29,17 @@ PERMISSIONS = {"files", "commands", "screen", "input", "network"}
 # The market's sections. The application shows only those it knows, so add
 # here only after the application knows the new one.
 CATEGORIES = ("desktop", "developer", "system", "network", "files", "productivity", "example")
+# Applications before 0.2.0 read plugin.json strictly and refuse categories, so
+# a plugin that declares engines and categories needs engines.cage of at least
+# this. The releases below were published with a lower floor before the check
+# existed; they are kept as they are, and their next version must raise it.
+CATEGORIES_SINCE = (0, 2, 0)
+CATEGORIES_LOW_FLOOR_RELEASES = {
+    ("blender", "0.1.1"), ("browser", "0.1.1"), ("documents-to-markdown", "0.1.2"),
+    ("excel-workbooks", "0.2.1"), ("freecad", "0.1.0"), ("knowledge-memory", "0.1.2"),
+    ("linux-desktop", "0.1.2"), ("local-preview", "0.1.1"), ("powerpoint-slides", "0.2.1"),
+    ("sqlite", "0.1.1"), ("web-fetch", "0.1.2"), ("word-documents", "0.2.1"),
+}
 PLATFORMS = {"darwin", "linux", "windows"}
 NAME = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 VERSION = re.compile(r"^[0-9]+(\.[0-9]+){0,2}([-+.][0-9A-Za-z.-]+)?$")
@@ -383,6 +394,11 @@ def contributes(folder, data):
     engines = data.get("engines")
     if not isinstance(engines, dict) or set(engines) != {"cage"} or not ENGINE.match(str(engines["cage"])):
         fail(f"{name}: engines.cage must be >=X.Y.Z or ^X.Y.Z")
+    floor = tuple(int(part) for part in re.sub(r"^(>=|\^)", "", engines["cage"]).split("."))
+    if (data.get("categories") and floor < CATEGORIES_SINCE
+            and (data["name"], data["version"]) not in CATEGORIES_LOW_FLOOR_RELEASES):
+        fail(f"{name}: categories need engines.cage of at least {'.'.join(map(str, CATEGORIES_SINCE))}; "
+             "older applications refuse the field")
     if data.get("kind") not in ("host", "guest"):
         fail(f"{name}: kind must be host or guest")
     if data["kind"] == "guest" and data.get("platforms"):
@@ -641,7 +657,7 @@ ACCOUNT_FIELDS = {"app", "title", "command", "desktopApp", "cli", "login", "home
 ACCOUNT_EXTENSIONS = {"handoff", "token_stats"}
 # What an account's home never shares or links: the application's and the
 # assistant's own folders, and the keyring.
-PROTECTED_HOME = (".local/share/cage", ".local/share/desktop-profiles", ".local/share/desktop-apps",
+PROTECTED_HOME = (".local/share/workbench", ".local/share/cage", ".local/share/desktop-profiles", ".local/share/desktop-apps",
                   ".local/share/keyrings", ".local/share/mcp-relay", ".local/share/plugins",
                   ".local/share/plugin-drafts", ".config/mcp-relay", ".config/Claude", ".claude", ".claude.json")
 DEFAULT_PASSTHROUGH = ("~/.gitconfig", "~/.config/git", "~/.ssh")

@@ -46,7 +46,7 @@ URL_RE = re.compile(r"https://[^\s\"'<>]+")
 CODE_RE = re.compile(r"\b([A-Z0-9]{4}-[A-Z0-9]{4,5})\b")
 PASSTHROUGH = (".gitconfig", ".config/git", ".ssh")
 # folders no per-credential HOME may link to or contain (see the accounts rules)
-PROTECTED = (".local/share/cage", ".local/share/keyrings", ".local/share/mcp-relay", ".local/share/plugins",
+PROTECTED = (".local/share/workbench", ".local/share/cage", ".local/share/keyrings", ".local/share/mcp-relay", ".local/share/plugins",
              ".config/mcp-relay", ".config/Claude", ".claude", ".claude.json", ".codex", ".gemini")
 BLOCK_BEGIN = "<!-- project-search: kept by the workbench, edits here are replaced -->"
 BLOCK_END = "<!-- /project-search -->"

@@ -1,11 +1,11 @@
 {
   "name": "git-repository",
   "displayName": "Git Repository",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Reads and manages Git repositories: status, diffs, commit log, branches, staging, committing and showing objects.",
   "icon": "icon.svg",
   "engines": {
-    "cage": ">=0.1.8"
+    "cage": ">=0.2.0"
   },
   "kind": "guest",
   "permissions": [],

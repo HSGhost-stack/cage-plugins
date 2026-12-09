@@ -1,11 +1,11 @@
 {
   "name": "chrome-devtools",
   "displayName": "Chrome DevTools",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Debugs web pages in a headless Chromium with DevTools: console messages, network requests, performance traces, Lighthouse audits, CSS styles, memory snapshots, device emulation and page input.",
   "icon": "icon.svg",
   "engines": {
-    "cage": ">=0.1.8"
+    "cage": ">=0.2.0"
   },
   "kind": "guest",
   "permissions": [

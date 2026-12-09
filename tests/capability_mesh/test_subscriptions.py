@@ -143,6 +143,29 @@ class CliManagerTests(unittest.TestCase):
         m.prepare_home("gemini", Credential(id="g", adapter="gemini_cli", kind="subscription", mode="official_client"), register_search=False)
         self.assertFalse((self.state / "homes/g/.gemini/settings.json").exists(), "standalone mode registers nothing")
 
+    def test_credential_homes_stay_out_of_the_application_data_under_either_name(self) -> None:
+        # Cage 0.2.11 keeps its data in ~/.local/share/workbench. An updated
+        # environment also has a link at the former name, ~/.local/share/cage;
+        # a fresh one has only the new folder; older Cage only the former one.
+        specs = json.loads((PLUGIN / "catalog/clis.json").read_text())["clis"]
+        cred = Credential(id="codex-a", adapter="codex_cli", kind="subscription", mode="official_client")
+        data = self.real_home / ".local/share"
+
+        def refused(state: Path) -> None:
+            t = StandaloneTransport(state, MemoryBackend(), ReplaySender([]))
+            with self.assertRaises(InvalidRequest, msg=str(state)):
+                CliManager(state, specs, t, real_home=self.real_home).prepare_home("codex", cred, register_search=False)
+            self.assertFalse((state / "homes").exists(), str(state))
+
+        (data / "workbench").mkdir(parents=True)
+        refused(data / "workbench/mesh")  # fresh install of the new layout
+        (data / "cage").symlink_to("workbench")
+        refused(data / "workbench/mesh")  # updated environment, either name
+        refused(data / "cage/mesh")
+        (data / "cage").unlink()
+        (data / "workbench").rmdir()
+        (data / "cage").mkdir()
+        refused(data / "cage/mesh")  # older Cage
 
 class GatewayTests(unittest.TestCase):
     def test_per_job_key_and_injection(self) -> None:
