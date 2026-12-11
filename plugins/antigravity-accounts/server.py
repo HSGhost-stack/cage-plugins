@@ -16,18 +16,27 @@ adapter never opens; what it reads, under the account's home folder:
         the address of the last sign-in, for when the app is not running.
   ~/.gemini/antigravity/antigravity_state.pbtxt
         the model the account picked last.
+  ~/.gemini/antigravity/conversations/<id>.db
+        one database per conversation. For account_token_stats (asked by
+        workbench 0.2.12 and later) the adapter reads, and never writes,
+        what each step of a conversation notes about the answer of the
+        model it came from: when, which model, how many tokens. The text
+        of a conversation is not read.
 
-It never starts Antigravity, signs in or writes anything. Called by the
-workbench only, one JSON-RPC message per line on stdin and stdout.
+It never starts Antigravity or signs in, and it writes nothing but its own
+cache of counted conversations. Called by the workbench only, one JSON-RPC
+message per line on stdin and stdout.
 """
 
 import glob
 import json
 import os
 import re
+import sqlite3
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime
 from pathlib import Path
@@ -46,16 +55,23 @@ OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 # the plan and name, which the files of a stopped app do not hold.
 SEEN = {}
 
-ACCOUNT_SCHEMA = {
+CONVERSATIONS = ".gemini/antigravity/conversations"
+# One call of the workbench waits thirty seconds; counting stops well before.
+STATS_SECONDS = 20
+CACHE_VERSION = 1
+# Where a conversation database keeps what is counted, as numbered fields of
+# Antigravity's own records (protocol buffers). Checked against what the
+# running app of 2.35 answers for the same conversations.
+STEP_CREATED, STEP_USAGE, STEP_ANSWER = 1, 9, 20       # In the metadata of a step.
+ANSWER_NUMBER = 3                                      # In STEP_ANSWER: which answer of the conversation.
+USAGE_MODEL, USAGE_INPUT, USAGE_OUTPUT, USAGE_CACHE_READ, USAGE_ID = 1, 2, 3, 5, 7
+ANSWER_CHAT, CHAT_MODEL, CHAT_LABEL = 1, 19, 21        # In a row of gen_metadata.
+
+ACCOUNT_PROPERTY = {
     "type": "object",
-    "required": ["account"],
-    "properties": {
-        "account": {
-            "type": "object",
-            "properties": {"id": {"type": "string"}, "home": {"type": "string"}, "default": {"type": "boolean"}},
-        }
-    },
+    "properties": {"id": {"type": "string"}, "home": {"type": "string"}, "default": {"type": "boolean"}},
 }
+ACCOUNT_SCHEMA = {"type": "object", "required": ["account"], "properties": {"account": ACCOUNT_PROPERTY}}
 TOOLS = [
     {"name": "account_identity",
      "description": "Reports who is signed in to one Antigravity account, from its running app or the files in its home folder.",
@@ -63,11 +79,19 @@ TOOLS = [
     {"name": "account_quota",
      "description": "Reports how much quota each group of models of one Antigravity account has left (its tightest weekly or five-hour limit), asked of its running app.",
      "inputSchema": ACCOUNT_SCHEMA},
+    {"name": "account_token_stats",
+     "description": "Reports the tokens one Antigravity account used, by day and model, counted from the conversation databases in its home folder.",
+     "inputSchema": {"type": "object", "required": ["account"],
+                     "properties": {"account": ACCOUNT_PROPERTY, "since": {"type": "integer"}}}},
 ]
 
 
 class Unreachable(Exception):
     """The app runs but did not answer."""
+
+
+class Refused(Exception):
+    """A call that cannot be answered, with the reason for the user."""
 
 
 def read_json(path):
@@ -313,6 +337,217 @@ def quota(home):
     return {"status": "reported" if windows else "unavailable", "scope": scope, "windows": windows}
 
 
+def fields(data):
+    """The fields of one record, {number: value}: a whole number, or the
+    bytes of a text or an inner record. {} for anything that is not a
+    record; of a repeated field the last value."""
+    found, at, end = {}, 0, len(data) if isinstance(data, (bytes, memoryview)) else 0
+    try:
+        while at < end:
+            key = shift = 0
+            while True:
+                byte = data[at]
+                at += 1
+                key |= (byte & 0x7F) << shift
+                shift += 7
+                if byte < 0x80:
+                    break
+                if shift > 63:
+                    return {}
+            number, kind = key >> 3, key & 7
+            if number == 0:
+                return {}
+            if kind == 0:
+                value = shift = 0
+                while True:
+                    byte = data[at]
+                    at += 1
+                    value |= (byte & 0x7F) << shift
+                    shift += 7
+                    if byte < 0x80:
+                        break
+                    if shift > 63:
+                        return {}
+                found[number] = value
+            elif kind == 2:
+                length = shift = 0
+                while True:
+                    byte = data[at]
+                    at += 1
+                    length |= (byte & 0x7F) << shift
+                    shift += 7
+                    if byte < 0x80:
+                        break
+                    if shift > 63:
+                        return {}
+                if at + length > end:
+                    return {}
+                found[number] = data[at:at + length]
+                at += length
+            elif kind == 1:
+                at += 8
+            elif kind == 5:
+                at += 4
+            else:
+                return {}
+    except IndexError:
+        return {}
+    return found if at == end else {}
+
+
+def count(value):
+    """A token count: a whole number that is not negative, else 0."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value < 10 ** 15 else 0
+
+
+def inner(record, number):
+    value = record.get(number)
+    return fields(value) if isinstance(value, (bytes, memoryview)) else {}
+
+
+def words(value, limit=128):
+    """A model's name out of a record, "" when it is not plain text."""
+    try:
+        name = bytes(value).decode("utf-8") if isinstance(value, (bytes, memoryview)) else ""
+    except UnicodeDecodeError:
+        return ""
+    name = " ".join(name.split())
+    return name if 0 < len(name) <= limit and name.isprintable() else ""
+
+
+def open_conversation(path):
+    """A conversation database, opened for reading only."""
+    return sqlite3.connect("file:%s?mode=ro" % urllib.parse.quote(str(path)), uri=True, timeout=1)
+
+
+def count_conversation(path, since):
+    """The tokens one conversation records, as rows [day, model, input,
+    output, cache read, cache write, answers]; None when it cannot be read
+    now, as while the app writes it.
+
+    Each step of a conversation notes the answer of the model it came from:
+    its number, its identifier and what it used. One answer makes several
+    steps, so an answer is counted with the first of them, at that step's
+    time. The model's name is in the answer's own record."""
+    try:
+        database = open_conversation(path)
+    except sqlite3.Error:
+        return None
+    try:
+        answers, seen, examples = [], set(), {}
+        for (metadata,) in database.execute("select metadata from steps order by idx"):
+            step = fields(metadata)
+            usage = inner(step, STEP_USAGE)
+            if not usage:
+                continue
+            number = count(inner(step, STEP_ANSWER).get(ANSWER_NUMBER))
+            ident = usage.get(USAGE_ID)
+            key = bytes(ident) if isinstance(ident, (bytes, memoryview)) and len(ident) else number
+            if key in seen:
+                continue
+            seen.add(key)
+            counts = (count(usage.get(USAGE_INPUT)), count(usage.get(USAGE_OUTPUT)), count(usage.get(USAGE_CACHE_READ)))
+            stamp = count(inner(step, STEP_CREATED).get(1))
+            model = count(usage.get(USAGE_MODEL))
+            examples.setdefault(model, number)  # Any answer of a model tells its name.
+            if not any(counts) or stamp <= 0 or stamp < since:
+                continue
+            answers.append((stamp, model, counts))
+        names = {}
+        for model, number in examples.items():
+            row = database.execute("select data from gen_metadata where idx = ?", (number,)).fetchone()
+            chat = inner(fields(row[0]), ANSWER_CHAT) if row and isinstance(row[0], bytes) else {}
+            names[model] = words(chat.get(CHAT_MODEL)) or words(chat.get(CHAT_LABEL)) or ("model-%d" % model if model else "unknown")
+    except sqlite3.Error:
+        return None
+    finally:
+        database.close()
+    days = {}
+    for stamp, model, counts in answers:
+        row = days.setdefault((datetime.fromtimestamp(stamp).strftime("%Y-%m-%d"), names[model]), [0, 0, 0, 0, 0])
+        for index, value in enumerate(counts):
+            row[index] += value
+        row[4] += 1
+    return [[day, name] + values for (day, name), values in sorted(days.items())]
+
+
+def cache_file():
+    base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
+    return Path(base) / "cage-antigravity-accounts" / "token-stats.json"
+
+
+def read_cache(home):
+    data = read_json(cache_file()) or {}
+    homes = data.get("homes") if data.get("version") == CACHE_VERSION else None
+    counted = homes.get(str(home)) if isinstance(homes, dict) else None
+    return counted if isinstance(counted, dict) else {}
+
+
+def write_cache(home, counted):
+    """Keeps what was counted; a cache that cannot be kept only costs time."""
+    path = cache_file()
+    data = read_json(path) or {}
+    homes = data.get("homes") if data.get("version") == CACHE_VERSION and isinstance(data.get("homes"), dict) else {}
+    homes[str(home)] = counted
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        temporary = path.with_name(path.name + ".%d.tmp" % os.getpid())
+        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            json.dump({"version": CACHE_VERSION, "homes": homes}, stream, separators=(",", ":"))
+        os.replace(temporary, path)
+    except OSError:
+        pass
+
+
+def file_state(path):
+    """[size, time of last change] of a file, [0, 0] when there is none."""
+    try:
+        status = os.stat(path)
+    except OSError:
+        return [0, 0]
+    return [status.st_size, status.st_mtime_ns]
+
+
+def token_stats(home, since):
+    """Every day the account's conversations still hold, counted. A
+    conversation is counted once and again only when it changed; the first
+    time over a long history may take more than one call."""
+    since = since if isinstance(since, int) and not isinstance(since, bool) and since > 0 else 0
+    cached = read_cache(home)
+    kept, days, deadline, late = {}, {}, time.monotonic() + STATS_SECONDS, False
+    for path in sorted(glob.glob(str(home / CONVERSATIONS / "*.db"))):
+        # What the app wrote last may still be in the file beside the database.
+        state = file_state(path) + file_state(path + "-wal")
+        if not state[0] or since and max(state[1], state[3]) < since * 10 ** 9:
+            continue
+        stamp, key = state + [since], os.path.basename(path)
+        entry = cached.get(key)
+        if isinstance(entry, list) and len(entry) == 2 and entry[0] == stamp and isinstance(entry[1], list):
+            rows = entry[1]
+        elif late or time.monotonic() > deadline:
+            late = True
+            continue
+        else:
+            rows = count_conversation(path, since)
+            if rows is None:
+                continue
+        kept[key] = [stamp, rows]
+        for row in rows:
+            if isinstance(row, list) and len(row) == 7:
+                total = days.setdefault((row[0], row[1]), [0, 0, 0, 0, 0])
+                for index in range(5):
+                    total[index] += count(row[2 + index])
+    if kept != cached:
+        write_cache(home, kept)
+    if late:
+        # Part of the history would read as days with too few tokens.
+        raise Refused("still counting this account's conversations; refresh again in a minute")
+    return {"days": [{"date": day, "model": model, "input_tokens": v[0], "output_tokens": v[1],
+                      "cache_read_input_tokens": v[2], "cache_creation_input_tokens": v[3], "requests": v[4]}
+                     for (day, model), v in sorted(days.items())]}
+
+
 def account_home(arguments):
     account = (arguments or {}).get("account") if isinstance(arguments, dict) else None
     home = account.get("home") if isinstance(account, dict) else None
@@ -323,12 +558,21 @@ def account_home(arguments):
 
 def handle_call(params):
     name = params.get("name")
-    home = account_home(params.get("arguments"))
-    if name not in ("account_identity", "account_quota"):
+    arguments = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
+    home = account_home(arguments)
+    if name not in [tool["name"] for tool in TOOLS]:
         return {"isError": True, "content": [{"type": "text", "text": "unknown tool: %s" % name}]}
     if home is None:
         return {"isError": True, "content": [{"type": "text", "text": "account.home must be an absolute path"}]}
-    payload = identity(home) if name == "account_identity" else quota(home)
+    try:
+        if name == "account_identity":
+            payload = identity(home)
+        elif name == "account_quota":
+            payload = quota(home)
+        else:
+            payload = token_stats(home, arguments.get("since"))
+    except Refused as refusal:
+        return {"isError": True, "content": [{"type": "text", "text": str(refusal)}]}
     return {"content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}], "structuredContent": payload}
 
 
@@ -337,7 +581,7 @@ def answer(message):
     params = message.get("params") if isinstance(message.get("params"), dict) else {}
     if method == "initialize":
         return {"protocolVersion": params.get("protocolVersion") or "2024-11-05", "capabilities": {"tools": {}},
-                "serverInfo": {"name": "antigravity-accounts", "version": "0.1.2"}}
+                "serverInfo": {"name": "antigravity-accounts", "version": "0.2.0"}}
     if method == "tools/list":
         return {"tools": TOOLS}
     if method == "tools/call":

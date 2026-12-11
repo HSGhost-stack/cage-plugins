@@ -66,6 +66,9 @@ ROLES_SINCE = (0, 2, 2)
 # searchClient.mcpConfig.fallbackFiles, where other versions of the app keep
 # the same file, is read from 0.2.9; older applications reject the field.
 FALLBACK_FILES_SINCE = (0, 2, 9)
+# cli.resume, the arguments that continue a folder's last conversation, is
+# read from 0.2.12; older applications reject the field.
+CLI_RESUME_SINCE = (0, 2, 12)
 ROLES = {"search": "host", "accounts": "guest"}
 DEB_PACKAGE = re.compile(r"^[a-z0-9][a-z0-9+.-]{1,62}$")
 APT_WORD = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,62}$")
@@ -738,9 +741,16 @@ def accounts(data):
             if not match or len(app["desktopApp"]) > 81 or not match.group(1) and match.group(2) not in local_apps:
                 fail(f"{where}: desktopApp must be one of this plugin's desktopApps, or <plugin>/<id>")
         if "cli" in app:
-            only(f"{where}: cli", app["cli"], {"command"})
+            only(f"{where}: cli", app["cli"], {"command", "resume"})
             if not program_ok(app["cli"].get("command")):
                 fail(f"{where}: cli.command must start with a program name or an absolute path under /usr or /opt")
+            if "resume" in app["cli"]:
+                resume = app["cli"]["resume"]
+                if not isinstance(resume, list) or not 0 < len(resume) <= 8 or not all(plain(part) for part in resume):
+                    fail(f"{where}: cli.resume must be one to eight arguments")
+                floor = tuple(int(part) for part in re.sub(r"^(>=|\^)", "", data["engines"]["cage"]).split("."))
+                if floor < CLI_RESUME_SINCE:
+                    fail(f"{where}: cli.resume needs engines.cage of at least {'.'.join(map(str, CLI_RESUME_SINCE))}")
         login = app.get("login")
         only(f"{where}: login", login, {"kind", "command"})
         if login.get("kind") == "desktop":

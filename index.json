@@ -121,7 +121,7 @@
     },
     {
       "name": "antigravity-accounts",
-      "version": "0.1.2",
+      "version": "0.2.0",
       "description": "Keeps several Antigravity accounts signed in side by side, each in its own window, and reports who is signed in and how much quota each model has left. Needs the Antigravity plugin. Reads Antigravity's own files and asks a running account's app for its status on 127.0.0.1.",
       "permissions": [],
       "author": {
@@ -246,6 +246,9 @@
                 "model"
               ]
             },
+            "extensions": [
+              "token_stats"
+            ],
             "searchClient": {
               "mcpConfig": {
                 "format": "json",
@@ -266,9 +269,9 @@
       },
       "runtime": "python3",
       "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/antigravity-accounts/icon.png",
-      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/antigravity-accounts-0.1.2.tar.gz",
-      "sha256": "0f04bcf92d07f16f8b4349bcd18de3693214d3d56239924f53b3125116ec86a5",
-      "bytes": 29439
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/antigravity-accounts-0.2.0.tar.gz",
+      "sha256": "cdbe9217941b0e3116877b2ebb3ab05e4428a307cd96f4310adc03ff06f88330",
+      "bytes": 32780
     },
     {
       "name": "antigravity-app",
@@ -990,7 +993,7 @@
     },
     {
       "name": "codex-accounts",
-      "version": "0.1.1",
+      "version": "0.2.0",
       "description": "Keeps several Codex accounts signed in side by side, each in its own window and terminal, and reports who is signed in and how much of the five-hour and weekly limits is left. Needs the Codex plugin.",
       "permissions": [],
       "author": {
@@ -1066,7 +1069,7 @@
       ],
       "kind": "guest",
       "engines": {
-        "cage": ">=0.2.2"
+        "cage": ">=0.2.12"
       },
       "contributes": {
         "mcpServers": [
@@ -1086,6 +1089,10 @@
             "cli": {
               "command": [
                 "/usr/lib/chatgpt/resources/codex"
+              ],
+              "resume": [
+                "resume",
+                "--last"
               ]
             },
             "login": {
@@ -1112,6 +1119,10 @@
                 "window"
               ]
             },
+            "extensions": [
+              "handoff",
+              "token_stats"
+            ],
             "searchClient": {
               "mcpConfig": {
                 "format": "toml",
@@ -1127,9 +1138,9 @@
       },
       "runtime": "python3",
       "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/codex-accounts/icon.png",
-      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/codex-accounts-0.1.1.tar.gz",
-      "sha256": "c897a9c038acbdd8cdc8d2ea94f4db1c2aed266abad3003257513073a707f67d",
-      "bytes": 37867
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/codex-accounts-0.2.0.tar.gz",
+      "sha256": "4d432ba2c55f9698f6b9ae4747944ba0a47832afc7c9b450243fbae316bac3d5",
+      "bytes": 43780
     },
     {
       "name": "codex-app",
