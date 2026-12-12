@@ -320,6 +320,21 @@ class ReadTest(Base):
         ])
         self.assertEqual([t["prompt"] for t in self.read()["turns"]], ["from items", "（图片）"])
 
+    def test_retried_error_is_not_shown(self):
+        # Antigravity retries a failed request; the answer after it means it
+        # recovered, as its window shows. An error the turn ends on stays.
+        make_conversation(self.home, CONVERSATION, [
+            user("question"),
+            error('API error (attempt 2): request failed: Post "https://example.googleapis.com": EOF'),
+            answer("the answer"),
+            user("again"),
+            answer(tools=[call("c1", "run_command", {"CommandLine": "ls"})]),
+            error("quota exhausted"),
+        ])
+        first, second = self.read()["turns"]
+        self.assertEqual((first["error"], first["status"], first["text"]), ("", "completed", "the answer"))
+        self.assertEqual((second["error"], second["status"]), ("quota exhausted", "failed"))
+
     def test_answer_before_any_message(self):
         make_conversation(self.home, CONVERSATION, [answer("hello")])
         turns = self.read()["turns"]

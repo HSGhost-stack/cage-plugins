@@ -708,7 +708,12 @@ def parse_conversation(path, running):
         if what == "answer":
             if event[1]:
                 turn["_parts"].append(event[1])
+            if event[1] or event[2]:
+                # Antigravity retries a failed request by itself ("API error
+                # (attempt 2): ..."); an answer after the error means it
+                # recovered, and its window shows no error either.
                 turn["_failed"] = False
+                turn["error"] = ""
             for call_id, name, arguments in event[2]:
                 add_tool(turn, call_id, name, arguments, "")
         elif what == "error" and event[1]:
@@ -979,7 +984,7 @@ def answer(message):
     params = message.get("params") if isinstance(message.get("params"), dict) else {}
     if method == "initialize":
         return {"protocolVersion": params.get("protocolVersion") or "2024-11-05", "capabilities": {"tools": {}},
-                "serverInfo": {"name": "antigravity-app", "version": "0.2.2"}}
+                "serverInfo": {"name": "antigravity-app", "version": "0.2.3"}}
     if method == "tools/list":
         return {"tools": TOOLS}
     if method == "tools/call":
