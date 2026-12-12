@@ -1,62 +1,62 @@
 {
   "zh-CN": {
     "displayName": "系统状态",
-    "description": "以可拖动的半透明浮窗和 Claude 工具实时展示当前环境的 CPU、内存、磁盘与网络状态。"
+    "description": "以可拖动的半透明浮窗和 Agent 工具实时展示当前环境的 CPU、内存、磁盘与网络状态。"
   },
   "zh-TW": {
     "displayName": "系統狀態",
-    "description": "以可拖動的半透明浮窗與 Claude 工具即時顯示目前環境的 CPU、記憶體、磁碟與網路狀態。"
+    "description": "以可拖動的半透明浮窗與 Agent 工具即時顯示目前環境的 CPU、記憶體、磁碟與網路狀態。"
   },
   "ru": {
     "displayName": "Состояние системы",
-    "description": "Показывает в реальном времени загрузку процессора, памяти, диска и сети среды в перетаскиваемом полупрозрачном плавающем окне и как инструмент для Claude."
+    "description": "Показывает в реальном времени загрузку процессора, памяти, диска и сети среды в перетаскиваемом полупрозрачном плавающем окне и как инструмент для Agent."
   },
   "ar": {
     "displayName": "حالة النظام",
-    "description": "يعرض في الوقت الفعلي استخدام المعالج والذاكرة والقرص والشبكة في البيئة ضمن نافذة عائمة شبه شفافة قابلة للسحب وكأداة لـ Claude."
+    "description": "يعرض في الوقت الفعلي استخدام المعالج والذاكرة والقرص والشبكة في البيئة ضمن نافذة عائمة شبه شفافة قابلة للسحب وكأداة لـ Agent."
   },
   "fa": {
     "displayName": "وضعیت سیستم",
-    "description": "مصرف لحظه‌ای پردازنده، حافظه، دیسک و شبکه محیط را در یک پنجره شناور نیمه‌شفاف و قابل جابه‌جایی و همچنین به صورت ابزار به Claude نشان می‌دهد."
+    "description": "مصرف لحظه‌ای پردازنده، حافظه، دیسک و شبکه محیط را در یک پنجره شناور نیمه‌شفاف و قابل جابه‌جایی و همچنین به صورت ابزار به Agent نشان می‌دهد."
   },
   "ko": {
     "displayName": "시스템 상태",
-    "description": "환경의 실시간 CPU, 메모리, 디스크 및 네트워크 상태를 드래그 가능한 반투명 플로팅 창과 Claude 도구로 보여줍니다."
+    "description": "환경의 실시간 CPU, 메모리, 디스크 및 네트워크 상태를 드래그 가능한 반투명 플로팅 창과 Agent 도구로 보여줍니다."
   },
   "es": {
     "displayName": "Estado del sistema",
-    "description": "Muestra en tiempo real el uso de CPU, memoria, disco y red del entorno en una ventana flotante semitransparente arrastrable y como herramienta para Claude."
+    "description": "Muestra en tiempo real el uso de CPU, memoria, disco y red del entorno en una ventana flotante semitransparente arrastrable y como herramienta para Agent."
   },
   "my": {
     "displayName": "စနစ်အခြေအနေ",
-    "description": "ပတ်ဝန်းကျင်၏ CPU၊ မန်မိုရီ၊ ဒစ်ခ်နှင့် ကွန်ရက်အခြေအနေကို ဆွဲရွှေ့နိုင်သော တစ်ဝက်ဖောက်ထွင်းဝင်းဒိုးငယ်နှင့် Claude ကိရိယာအဖြစ် အချိန်နှင့်တစ်ပြေးညီ ပြသသည်။"
+    "description": "ပတ်ဝန်းကျင်၏ CPU၊ မန်မိုရီ၊ ဒစ်ခ်နှင့် ကွန်ရက်အခြေအနေကို ဆွဲရွှေ့နိုင်သော တစ်ဝက်ဖောက်ထွင်းဝင်းဒိုးငယ်နှင့် Agent ကိရိယာအဖြစ် အချိန်နှင့်တစ်ပြေးညီ ပြသသည်။"
   },
   "be": {
     "displayName": "Стан сістэмы",
-    "description": "Паказвае ў рэальным часе загрузку працэсара, памяці, дыска і сеткі асяроддзя ў паўпразрыстым плавальным акне і як інструмент для Claude."
+    "description": "Паказвае ў рэальным часе загрузку працэсара, памяці, дыска і сеткі асяроддзя ў паўпразрыстым плавальным акне і як інструмент для Agent."
   },
   "ps": {
     "displayName": "د سیسټم حالت",
-    "description": "د چاپېریال د CPU، حافظې، ډیسک او شبکې ژوندۍ شمېرې په یوه د کش کولو وړ نیمه روڼه لامبو وهونکې کړکۍ کې او د Claude لپاره د وسیلې په توګه ښيي."
+    "description": "د چاپېریال د CPU، حافظې، ډیسک او شبکې ژوندۍ شمېرې په یوه د کش کولو وړ نیمه روڼه لامبو وهونکې کړکۍ کې او د Agent لپاره د وسیلې په توګه ښيي."
   },
   "prs": {
     "displayName": "وضعیت سیستم",
-    "description": "مصرف لحظه‌ای پردازنده، حافظه، دیسک و شبکه محیط را در یک پنجره شناور نیمه‌شفاف و قابل انتقال و همچنان به شکل ابزار برای Claude نشان می‌دهد."
+    "description": "مصرف لحظه‌ای پردازنده، حافظه، دیسک و شبکه محیط را در یک پنجره شناور نیمه‌شفاف و قابل انتقال و همچنان به شکل ابزار برای Agent نشان می‌دهد."
   },
   "am": {
     "displayName": "የስርዓት ሁኔታ",
-    "description": "የአካባቢውን የቀጥታ CPU፣ ማህደረ ትውስታ፣ ዲስክ እና አውታረ መረብ ሁኔታ በሚጎተት ከፊል-ግልጽ ተንሳፋፊ መስኮት እና ለClaude እንደ መሳሪያ ያሳያል።"
+    "description": "የአካባቢውን የቀጥታ CPU፣ ማህደረ ትውስታ፣ ዲስክ እና አውታረ መረብ ሁኔታ በሚጎተት ከፊል-ግልጽ ተንሳፋፊ መስኮት እና ለAgent እንደ መሳሪያ ያሳያል።"
   },
   "so": {
     "displayName": "Xaaladda Nidaamka",
-    "description": "Waxay si toos ah u muujisaa isticmaalka CPU, xusuusta, diska iyo shabakadda ee deegaanka iyadoo ku jirta daaqad sabbeysa oo nus-muuqata oo la jiidi karo iyo qalab u ah Claude."
+    "description": "Waxay si toos ah u muujisaa isticmaalka CPU, xusuusta, diska iyo shabakadda ee deegaanka iyadoo ku jirta daaqad sabbeysa oo nus-muuqata oo la jiidi karo iyo qalab u ah Agent."
   },
   "ti": {
     "displayName": "ኩነታት ስርዓት",
-    "description": "ናይቲ ከባቢ ቀጥታዊ ኣጠቓቕማ CPU፡ ዝኽሪ፡ ዲስክን መርበብን ኣብ ዝጎተት ፍርቂ-ብሩህ ተንሳፋፊ መስኮትን ንClaude ከም መሳርሕን የርኢ።"
+    "description": "ናይቲ ከባቢ ቀጥታዊ ኣጠቓቕማ CPU፡ ዝኽሪ፡ ዲስክን መርበብን ኣብ ዝጎተት ፍርቂ-ብሩህ ተንሳፋፊ መስኮትን ንAgent ከም መሳርሕን የርኢ።"
   },
   "fr": {
     "displayName": "État du système",
-    "description": "Affiche en temps réel la charge CPU, la mémoire, le disque et le réseau de l'environnement dans une fenêtre flottante translucide déplaçable et comme outil pour Claude."
+    "description": "Affiche en temps réel la charge CPU, la mémoire, le disque et le réseau de l'environnement dans une fenêtre flottante translucide déplaçable et comme outil pour Agent."
   }
 }

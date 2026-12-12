@@ -758,8 +758,8 @@
     },
     {
       "name": "capability-mesh",
-      "version": "0.2.5",
-      "description": "Lets Claude call other models for chat, coding, images, image understanding, speech, music, video and 3D models. Routing groups mix vendors and accounts with failover, spend limits and per-account network exits; results are saved as files in the project.",
+      "version": "0.2.6",
+      "description": "Lets agents call other models for chat, coding, images, image understanding, speech, music, video and 3D models. Routing groups mix vendors and accounts with failover, spend limits and per-account network exits; results are saved as files in the project.",
       "permissions": [],
       "author": {
         "name": "HSGhost-stack",
@@ -768,63 +768,63 @@
       "i18n": {
         "zh-CN": {
           "displayName": "能力网格",
-          "description": "让 Claude 调用其他模型完成对话、编程、图像生成与编辑、看图、语音、音乐、视频和 3D 模型。路由组可混用多家厂商和多个账号，支持故障切换、花费上限和按账号选择出口节点；结果以文件保存在项目中。"
+          "description": "让 Agent 调用其他模型完成对话、编程、图像生成与编辑、看图、语音、音乐、视频和 3D 模型。路由组可混用多家厂商和多个账号，支持故障切换、花费上限和按账号选择出口节点；结果以文件保存在项目中。"
         },
         "zh-TW": {
           "displayName": "能力網格",
-          "description": "讓 Claude 呼叫其他模型完成對話、程式設計、影像生成與編輯、看圖、語音、音樂、影片和 3D 模型。路由組可混用多家廠商和多個帳號，支援故障切換、花費上限和按帳號選擇出口節點；結果以檔案保存在專案中。"
+          "description": "讓 Agent 呼叫其他模型完成對話、程式設計、影像生成與編輯、看圖、語音、音樂、影片和 3D 模型。路由組可混用多家廠商和多個帳號，支援故障切換、花費上限和按帳號選擇出口節點；結果以檔案保存在專案中。"
         },
         "ru": {
           "displayName": "Capability Mesh",
-          "description": "Позволяет Claude вызывать другие модели для чата, программирования, создания и правки изображений, анализа изображений, речи, музыки, видео и 3D-моделей. Группы маршрутов объединяют поставщиков и учётные записи, с переключением при сбоях, лимитами расходов и выбором сетевого выхода; результаты сохраняются файлами в проекте."
+          "description": "Позволяет Agent вызывать другие модели для чата, программирования, создания и правки изображений, анализа изображений, речи, музыки, видео и 3D-моделей. Группы маршрутов объединяют поставщиков и учётные записи, с переключением при сбоях, лимитами расходов и выбором сетевого выхода; результаты сохраняются файлами в проекте."
         },
         "ar": {
           "displayName": "Capability Mesh",
-          "description": "يتيح لـ Claude استدعاء نماذج أخرى للمحادثة والبرمجة وإنشاء الصور وتحريرها وفهمها والكلام والموسيقى والفيديو والنماذج ثلاثية الأبعاد. تجمع مجموعات التوجيه بين المزودين والحسابات مع التبديل عند الأعطال وحدود الإنفاق، وتُحفظ النتائج ملفاتٍ في المشروع."
+          "description": "يتيح لـ Agent استدعاء نماذج أخرى للمحادثة والبرمجة وإنشاء الصور وتحريرها وفهمها والكلام والموسيقى والفيديو والنماذج ثلاثية الأبعاد. تجمع مجموعات التوجيه بين المزودين والحسابات مع التبديل عند الأعطال وحدود الإنفاق، وتُحفظ النتائج ملفاتٍ في المشروع."
         },
         "fa": {
           "displayName": "Capability Mesh",
-          "description": "به Claude امکان می‌دهد مدل‌های دیگر را برای گفت‌وگو، برنامه‌نویسی، ساخت و ویرایش تصویر، درک تصویر، گفتار، موسیقی، ویدیو و مدل سه‌بعدی فرا بخواند. گروه‌های مسیریابی چند ارائه‌دهنده و حساب را با جایگزینی هنگام خطا و سقف هزینه ترکیب می‌کنند و نتایج به صورت فایل در پروژه ذخیره می‌شوند."
+          "description": "به Agent امکان می‌دهد مدل‌های دیگر را برای گفت‌وگو، برنامه‌نویسی، ساخت و ویرایش تصویر، درک تصویر، گفتار، موسیقی، ویدیو و مدل سه‌بعدی فرا بخواند. گروه‌های مسیریابی چند ارائه‌دهنده و حساب را با جایگزینی هنگام خطا و سقف هزینه ترکیب می‌کنند و نتایج به صورت فایل در پروژه ذخیره می‌شوند."
         },
         "ko": {
           "displayName": "Capability Mesh",
-          "description": "Claude가 대화, 코딩, 이미지 생성·편집, 이미지 이해, 음성, 음악, 동영상, 3D 모델을 위해 다른 모델을 호출하게 합니다. 라우팅 그룹은 여러 업체와 계정을 섞어 장애 시 전환, 지출 한도, 계정별 출구 노드를 지원하며 결과는 프로젝트에 파일로 저장됩니다."
+          "description": "Agent가 대화, 코딩, 이미지 생성·편집, 이미지 이해, 음성, 음악, 동영상, 3D 모델을 위해 다른 모델을 호출하게 합니다. 라우팅 그룹은 여러 업체와 계정을 섞어 장애 시 전환, 지출 한도, 계정별 출구 노드를 지원하며 결과는 프로젝트에 파일로 저장됩니다."
         },
         "es": {
           "displayName": "Capability Mesh",
-          "description": "Permite que Claude llame a otros modelos para chat, programación, generación y edición de imágenes, comprensión de imágenes, voz, música, vídeo y modelos 3D. Los grupos de enrutamiento combinan proveedores y cuentas con conmutación por error, límites de gasto y salida de red por cuenta; los resultados se guardan como archivos en el proyecto."
+          "description": "Permite que Agent llame a otros modelos para chat, programación, generación y edición de imágenes, comprensión de imágenes, voz, música, vídeo y modelos 3D. Los grupos de enrutamiento combinan proveedores y cuentas con conmutación por error, límites de gasto y salida de red por cuenta; los resultados se guardan como archivos en el proyecto."
         },
         "my": {
           "displayName": "Capability Mesh",
-          "description": "Claude ကို စကားပြော၊ ကုဒ်ရေး၊ ပုံဖန်တီး/ပြင်ဆင်၊ ပုံနားလည်၊ အသံ၊ ဂီတ၊ ဗီဒီယိုနှင့် 3D မော်ဒယ်များအတွက် အခြားမော်ဒယ်များကို ခေါ်သုံးနိုင်စေသည်။ ရလဒ်များကို ပရောဂျက်ထဲတွင် ဖိုင်အဖြစ် သိမ်းဆည်းသည်။"
+          "description": "Agent ကို စကားပြော၊ ကုဒ်ရေး၊ ပုံဖန်တီး/ပြင်ဆင်၊ ပုံနားလည်၊ အသံ၊ ဂီတ၊ ဗီဒီယိုနှင့် 3D မော်ဒယ်များအတွက် အခြားမော်ဒယ်များကို ခေါ်သုံးနိုင်စေသည်။ ရလဒ်များကို ပရောဂျက်ထဲတွင် ဖိုင်အဖြစ် သိမ်းဆည်းသည်။"
         },
         "be": {
           "displayName": "Capability Mesh",
-          "description": "Дазваляе Claude выклікаць іншыя мадэлі для чата, праграмавання, стварэння і праўкі выяў, аналізу выяў, маўлення, музыкі, відэа і 3D-мадэляў. Групы маршрутаў аб'ядноўваюць пастаўшчыкоў і ўліковыя запісы з пераключэннем пры збоях і лімітамі выдаткаў; вынікі захоўваюцца файламі ў праекце."
+          "description": "Дазваляе Agent выклікаць іншыя мадэлі для чата, праграмавання, стварэння і праўкі выяў, аналізу выяў, маўлення, музыкі, відэа і 3D-мадэляў. Групы маршрутаў аб'ядноўваюць пастаўшчыкоў і ўліковыя запісы з пераключэннем пры збоях і лімітамі выдаткаў; вынікі захоўваюцца файламі ў праекце."
         },
         "ps": {
           "displayName": "Capability Mesh",
-          "description": "Claude ته اجازه ورکوي چې د خبرو، کوډ لیکلو، انځور جوړولو او سمولو، انځور پوهېدو، غږ، موسیقۍ، ویډیو او درې اړخیزو ماډلونو لپاره نور ماډلونه وکاروي. پایلې په پروژه کې د فایلونو په توګه ساتل کېږي."
+          "description": "Agent ته اجازه ورکوي چې د خبرو، کوډ لیکلو، انځور جوړولو او سمولو، انځور پوهېدو، غږ، موسیقۍ، ویډیو او درې اړخیزو ماډلونو لپاره نور ماډلونه وکاروي. پایلې په پروژه کې د فایلونو په توګه ساتل کېږي."
         },
         "prs": {
           "displayName": "Capability Mesh",
-          "description": "به Claude اجازه می‌دهد مدل‌های دیگر را برای گفتگو، برنامه‌نویسی، ساخت و ویرایش تصویر، درک تصویر، گفتار، موسیقی، ویدیو و مدل سه‌بعدی فرا بخواند. نتایج به شکل فایل در پروژه ذخیره می‌شوند."
+          "description": "به Agent اجازه می‌دهد مدل‌های دیگر را برای گفتگو، برنامه‌نویسی، ساخت و ویرایش تصویر، درک تصویر، گفتار، موسیقی، ویدیو و مدل سه‌بعدی فرا بخواند. نتایج به شکل فایل در پروژه ذخیره می‌شوند."
         },
         "am": {
           "displayName": "Capability Mesh",
-          "description": "Claude ለውይይት፣ ለኮድ፣ ምስል ለመፍጠርና ለማስተካከል፣ ምስል ለመረዳት፣ ለንግግር፣ ለሙዚቃ፣ ለቪዲዮና ለ3D ሞዴሎች ሌሎች ሞዴሎችን እንዲጠራ ያስችላል። ውጤቶቹ በፕሮጀክቱ ውስጥ እንደ ፋይል ይቀመጣሉ።"
+          "description": "Agent ለውይይት፣ ለኮድ፣ ምስል ለመፍጠርና ለማስተካከል፣ ምስል ለመረዳት፣ ለንግግር፣ ለሙዚቃ፣ ለቪዲዮና ለ3D ሞዴሎች ሌሎች ሞዴሎችን እንዲጠራ ያስችላል። ውጤቶቹ በፕሮጀክቱ ውስጥ እንደ ፋይል ይቀመጣሉ።"
         },
         "so": {
           "displayName": "Capability Mesh",
-          "description": "Waxay u oggolaanaysaa Claude inuu u yeedho moodallo kale oo loogu talagalay sheekeysi, koodh, samaynta iyo tafatirka sawirada, fahamka sawirada, hadal, muusig, muuqaal iyo moodallo 3D ah. Natiijooyinka waxaa loo kaydiyaa faylal ahaan mashruuca gudihiisa."
+          "description": "Waxay u oggolaanaysaa Agent inuu u yeedho moodallo kale oo loogu talagalay sheekeysi, koodh, samaynta iyo tafatirka sawirada, fahamka sawirada, hadal, muusig, muuqaal iyo moodallo 3D ah. Natiijooyinka waxaa loo kaydiyaa faylal ahaan mashruuca gudihiisa."
         },
         "ti": {
           "displayName": "Capability Mesh",
-          "description": "Claude ንዝርርብ፣ ኮድ፣ ምስሊ ምፍጣርን ምእራምን፣ ምስሊ ምርዳእ፣ ድምጺ፣ ሙዚቃ፣ ቪድዮን 3D ሞዴላትን ካልኦት ሞዴላት ክጽውዕ የኽእሎ። ውጽኢታት ኣብ ፕሮጀክት ከም ፋይል ይዕቀቡ።"
+          "description": "Agent ንዝርርብ፣ ኮድ፣ ምስሊ ምፍጣርን ምእራምን፣ ምስሊ ምርዳእ፣ ድምጺ፣ ሙዚቃ፣ ቪድዮን 3D ሞዴላትን ካልኦት ሞዴላት ክጽውዕ የኽእሎ። ውጽኢታት ኣብ ፕሮጀክት ከም ፋይል ይዕቀቡ።"
         },
         "fr": {
           "displayName": "Capability Mesh",
-          "description": "Permet à Claude d'appeler d'autres modèles pour le chat, le code, la génération et la retouche d'images, la compréhension d'images, la voix, la musique, la vidéo et les modèles 3D. Les groupes de routage combinent fournisseurs et comptes avec bascule en cas d'échec, plafonds de dépense et sortie réseau par compte ; les résultats sont enregistrés comme fichiers dans le projet."
+          "description": "Permet à Agent d'appeler d'autres modèles pour le chat, le code, la génération et la retouche d'images, la compréhension d'images, la voix, la musique, la vidéo et les modèles 3D. Les groupes de routage combinent fournisseurs et comptes avec bascule en cas d'échec, plafonds de dépense et sortie réseau par compte ; les résultats sont enregistrés comme fichiers dans le projet."
         }
       },
       "displayName": "Capability Mesh",
@@ -930,9 +930,9 @@
       },
       "runtime": "python3",
       "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/capability-mesh/icon.svg",
-      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/capability-mesh-0.2.5.tar.gz",
-      "sha256": "ae98d95e7104cb77cf062bf85efa573d273262748e2b2a088c42737d3bb04dd0",
-      "bytes": 212074
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/capability-mesh-0.2.6.tar.gz",
+      "sha256": "8c2d54810cd88110be16eeccbf410723ba232dcf2a7a23e3bfe78e2cb54bfe64",
+      "bytes": 212084
     },
     {
       "name": "chrome-devtools",
@@ -2665,6 +2665,122 @@
       "bytes": 8697
     },
     {
+      "name": "pi-cli",
+      "version": "0.1.0",
+      "description": "Run Pi in a project terminal on your computer or phone. The first launch installs the pinned npm version. Start fresh or continue the most recent session in this folder.",
+      "permissions": [],
+      "author": {
+        "name": "HSGhost-stack",
+        "official": true
+      },
+      "i18n": {
+        "zh-CN": {
+          "displayName": "Pi CLI",
+          "description": "在电脑或手机的项目终端里使用 Pi。首次启动会从 npm 安装指定版本。可以新建会话，也可以继续当前目录的上次对话。"
+        },
+        "zh-TW": {
+          "displayName": "Pi CLI",
+          "description": "在電腦或手機的專案終端機裡使用 Pi。首次啟動會從 npm 安裝指定版本。可建立新對話，也可繼續目前目錄的上次對話。"
+        },
+        "ru": {
+          "displayName": "Pi CLI",
+          "description": "Запускайте Pi в терминале проекта на компьютере или телефоне. При первом запуске нужная версия устанавливается из npm. Можно начать новый сеанс или продолжить последний в этой папке."
+        },
+        "ar": {
+          "displayName": "Pi CLI",
+          "description": "شغّل Pi في طرفية المشروع على الحاسوب أو الهاتف. عند أول تشغيل يُثبَّت الإصدار المحدد من npm. ابدأ جلسة جديدة أو تابع آخر جلسة في المجلد الحالي."
+        },
+        "fa": {
+          "displayName": "Pi CLI",
+          "description": "در پایانهٔ پروژه روی رایانه یا تلفن از Pi استفاده کنید. هنگام اولین اجرا نسخهٔ مشخص‌شده از npm نصب می‌شود. جلسهٔ تازه‌ای آغاز کنید یا آخرین جلسهٔ این پوشه را ادامه دهید."
+        },
+        "ko": {
+          "displayName": "Pi CLI",
+          "description": "컴퓨터나 휴대전화의 프로젝트 터미널에서 Pi를 사용합니다. 처음 실행하면 npm에서 지정된 버전을 설치합니다. 새 세션을 시작하거나 현재 폴더의 마지막 세션을 이어갈 수 있습니다."
+        },
+        "es": {
+          "displayName": "Pi CLI",
+          "description": "Usa Pi en la terminal del proyecto desde el ordenador o el teléfono. Al abrirlo por primera vez se instala la versión indicada desde npm. Inicia una sesión o continúa la última de esta carpeta."
+        },
+        "my": {
+          "displayName": "Pi CLI",
+          "description": "ကွန်ပျူတာ သို့မဟုတ် ဖုန်းရှိ ပရောဂျက် terminal တွင် Pi ကို သုံးပါ။ ပထမဆုံး ဖွင့်ချိန်တွင် သတ်မှတ်ထားသည့် ဗားရှင်းကို npm မှ ထည့်သွင်းပါမည်။ စကားဝိုင်းအသစ် စတင်နိုင်သလို လက်ရှိဖိုင်တွဲရှိ နောက်ဆုံးစကားဝိုင်းကိုလည်း ဆက်နိုင်သည်။"
+        },
+        "be": {
+          "displayName": "Pi CLI",
+          "description": "Запускайце Pi ў тэрмінале праекта на камп’ютары ці тэлефоне. Пры першым запуску вызначаная версія ўсталёўваецца з npm. Пачніце новы сеанс або працягніце апошні ў гэтай папцы."
+        },
+        "ps": {
+          "displayName": "Pi CLI",
+          "description": "په کمپیوټر یا تلیفون کې د پروژې په ټرمینل کې Pi وکاروئ. په لومړي ځل ټاکلې نسخه له npm څخه نصبېږي. نوې ناسته پیل کړئ یا په دې پوښۍ کې وروستۍ ناسته روانه وساتئ."
+        },
+        "prs": {
+          "displayName": "Pi CLI",
+          "description": "از Pi در ترمینل پروژه در کمپیوتر یا تیلفون استفاده کنید. در نخستین اجرا نسخهٔ تعیین‌شده از npm نصب می‌شود. جلسهٔ نو آغاز کنید یا آخرین جلسهٔ این پوشه را ادامه دهید."
+        },
+        "am": {
+          "displayName": "Pi CLI",
+          "description": "በኮምፒውተር ወይም በስልክ ላይ በፕሮጀክቱ ተርሚናል ውስጥ Pi ይጠቀሙ። ለመጀመሪያ ጊዜ ሲከፈት የተወሰነው ስሪት ከnpm ይጫናል። አዲስ ውይይት ይጀምሩ ወይም በዚህ አቃፊ ያለውን የመጨረሻ ውይይት ይቀጥሉ።"
+        },
+        "so": {
+          "displayName": "Pi CLI",
+          "description": "Pi ku isticmaal terminalka mashruuca ee kombiyuutarka ama telefoonka. Marka ugu horreysa nooca la cayimay ayaa laga soo rakibayaa npm. Bilow kulan cusub ama sii wad kii ugu dambeeyay ee galkan."
+        },
+        "ti": {
+          "displayName": "Pi CLI",
+          "description": "ኣብ ኮምፒዩተር ወይ ስልኪ ኣብ ተርሚናል ፕሮጀክት Pi ተጠቐም። ንመጀመርታ ግዜ ክኽፈት ከሎ እቲ ዝተወሰነ ስሪት ካብ npm ይትከል። ሓድሽ ዝርርብ ጀምር ወይ ነቲ ኣብዚ ማህደር ዘሎ ናይ መወዳእታ ዝርርብ ቀጽል።"
+        },
+        "fr": {
+          "displayName": "Pi CLI",
+          "description": "Utilisez Pi dans le terminal du projet sur ordinateur ou téléphone. Au premier lancement, la version indiquée est installée depuis npm. Démarrez une session ou reprenez la dernière de ce dossier."
+        }
+      },
+      "displayName": "Pi CLI",
+      "categories": [
+        "developer"
+      ],
+      "kind": "guest",
+      "engines": {
+        "cage": ">=0.2.14"
+      },
+      "contributes": {
+        "cliApps": [
+          {
+            "app": "pi",
+            "title": "Pi",
+            "npm": "@earendil-works/pi-coding-agent@1.10.0",
+            "command": [
+              "pi"
+            ],
+            "resume": [
+              "--continue"
+            ],
+            "searchClient": {
+              "mcpConfig": {
+                "format": "json",
+                "file": "~/.pi/agent/mcp.json",
+                "key": [
+                  "mcpServers"
+                ]
+              },
+              "route": {
+                "instructions": "~/.pi/agent/AGENTS.md"
+              }
+            }
+          }
+        ]
+      },
+      "runtime": "node",
+      "source": {
+        "project": "Pi",
+        "version": "1.10.0",
+        "url": "https://pi.dev/"
+      },
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/pi-cli-0.1.0.tar.gz",
+      "sha256": "0fa2516a206d3267b46b4396c1e3f70bd14f0ba7f1a1535dfdf738a702b2ff7f",
+      "bytes": 2935
+    },
+    {
       "name": "powerpoint-slides",
       "version": "0.2.1",
       "description": "Creates, reads and edits PowerPoint presentations (.pptx): slides, text, tables, charts, images and templates. Microsoft PowerPoint is not needed.",
@@ -2872,8 +2988,8 @@
     },
     {
       "name": "system-status",
-      "version": "0.2.1",
-      "description": "Shows real-time CPU, memory, disk and network telemetry of the environment in a draggable translucent floating overlay and as a tool for Claude.",
+      "version": "0.2.2",
+      "description": "Shows real-time CPU, memory, disk and network telemetry of the environment in a draggable translucent floating overlay and as a tool for agents.",
       "permissions": [],
       "author": {
         "name": "Lee-xeo",
@@ -2882,63 +2998,63 @@
       "i18n": {
         "zh-CN": {
           "displayName": "系统状态",
-          "description": "以可拖动的半透明浮窗和 Claude 工具实时展示当前环境的 CPU、内存、磁盘与网络状态。"
+          "description": "以可拖动的半透明浮窗和 Agent 工具实时展示当前环境的 CPU、内存、磁盘与网络状态。"
         },
         "zh-TW": {
           "displayName": "系統狀態",
-          "description": "以可拖動的半透明浮窗與 Claude 工具即時顯示目前環境的 CPU、記憶體、磁碟與網路狀態。"
+          "description": "以可拖動的半透明浮窗與 Agent 工具即時顯示目前環境的 CPU、記憶體、磁碟與網路狀態。"
         },
         "ru": {
           "displayName": "Состояние системы",
-          "description": "Показывает в реальном времени загрузку процессора, памяти, диска и сети среды в перетаскиваемом полупрозрачном плавающем окне и как инструмент для Claude."
+          "description": "Показывает в реальном времени загрузку процессора, памяти, диска и сети среды в перетаскиваемом полупрозрачном плавающем окне и как инструмент для Agent."
         },
         "ar": {
           "displayName": "حالة النظام",
-          "description": "يعرض في الوقت الفعلي استخدام المعالج والذاكرة والقرص والشبكة في البيئة ضمن نافذة عائمة شبه شفافة قابلة للسحب وكأداة لـ Claude."
+          "description": "يعرض في الوقت الفعلي استخدام المعالج والذاكرة والقرص والشبكة في البيئة ضمن نافذة عائمة شبه شفافة قابلة للسحب وكأداة لـ Agent."
         },
         "fa": {
           "displayName": "وضعیت سیستم",
-          "description": "مصرف لحظه‌ای پردازنده، حافظه، دیسک و شبکه محیط را در یک پنجره شناور نیمه‌شفاف و قابل جابه‌جایی و همچنین به صورت ابزار به Claude نشان می‌دهد."
+          "description": "مصرف لحظه‌ای پردازنده، حافظه، دیسک و شبکه محیط را در یک پنجره شناور نیمه‌شفاف و قابل جابه‌جایی و همچنین به صورت ابزار به Agent نشان می‌دهد."
         },
         "ko": {
           "displayName": "시스템 상태",
-          "description": "환경의 실시간 CPU, 메모리, 디스크 및 네트워크 상태를 드래그 가능한 반투명 플로팅 창과 Claude 도구로 보여줍니다."
+          "description": "환경의 실시간 CPU, 메모리, 디스크 및 네트워크 상태를 드래그 가능한 반투명 플로팅 창과 Agent 도구로 보여줍니다."
         },
         "es": {
           "displayName": "Estado del sistema",
-          "description": "Muestra en tiempo real el uso de CPU, memoria, disco y red del entorno en una ventana flotante semitransparente arrastrable y como herramienta para Claude."
+          "description": "Muestra en tiempo real el uso de CPU, memoria, disco y red del entorno en una ventana flotante semitransparente arrastrable y como herramienta para Agent."
         },
         "my": {
           "displayName": "စနစ်အခြေအနေ",
-          "description": "ပတ်ဝန်းကျင်၏ CPU၊ မန်မိုရီ၊ ဒစ်ခ်နှင့် ကွန်ရက်အခြေအနေကို ဆွဲရွှေ့နိုင်သော တစ်ဝက်ဖောက်ထွင်းဝင်းဒိုးငယ်နှင့် Claude ကိရိယာအဖြစ် အချိန်နှင့်တစ်ပြေးညီ ပြသသည်။"
+          "description": "ပတ်ဝန်းကျင်၏ CPU၊ မန်မိုရီ၊ ဒစ်ခ်နှင့် ကွန်ရက်အခြေအနေကို ဆွဲရွှေ့နိုင်သော တစ်ဝက်ဖောက်ထွင်းဝင်းဒိုးငယ်နှင့် Agent ကိရိယာအဖြစ် အချိန်နှင့်တစ်ပြေးညီ ပြသသည်။"
         },
         "be": {
           "displayName": "Стан сістэмы",
-          "description": "Паказвае ў рэальным часе загрузку працэсара, памяці, дыска і сеткі асяроддзя ў паўпразрыстым плавальным акне і як інструмент для Claude."
+          "description": "Паказвае ў рэальным часе загрузку працэсара, памяці, дыска і сеткі асяроддзя ў паўпразрыстым плавальным акне і як інструмент для Agent."
         },
         "ps": {
           "displayName": "د سیسټم حالت",
-          "description": "د چاپېریال د CPU، حافظې، ډیسک او شبکې ژوندۍ شمېرې په یوه د کش کولو وړ نیمه روڼه لامبو وهونکې کړکۍ کې او د Claude لپاره د وسیلې په توګه ښيي."
+          "description": "د چاپېریال د CPU، حافظې، ډیسک او شبکې ژوندۍ شمېرې په یوه د کش کولو وړ نیمه روڼه لامبو وهونکې کړکۍ کې او د Agent لپاره د وسیلې په توګه ښيي."
         },
         "prs": {
           "displayName": "وضعیت سیستم",
-          "description": "مصرف لحظه‌ای پردازنده، حافظه، دیسک و شبکه محیط را در یک پنجره شناور نیمه‌شفاف و قابل انتقال و همچنان به شکل ابزار برای Claude نشان می‌دهد."
+          "description": "مصرف لحظه‌ای پردازنده، حافظه، دیسک و شبکه محیط را در یک پنجره شناور نیمه‌شفاف و قابل انتقال و همچنان به شکل ابزار برای Agent نشان می‌دهد."
         },
         "am": {
           "displayName": "የስርዓት ሁኔታ",
-          "description": "የአካባቢውን የቀጥታ CPU፣ ማህደረ ትውስታ፣ ዲስክ እና አውታረ መረብ ሁኔታ በሚጎተት ከፊል-ግልጽ ተንሳፋፊ መስኮት እና ለClaude እንደ መሳሪያ ያሳያል።"
+          "description": "የአካባቢውን የቀጥታ CPU፣ ማህደረ ትውስታ፣ ዲስክ እና አውታረ መረብ ሁኔታ በሚጎተት ከፊል-ግልጽ ተንሳፋፊ መስኮት እና ለAgent እንደ መሳሪያ ያሳያል።"
         },
         "so": {
           "displayName": "Xaaladda Nidaamka",
-          "description": "Waxay si toos ah u muujisaa isticmaalka CPU, xusuusta, diska iyo shabakadda ee deegaanka iyadoo ku jirta daaqad sabbeysa oo nus-muuqata oo la jiidi karo iyo qalab u ah Claude."
+          "description": "Waxay si toos ah u muujisaa isticmaalka CPU, xusuusta, diska iyo shabakadda ee deegaanka iyadoo ku jirta daaqad sabbeysa oo nus-muuqata oo la jiidi karo iyo qalab u ah Agent."
         },
         "ti": {
           "displayName": "ኩነታት ስርዓት",
-          "description": "ናይቲ ከባቢ ቀጥታዊ ኣጠቓቕማ CPU፡ ዝኽሪ፡ ዲስክን መርበብን ኣብ ዝጎተት ፍርቂ-ብሩህ ተንሳፋፊ መስኮትን ንClaude ከም መሳርሕን የርኢ።"
+          "description": "ናይቲ ከባቢ ቀጥታዊ ኣጠቓቕማ CPU፡ ዝኽሪ፡ ዲስክን መርበብን ኣብ ዝጎተት ፍርቂ-ብሩህ ተንሳፋፊ መስኮትን ንAgent ከም መሳርሕን የርኢ።"
         },
         "fr": {
           "displayName": "État du système",
-          "description": "Affiche en temps réel la charge CPU, la mémoire, le disque et le réseau de l'environnement dans une fenêtre flottante translucide déplaçable et comme outil pour Claude."
+          "description": "Affiche en temps réel la charge CPU, la mémoire, le disque et le réseau de l'environnement dans une fenêtre flottante translucide déplaçable et comme outil pour Agent."
         }
       },
       "displayName": "System Status",
@@ -2975,9 +3091,9 @@
       },
       "runtime": "python3",
       "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/system-status/icon.svg",
-      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/system-status-0.2.1.tar.gz",
-      "sha256": "51f3545bdf0101ffe4ae9d3575dbb2ea80d602e5e8ab2fadc5cd035f8fba06ce",
-      "bytes": 12916
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/system-status-0.2.2.tar.gz",
+      "sha256": "17b795dbc9a15924562e7fe321ea03905cd912b961a5f72b1994c2a37569e524",
+      "bytes": 12919
     },
     {
       "name": "text-to-speech",

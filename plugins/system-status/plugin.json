@@ -1,8 +1,8 @@
 {
   "name": "system-status",
   "displayName": "System Status",
-  "version": "0.2.1",
-  "description": "Shows real-time CPU, memory, disk and network telemetry of the environment in a draggable translucent floating overlay and as a tool for Claude.",
+  "version": "0.2.2",
+  "description": "Shows real-time CPU, memory, disk and network telemetry of the environment in a draggable translucent floating overlay and as a tool for agents.",
   "icon": "icon.svg",
   "engines": { "cage": ">=0.2.1" },
   "kind": "guest",

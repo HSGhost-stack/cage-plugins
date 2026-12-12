@@ -1,0 +1,25 @@
+{
+  "name": "pi-cli",
+  "displayName": "Pi CLI",
+  "version": "0.1.0",
+  "description": "Run Pi in a project terminal on your computer or phone. The first launch installs the pinned npm version. Start fresh or continue the most recent session in this folder.",
+  "engines": { "cage": ">=0.2.14" },
+  "kind": "guest",
+  "permissions": [],
+  "categories": ["developer"],
+  "contributes": {
+    "cliApps": [
+      {
+        "app": "pi",
+        "title": "Pi",
+        "npm": "@earendil-works/pi-coding-agent@1.10.0",
+        "command": ["pi"],
+        "resume": ["--continue"],
+        "searchClient": {
+          "mcpConfig": { "format": "json", "file": "~/.pi/agent/mcp.json", "key": ["mcpServers"] },
+          "route": { "instructions": "~/.pi/agent/AGENTS.md" }
+        }
+      }
+    ]
+  }
+}

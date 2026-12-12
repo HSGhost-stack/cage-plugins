@@ -1,0 +1,62 @@
+{
+  "zh-CN": {
+    "displayName": "Pi CLI",
+    "description": "在电脑或手机的项目终端里使用 Pi。首次启动会从 npm 安装指定版本。可以新建会话，也可以继续当前目录的上次对话。"
+  },
+  "zh-TW": {
+    "displayName": "Pi CLI",
+    "description": "在電腦或手機的專案終端機裡使用 Pi。首次啟動會從 npm 安裝指定版本。可建立新對話，也可繼續目前目錄的上次對話。"
+  },
+  "ru": {
+    "displayName": "Pi CLI",
+    "description": "Запускайте Pi в терминале проекта на компьютере или телефоне. При первом запуске нужная версия устанавливается из npm. Можно начать новый сеанс или продолжить последний в этой папке."
+  },
+  "ar": {
+    "displayName": "Pi CLI",
+    "description": "شغّل Pi في طرفية المشروع على الحاسوب أو الهاتف. عند أول تشغيل يُثبَّت الإصدار المحدد من npm. ابدأ جلسة جديدة أو تابع آخر جلسة في المجلد الحالي."
+  },
+  "fa": {
+    "displayName": "Pi CLI",
+    "description": "در پایانهٔ پروژه روی رایانه یا تلفن از Pi استفاده کنید. هنگام اولین اجرا نسخهٔ مشخص‌شده از npm نصب می‌شود. جلسهٔ تازه‌ای آغاز کنید یا آخرین جلسهٔ این پوشه را ادامه دهید."
+  },
+  "ko": {
+    "displayName": "Pi CLI",
+    "description": "컴퓨터나 휴대전화의 프로젝트 터미널에서 Pi를 사용합니다. 처음 실행하면 npm에서 지정된 버전을 설치합니다. 새 세션을 시작하거나 현재 폴더의 마지막 세션을 이어갈 수 있습니다."
+  },
+  "es": {
+    "displayName": "Pi CLI",
+    "description": "Usa Pi en la terminal del proyecto desde el ordenador o el teléfono. Al abrirlo por primera vez se instala la versión indicada desde npm. Inicia una sesión o continúa la última de esta carpeta."
+  },
+  "my": {
+    "displayName": "Pi CLI",
+    "description": "ကွန်ပျူတာ သို့မဟုတ် ဖုန်းရှိ ပရောဂျက် terminal တွင် Pi ကို သုံးပါ။ ပထမဆုံး ဖွင့်ချိန်တွင် သတ်မှတ်ထားသည့် ဗားရှင်းကို npm မှ ထည့်သွင်းပါမည်။ စကားဝိုင်းအသစ် စတင်နိုင်သလို လက်ရှိဖိုင်တွဲရှိ နောက်ဆုံးစကားဝိုင်းကိုလည်း ဆက်နိုင်သည်။"
+  },
+  "be": {
+    "displayName": "Pi CLI",
+    "description": "Запускайце Pi ў тэрмінале праекта на камп’ютары ці тэлефоне. Пры першым запуску вызначаная версія ўсталёўваецца з npm. Пачніце новы сеанс або працягніце апошні ў гэтай папцы."
+  },
+  "ps": {
+    "displayName": "Pi CLI",
+    "description": "په کمپیوټر یا تلیفون کې د پروژې په ټرمینل کې Pi وکاروئ. په لومړي ځل ټاکلې نسخه له npm څخه نصبېږي. نوې ناسته پیل کړئ یا په دې پوښۍ کې وروستۍ ناسته روانه وساتئ."
+  },
+  "prs": {
+    "displayName": "Pi CLI",
+    "description": "از Pi در ترمینل پروژه در کمپیوتر یا تیلفون استفاده کنید. در نخستین اجرا نسخهٔ تعیین‌شده از npm نصب می‌شود. جلسهٔ نو آغاز کنید یا آخرین جلسهٔ این پوشه را ادامه دهید."
+  },
+  "am": {
+    "displayName": "Pi CLI",
+    "description": "በኮምፒውተር ወይም በስልክ ላይ በፕሮጀክቱ ተርሚናል ውስጥ Pi ይጠቀሙ። ለመጀመሪያ ጊዜ ሲከፈት የተወሰነው ስሪት ከnpm ይጫናል። አዲስ ውይይት ይጀምሩ ወይም በዚህ አቃፊ ያለውን የመጨረሻ ውይይት ይቀጥሉ።"
+  },
+  "so": {
+    "displayName": "Pi CLI",
+    "description": "Pi ku isticmaal terminalka mashruuca ee kombiyuutarka ama telefoonka. Marka ugu horreysa nooca la cayimay ayaa laga soo rakibayaa npm. Bilow kulan cusub ama sii wad kii ugu dambeeyay ee galkan."
+  },
+  "ti": {
+    "displayName": "Pi CLI",
+    "description": "ኣብ ኮምፒዩተር ወይ ስልኪ ኣብ ተርሚናል ፕሮጀክት Pi ተጠቐም። ንመጀመርታ ግዜ ክኽፈት ከሎ እቲ ዝተወሰነ ስሪት ካብ npm ይትከል። ሓድሽ ዝርርብ ጀምር ወይ ነቲ ኣብዚ ማህደር ዘሎ ናይ መወዳእታ ዝርርብ ቀጽል።"
+  },
+  "fr": {
+    "displayName": "Pi CLI",
+    "description": "Utilisez Pi dans le terminal du projet sur ordinateur ou téléphone. Au premier lancement, la version indiquée est installée depuis npm. Démarrez une session ou reprenez la dernière de ce dossier."
+  }
+}

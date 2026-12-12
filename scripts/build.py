@@ -69,6 +69,8 @@ FALLBACK_FILES_SINCE = (0, 2, 9)
 # cli.resume, the arguments that continue a folder's last conversation, is
 # read from 0.2.12; older applications reject the field.
 CLI_RESUME_SINCE = (0, 2, 12)
+CLI_APPS_SINCE = (0, 2, 14)
+CLI_PACKAGE = re.compile(r"(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*@(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 ROLES = {"search": "host", "accounts": "guest", "conversations": "guest"}
 # What a plugin adds to the phone (contributes.conversations and
 # contributes.mobileViews) is read from 0.2.13; older applications reject it.
@@ -264,7 +266,7 @@ def runtime_of(folder, data, launch_config):
         servers = data.get("contributes", {}).get("mcpServers", [])
         command = servers[0]["command"] if servers else data.get("command", [])
         if not command:
-            return ""
+            return "node" if any(app.get("npm") for app in data.get("contributes", {}).get("cliApps", [])) else ""
         program = command[0]
     base = pathlib.PurePosixPath(program.replace("\\", "/")).name.lower()
     if base in ("powershell.exe", "powershell", "pwsh"):
@@ -396,7 +398,7 @@ def contributes(folder, data):
     """Check the second manifest format: what the plugin adds."""
     name, c = folder.name, data["contributes"]
     only(f"{name}: contributes", c, {"mcpServers", "views", "uriHandlers", "settings", "desktopApps", "accounts", "platform",
-                                     "conversations", "mobileViews"})
+                                     "conversations", "mobileViews", "cliApps"})
     if "command" in data:
         fail(f"{name}: command belongs in contributes.mcpServers")
     engines = data.get("engines")
@@ -514,6 +516,8 @@ def contributes(folder, data):
         desktop_apps(folder, data, schemes)
     if "accounts" in c or "accounts" in data.get("roles", []):
         accounts(data)
+    if "cliApps" in c:
+        cli_apps(data, floor)
     if "platform" in c:
         platform(data)
     if "conversations" in c or "mobileViews" in c or "conversations" in data.get("roles", []):
@@ -818,6 +822,79 @@ def program_ok(command):
     return not any("${" in part for part in command[1:])
 
 
+def search_client(data, client, where):
+    if not isinstance(client, dict):
+        fail(f"{where}: searchClient is required, so that the application uses the project search tools")
+    only(f"{where}: searchClient", client, {"mcpConfig", "route"})
+    config = client.get("mcpConfig")
+    only(f"{where}: searchClient.mcpConfig", config, {"format", "file", "fallbackFiles", "key", "table"})
+    if not home_path(config.get("file")):
+        fail(f"{where}: searchClient.mcpConfig.file must be a path in the home folder, written ~/...")
+    if "fallbackFiles" in config:
+        fallbacks = config["fallbackFiles"]
+        if (not isinstance(fallbacks, list) or not 0 < len(fallbacks) <= 3 or not all(home_path(f) for f in fallbacks)
+                or len({config["file"], *fallbacks}) != len(fallbacks) + 1):
+            fail(f"{where}: searchClient.mcpConfig.fallbackFiles must be up to three other paths in the home folder, written ~/...")
+        floor = tuple(int(part) for part in re.sub(r"^(>=|\^)", "", data["engines"]["cage"]).split("."))
+        if floor < FALLBACK_FILES_SINCE:
+            fail(f"{where}: fallbackFiles need engines.cage of at least {'.'.join(map(str, FALLBACK_FILES_SINCE))}")
+    if config.get("format") == "json":
+        keys = config.get("key")
+        if "table" in config or not isinstance(keys, list) or not 0 < len(keys) <= 4 or not all(CONFIG_KEY.match(str(k)) for k in keys):
+            fail(f"{where}: a json mcpConfig names the servers object by key, one to four names")
+    elif config.get("format") == "toml":
+        if "key" in config or not CONFIG_TABLE.match(str(config.get("table", ""))):
+            fail(f"{where}: a toml mcpConfig names the servers table, such as mcp_servers")
+    else:
+        fail(f"{where}: searchClient.mcpConfig.format must be json or toml")
+    route = client.get("route")
+    only(f"{where}: searchClient.route", route, {"instructions", "disableTools"})
+    if not home_path(route.get("instructions")):
+        fail(f"{where}: searchClient.route.instructions must be the application's global instructions file, written ~/...")
+    if "disableTools" in route:
+        switch = route["disableTools"]
+        only(f"{where}: searchClient.route.disableTools", switch, {"format", "file", "key", "value"})
+        keys = switch.get("key")
+        if (switch.get("format") not in ("json", "toml") or not home_path(switch.get("file")) or not isinstance(keys, list)
+                or not 0 < len(keys) <= 4 or switch.get("format") == "toml" and len(keys) < 2
+                or not all(CONFIG_KEY.match(str(k)) for k in keys)
+                or not isinstance(switch.get("value"), (bool, int, float, str))
+                or isinstance(switch.get("value"), str) and len(switch["value"]) > 200):
+            fail(f"{where}: searchClient.route.disableTools must name one short value of a json or toml file")
+
+
+
+def cli_apps(data, floor):
+    """Keep standalone terminal declarations in step with hostbridge.CLIApp."""
+    name, c = data["name"], data["contributes"]
+    apps = c["cliApps"]
+    if data["kind"] != "guest" or floor < CLI_APPS_SINCE:
+        fail(f"{name}: cliApps requires a guest plugin and engines.cage >= {'.'.join(map(str, CLI_APPS_SINCE))}")
+    if not isinstance(apps, list) or not 1 <= len(apps) <= 4:
+        fail(f"{name}: cliApps needs one to four entries")
+    taken = {k for a in c.get("accounts", []) for k in (a["app"], a.get("command", a["app"]))}
+    for app in apps:
+        only(f"{name}: cliApps", app, {"app", "title", "command", "resume", "npm", "searchClient"})
+        ident, title = app.get("app"), app.get("title")
+        if (not isinstance(ident, str) or not NAME.fullmatch(ident) or len(ident) > 40
+                or ident in CAGE_WORDS or ident in taken or ident.isdigit() or re.fullmatch("[a-f0-9]{24}", ident)):
+            fail(f"{name}: invalid, repeated or reserved cliApps id {ident!r}")
+        taken.add(ident)
+        if not plain(title) or title != title.strip() or len(title.encode()) > 80:
+            fail(f"{name}: cliApps {ident} needs a short title")
+        command, resume = app.get("command"), app.get("resume", [])
+        if (not program_ok(command) or not fetched_ok(command) or not isinstance(resume, list)
+                or len(resume) > 8 or any(not plain(p) or "${" in p for p in resume)
+                or any(len(p.encode()) > 200 for p in command + resume)):
+            fail(f"{name}: cliApps {ident} needs a valid command and up to eight resume arguments")
+        if "searchClient" in app:
+            search_client(data, app["searchClient"], f"{name}: cliApps {ident}")
+        spec = app.get("npm", "")
+        if spec != "" and (not isinstance(spec, str) or not CLI_PACKAGE.fullmatch(spec)
+                            or len(spec) > 240 or "/" in command[0]):
+            fail(f"{name}: cliApps {ident} needs a pinned npm package@x.y.z and a program name")
+
+
 def accounts(data):
     """Check an account adapter as the application does: the plugin only
     describes an application whose accounts the user keeps several of, and
@@ -908,45 +985,7 @@ def accounts(data):
         extensions = app.get("extensions", [])
         if not isinstance(extensions, list) or len(set(extensions)) != len(extensions) or set(extensions) - ACCOUNT_EXTENSIONS:
             fail(f"{where}: extensions must be drawn from {sorted(ACCOUNT_EXTENSIONS)}")
-        client = app.get("searchClient")
-        if not isinstance(client, dict):
-            fail(f"{where}: searchClient is required, so that the application uses the project search tools")
-        only(f"{where}: searchClient", client, {"mcpConfig", "route"})
-        config = client.get("mcpConfig")
-        only(f"{where}: searchClient.mcpConfig", config, {"format", "file", "fallbackFiles", "key", "table"})
-        if not home_path(config.get("file")):
-            fail(f"{where}: searchClient.mcpConfig.file must be a path in the home folder, written ~/...")
-        if "fallbackFiles" in config:
-            fallbacks = config["fallbackFiles"]
-            if (not isinstance(fallbacks, list) or not 0 < len(fallbacks) <= 3 or not all(home_path(f) for f in fallbacks)
-                    or len({config["file"], *fallbacks}) != len(fallbacks) + 1):
-                fail(f"{where}: searchClient.mcpConfig.fallbackFiles must be up to three other paths in the home folder, written ~/...")
-            floor = tuple(int(part) for part in re.sub(r"^(>=|\^)", "", data["engines"]["cage"]).split("."))
-            if floor < FALLBACK_FILES_SINCE:
-                fail(f"{where}: fallbackFiles need engines.cage of at least {'.'.join(map(str, FALLBACK_FILES_SINCE))}")
-        if config.get("format") == "json":
-            keys = config.get("key")
-            if "table" in config or not isinstance(keys, list) or not 0 < len(keys) <= 4 or not all(CONFIG_KEY.match(str(k)) for k in keys):
-                fail(f"{where}: a json mcpConfig names the servers object by key, one to four names")
-        elif config.get("format") == "toml":
-            if "key" in config or not CONFIG_TABLE.match(str(config.get("table", ""))):
-                fail(f"{where}: a toml mcpConfig names the servers table, such as mcp_servers")
-        else:
-            fail(f"{where}: searchClient.mcpConfig.format must be json or toml")
-        route = client.get("route")
-        only(f"{where}: searchClient.route", route, {"instructions", "disableTools"})
-        if not home_path(route.get("instructions")):
-            fail(f"{where}: searchClient.route.instructions must be the application's global instructions file, written ~/...")
-        if "disableTools" in route:
-            switch = route["disableTools"]
-            only(f"{where}: searchClient.route.disableTools", switch, {"format", "file", "key", "value"})
-            keys = switch.get("key")
-            if (switch.get("format") not in ("json", "toml") or not home_path(switch.get("file")) or not isinstance(keys, list)
-                    or not 0 < len(keys) <= 4 or switch.get("format") == "toml" and len(keys) < 2
-                    or not all(CONFIG_KEY.match(str(k)) for k in keys)
-                    or not isinstance(switch.get("value"), (bool, int, float, str))
-                    or isinstance(switch.get("value"), str) and len(switch["value"]) > 200):
-                fail(f"{where}: searchClient.route.disableTools must name one short value of a json or toml file")
+        search_client(data, app.get("searchClient"), where)
         ids.append(app_id)
         commands.append(command)
 
@@ -1009,6 +1048,7 @@ def manifest(folder):
     for st in data.get("contributes", {}).get("settings", []):
         shown.extend([st.get("title", ""), st.get("description", "")])
     shown += [app["title"] for app in data.get("contributes", {}).get("desktopApps", [])]
+    shown += [app["title"] for app in data.get("contributes", {}).get("cliApps", [])]
     shown += [app["title"] for app in data.get("contributes", {}).get("accounts", [])]
     check_wording(f"{folder.name}: the manifest", json.dumps(shown, ensure_ascii=False))
     check_tools_file(folder)
