@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Agent Link</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.55 system-ui,sans-serif;color:var(--ink,#1b3041);background:var(--paper,#f8fafb);overflow-wrap:anywhere}
+main{max-width:900px;margin:auto;padding:clamp(14px,4vw,38px)}
+header,.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header{margin-bottom:20px}
+h1,h2,p,pre{margin:0}
+h1{font-size:23px;letter-spacing:-.7px}
+h2{font-size:16px}
+header button,.end{margin-left:auto}
+section{border:1px solid var(--line,#d9e0e4);padding:18px;border-radius:15px;margin-bottom:16px}
+.stack{display:grid;gap:12px;min-width:0}
+button,textarea,select{font:inherit;color:inherit;border:1px solid var(--line,#ccd8df);background:var(--input,#fff);border-radius:9px;padding:8px 12px;max-width:100%}
+select,textarea{width:100%;min-width:0}
+textarea{resize:vertical;line-height:1.6}
+button{font-weight:550;cursor:pointer;white-space:nowrap}
+button:hover{border-color:currentColor}
+button:disabled{cursor:default;opacity:.55}
+.primary{background:#0b7167;border-color:#0b7167;color:white}
+small,.muted{color:var(--muted,#536b78);font-size:13px}
+pre{max-height:340px;overflow:auto;white-space:pre-wrap;font:inherit}
+#detail{padding-top:12px;border-top:1px solid var(--line,#d9e0e4)}
+#status{font-size:13px;font-weight:600;color:var(--success,#137065)}
+#request{border:1px solid #d39843;border-radius:10px;padding:14px}
+#input{font:13px/1.6 ui-monospace,monospace}
+#error,#stop{color:var(--danger,#ae331a)}
+#error:not(:empty){margin-bottom:12px}
+[hidden],pre:empty{display:none}
+</style>
+<main>
+<header>
+<svg width="35" height="35" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="9" fill="#174a63"/><path d="M7 13h21l-5-5m6 15H8l5 5" fill="none" stroke="#87f2db" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+<h1>Agent Link</h1><button id="refresh">刷新</button>
+</header>
+<p id="error" role="alert"></p>
+<section class="stack">
+<h2>新建桌面会话</h2>
+<select aria-label="接收账号" id="account"></select>
+<small id="scope"></small>
+<textarea id="text" aria-label="首条消息" maxlength="8000" rows="3" placeholder="输入第一条消息…"></textarea>
+<div class="row"><small id="powers"></small><button class="primary end" id="send" disabled>新建并发送</button></div>
+</section>
+<section class="stack">
+<div class="row"><h2>消息与审批</h2><span class="end" id="status" role="status"></span></div>
+<p id="empty" class="muted">暂无消息。此处显示本次服务启动后经 Agent Link 发出的消息。</p>
+<select id="tickets" aria-label="已发送的消息" hidden></select>
+<div class="stack" id="detail" hidden>
+<small id="where"></small>
+<details><summary>发出的消息</summary><pre id="prompt"></pre></details>
+<pre class="muted" id="progress"></pre>
+<pre id="answer"></pre>
+<div id="request" class="stack" hidden>
+<strong id="tool"></strong><small id="warning"></small><pre id="input"></pre>
+<div class="row"><button id="deny">拒绝</button><button class="primary" id="allow">批准本次请求</button></div>
+</div>
+<button id="stop" class="end" hidden>停止本轮</button>
+</div>
+</section>
+</main>
+<script src="app.js"></script>
+</html>

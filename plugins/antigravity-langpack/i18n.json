@@ -1,0 +1,62 @@
+{
+  "zh-CN": {
+    "displayName": "Antigravity 汉化",
+    "description": "为已打开的 Antigravity 桌面窗口实时切换界面语言，支持简体中文、繁体中文等多种语言，无需修改应用文件。"
+  },
+  "zh-TW": {
+    "displayName": "Antigravity 中文化",
+    "description": "即時切換已開啟的 Antigravity 桌面視窗介面語言，支援繁體中文、簡體中文等多種語言，無須修改應用程式檔案。"
+  },
+  "ru": {
+    "displayName": "Языковой пакет Antigravity",
+    "description": "Меняет язык интерфейса открытых окон Antigravity без изменения файлов приложения."
+  },
+  "ar": {
+    "displayName": "حزمة لغات Antigravity",
+    "description": "تغيير لغة واجهة نوافذ Antigravity المفتوحة فورًا دون تعديل ملفات التطبيق."
+  },
+  "fa": {
+    "displayName": "بستهٔ زبان Antigravity",
+    "description": "زبان رابط پنجره‌های باز Antigravity را بی‌درنگ و بدون تغییر فایل‌های برنامه عوض کنید."
+  },
+  "ko": {
+    "displayName": "Antigravity 언어 팩",
+    "description": "앱 파일을 수정하지 않고 열려 있는 Antigravity 창의 표시 언어를 바로 변경합니다."
+  },
+  "es": {
+    "displayName": "Paquete de idiomas de Antigravity",
+    "description": "Cambia al instante el idioma de las ventanas abiertas de Antigravity sin modificar los archivos de la aplicación."
+  },
+  "my": {
+    "displayName": "Antigravity ဘာသာစကားအတွဲ",
+    "description": "အက်ပ်ဖိုင်များကို မပြင်ဘဲ ဖွင့်ထားသော Antigravity ဝင်းဒိုးများ၏ ပြသဘာသာစကားကို ချက်ချင်းပြောင်းပါ။"
+  },
+  "be": {
+    "displayName": "Моўны пакет Antigravity",
+    "description": "Імгненна змяняе мову інтэрфейсу адкрытых вокнаў Antigravity без змены файлаў праграмы."
+  },
+  "ps": {
+    "displayName": "د Antigravity ژبنۍ بسته",
+    "description": "د پروګرام د فایلونو له بدلولو پرته د Antigravity د پرانیستو کړکیو ژبه سمدستي بدله کړئ."
+  },
+  "prs": {
+    "displayName": "بستۀ زبان Antigravity",
+    "description": "زبان رابط پنجره‌های باز Antigravity را بدون تغییر فایل‌های برنامه فوراً تغییر دهید."
+  },
+  "am": {
+    "displayName": "የAntigravity ቋንቋ ጥቅል",
+    "description": "የመተግበሪያውን ፋይሎች ሳይቀይሩ የተከፈቱ የAntigravity መስኮቶችን ቋንቋ ወዲያውኑ ይቀይሩ።"
+  },
+  "so": {
+    "displayName": "Xirmada luqadaha Antigravity",
+    "description": "Isla markiiba beddel luqadda daaqadaha Antigravity ee furan adigoon wax ka beddelin faylasha abka."
+  },
+  "ti": {
+    "displayName": "ጥቕሊ ቋንቋ Antigravity",
+    "description": "ፋይላት ናይቲ መተግበሪ ከይቀየርካ ቋንቋ ናይ ክፉታት መሳኹቲ Antigravity ብኡንብኡ ቀይር።"
+  },
+  "fr": {
+    "displayName": "Pack de langues Antigravity",
+    "description": "Change instantanément la langue des fenêtres Antigravity ouvertes sans modifier les fichiers de l’application."
+  }
+}

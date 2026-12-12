@@ -1,0 +1,47 @@
+[
+  {
+    "client": "codex",
+    "account": {
+      "id": "work",
+      "home": "/home/me"
+    },
+    "workspaces": [
+      "/home/me/project"
+    ],
+    "command": [
+      "python3",
+      "-u",
+      "/opt/cage-plugins/plugins/codex-app/server.py"
+    ]
+  },
+  {
+    "client": "codex",
+    "account": {
+      "id": "second",
+      "home": "/home/me/accounts/second"
+    },
+    "workspaces": [
+      "/home/me/project"
+    ],
+    "command": [
+      "python3",
+      "-u",
+      "/opt/cage-plugins/plugins/codex-app/server.py"
+    ]
+  },
+  {
+    "client": "antigravity",
+    "account": {
+      "id": "design",
+      "home": "/home/me"
+    },
+    "workspaces": [
+      "/home/me/project"
+    ],
+    "command": [
+      "python3",
+      "-u",
+      "/opt/cage-plugins/plugins/antigravity-app/server.py"
+    ]
+  }
+]

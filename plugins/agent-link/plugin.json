@@ -1,0 +1,45 @@
+{
+  "name": "agent-link",
+  "displayName": "Agent Link",
+  "version": "0.2.0",
+  "description": "Start and continue local agent conversations across accounts, track replies and review supported requests.",
+  "kind": "guest",
+  "engines": {
+    "cage": ">=0.2.14"
+  },
+  "permissions": [
+    "files",
+    "commands",
+    "network"
+  ],
+  "categories": [
+    "developer",
+    "productivity"
+  ],
+  "contributes": {
+    "mcpServers": [
+      {
+        "id": "link",
+        "command": [
+          "python3",
+          "-X",
+          "utf8",
+          "server.py",
+          "--project-dir",
+          "${PROJECT_DIR}",
+          "--panel"
+        ]
+      }
+    ],
+    "views": [
+      {
+        "id": "activity",
+        "title": "Agent Link",
+        "icon": "icon.svg",
+        "entry": "view/index.html",
+        "server": "link"
+      }
+    ]
+  },
+  "icon": "icon.svg"
+}

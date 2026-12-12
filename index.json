@@ -2,6 +2,121 @@
   "version": 1,
   "plugins": [
     {
+      "name": "agent-link",
+      "version": "0.2.0",
+      "description": "Start and continue local agent conversations across accounts, track replies and review supported requests.",
+      "permissions": [
+        "files",
+        "commands",
+        "network"
+      ],
+      "author": {
+        "name": "HSGhost-stack",
+        "official": true
+      },
+      "i18n": {
+        "zh-CN": {
+          "displayName": "Agent Link",
+          "description": "跨账号新建或继续会话，优先匹配同目录和桌面端。查看进度、回复，并在面板中处理支持的停止和审批请求。"
+        },
+        "zh-TW": {
+          "displayName": "Agent Link",
+          "description": "跨帳號建立或繼續對話，優先選擇相同目錄與桌面版。查看進度、回覆並處理支援的停止與審批請求。"
+        },
+        "ru": {
+          "displayName": "Agent Link",
+          "description": "Пересылка сообщений между агентами разных аккаунтов с приоритетом общей папки, затем настольного приложения."
+        },
+        "ar": {
+          "displayName": "Agent Link",
+          "description": "نقل الرسائل بين الوكلاء عبر الحسابات مع تفضيل المجلد نفسه ثم تطبيق سطح المكتب."
+        },
+        "fa": {
+          "displayName": "Agent Link",
+          "description": "پیام‌ها را بین عامل‌های حساب‌های مختلف با اولویت پوشه یکسان و سپس برنامه دسکتاپ منتقل کنید."
+        },
+        "ko": {
+          "displayName": "Agent Link",
+          "description": "계정 간 에이전트 메시지를 전달합니다. 같은 폴더를 우선하고 그다음 데스크톱 앱을 선택합니다."
+        },
+        "es": {
+          "displayName": "Agent Link",
+          "description": "Reenvía mensajes entre agentes de distintas cuentas. Prioriza la misma carpeta y luego la aplicación de escritorio."
+        },
+        "my": {
+          "displayName": "Agent Link",
+          "description": "အကောင့်အမျိုးမျိုးရှိ အေးဂျင့်များကြား စာပို့ရာတွင် ဖိုင်တွဲတူကို ဦးစားပေးပြီးနောက် ဒက်စ်တော့အက်ပ်ကို ရွေးသည်။"
+        },
+        "be": {
+          "displayName": "Agent Link",
+          "description": "Перасылае паведамленні паміж агентамі розных уліковых запісаў з прыярытэтам агульнай папкі, затым настольнай праграмы."
+        },
+        "ps": {
+          "displayName": "Agent Link",
+          "description": "د بېلابېلو حسابونو د استازو ترمنځ پیغامونه لېږدوي، لومړی ورته پوښۍ او بیا د ډیسکتاپ پروګرام غوره کوي."
+        },
+        "prs": {
+          "displayName": "Agent Link",
+          "description": "پیام‌ها را میان عامل‌های حساب‌های مختلف با اولویت پوشۀ یکسان و سپس برنامۀ دسکتاپ انتقال می‌دهد."
+        },
+        "am": {
+          "displayName": "Agent Link",
+          "description": "በተለያዩ መለያዎች መካከል መልዕክቶችን ያስተላልፋል። መጀመሪያ ለተመሳሳይ አቃፊ ከዚያ ለዴስክቶፕ ቅድሚያ ይሰጣል።"
+        },
+        "so": {
+          "displayName": "Agent Link",
+          "description": "U gudbi farriimaha wakiillada akoonnada kala duwan, adigoo mudnaanta siinaya isla galka ka dibna abka desktop-ka."
+        },
+        "ti": {
+          "displayName": "Agent Link",
+          "description": "ኣብ መንጎ ዝተፈላለዩ ሕሳባት መልእኽቲ የመሓላልፍ። ቀዳምነት ንተመሳሳሊ ማህደር ድሕሪኡ ንዴስክቶፕ ይህብ።"
+        },
+        "fr": {
+          "displayName": "Agent Link",
+          "description": "Transmet des messages entre agents de différents comptes en privilégiant le même dossier, puis l’application de bureau."
+        }
+      },
+      "displayName": "Agent Link",
+      "categories": [
+        "developer",
+        "productivity"
+      ],
+      "kind": "guest",
+      "engines": {
+        "cage": ">=0.2.14"
+      },
+      "contributes": {
+        "mcpServers": [
+          {
+            "id": "link",
+            "command": [
+              "python3",
+              "-X",
+              "utf8",
+              "server.py",
+              "--project-dir",
+              "${PROJECT_DIR}",
+              "--panel"
+            ]
+          }
+        ],
+        "views": [
+          {
+            "id": "activity",
+            "title": "Agent Link",
+            "icon": "icon.svg",
+            "entry": "view/index.html",
+            "server": "link"
+          }
+        ]
+      },
+      "runtime": "python3",
+      "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/agent-link/icon.svg",
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/agent-link-0.2.0.tar.gz",
+      "sha256": "dd2b3e1834eca3fefbe585b46d095299e00368aca6aa9fa612fb624c5f9ecf25",
+      "bytes": 15287
+    },
+    {
       "name": "agent-mesh",
       "version": "1.0.1",
       "description": "Background multi-AI orchestration hub. Bind custom reasoning APIs, local Codex projects, multi-instance desktop assistants, and optional Antigravity projects per workspace for parallel collaboration with paginated history.",
@@ -527,6 +642,122 @@
       "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/antigravity-app-0.2.4.tar.gz",
       "sha256": "a4c2ef17786765b2fc12707a8ac1722ddfa82db067f8df1f65bdc7fb093247f0",
       "bytes": 43420
+    },
+    {
+      "name": "antigravity-langpack",
+      "version": "0.1.1",
+      "description": "Localizes open Antigravity desktop windows in real time over local DevTools without modifying application files.",
+      "permissions": [
+        "files",
+        "network"
+      ],
+      "author": {
+        "name": "HSGhost-stack",
+        "official": true
+      },
+      "i18n": {
+        "zh-CN": {
+          "displayName": "Antigravity 汉化",
+          "description": "为已打开的 Antigravity 桌面窗口实时切换界面语言，支持简体中文、繁体中文等多种语言，无需修改应用文件。"
+        },
+        "zh-TW": {
+          "displayName": "Antigravity 中文化",
+          "description": "即時切換已開啟的 Antigravity 桌面視窗介面語言，支援繁體中文、簡體中文等多種語言，無須修改應用程式檔案。"
+        },
+        "ru": {
+          "displayName": "Языковой пакет Antigravity",
+          "description": "Меняет язык интерфейса открытых окон Antigravity без изменения файлов приложения."
+        },
+        "ar": {
+          "displayName": "حزمة لغات Antigravity",
+          "description": "تغيير لغة واجهة نوافذ Antigravity المفتوحة فورًا دون تعديل ملفات التطبيق."
+        },
+        "fa": {
+          "displayName": "بستهٔ زبان Antigravity",
+          "description": "زبان رابط پنجره‌های باز Antigravity را بی‌درنگ و بدون تغییر فایل‌های برنامه عوض کنید."
+        },
+        "ko": {
+          "displayName": "Antigravity 언어 팩",
+          "description": "앱 파일을 수정하지 않고 열려 있는 Antigravity 창의 표시 언어를 바로 변경합니다."
+        },
+        "es": {
+          "displayName": "Paquete de idiomas de Antigravity",
+          "description": "Cambia al instante el idioma de las ventanas abiertas de Antigravity sin modificar los archivos de la aplicación."
+        },
+        "my": {
+          "displayName": "Antigravity ဘာသာစကားအတွဲ",
+          "description": "အက်ပ်ဖိုင်များကို မပြင်ဘဲ ဖွင့်ထားသော Antigravity ဝင်းဒိုးများ၏ ပြသဘာသာစကားကို ချက်ချင်းပြောင်းပါ။"
+        },
+        "be": {
+          "displayName": "Моўны пакет Antigravity",
+          "description": "Імгненна змяняе мову інтэрфейсу адкрытых вокнаў Antigravity без змены файлаў праграмы."
+        },
+        "ps": {
+          "displayName": "د Antigravity ژبنۍ بسته",
+          "description": "د پروګرام د فایلونو له بدلولو پرته د Antigravity د پرانیستو کړکیو ژبه سمدستي بدله کړئ."
+        },
+        "prs": {
+          "displayName": "بستۀ زبان Antigravity",
+          "description": "زبان رابط پنجره‌های باز Antigravity را بدون تغییر فایل‌های برنامه فوراً تغییر دهید."
+        },
+        "am": {
+          "displayName": "የAntigravity ቋንቋ ጥቅል",
+          "description": "የመተግበሪያውን ፋይሎች ሳይቀይሩ የተከፈቱ የAntigravity መስኮቶችን ቋንቋ ወዲያውኑ ይቀይሩ።"
+        },
+        "so": {
+          "displayName": "Xirmada luqadaha Antigravity",
+          "description": "Isla markiiba beddel luqadda daaqadaha Antigravity ee furan adigoon wax ka beddelin faylasha abka."
+        },
+        "ti": {
+          "displayName": "ጥቕሊ ቋንቋ Antigravity",
+          "description": "ፋይላት ናይቲ መተግበሪ ከይቀየርካ ቋንቋ ናይ ክፉታት መሳኹቲ Antigravity ብኡንብኡ ቀይር።"
+        },
+        "fr": {
+          "displayName": "Pack de langues Antigravity",
+          "description": "Change instantanément la langue des fenêtres Antigravity ouvertes sans modifier les fichiers de l’application."
+        }
+      },
+      "displayName": "Antigravity Language Pack",
+      "categories": [
+        "developer",
+        "productivity"
+      ],
+      "kind": "guest",
+      "engines": {
+        "cage": ">=0.2.14"
+      },
+      "contributes": {
+        "mcpServers": [
+          {
+            "id": "main",
+            "command": [
+              "node",
+              "--disable-warning=ExperimentalWarning",
+              "server.mjs"
+            ]
+          }
+        ],
+        "views": [
+          {
+            "id": "panel",
+            "title": "Antigravity 汉化",
+            "icon": "icon.svg",
+            "entry": "view/index.html",
+            "server": "main"
+          }
+        ]
+      },
+      "runtime": "node",
+      "source": {
+        "project": "CHANPAJN/antigravity-langpack",
+        "version": "1.9.0",
+        "license": "MIT",
+        "url": "https://github.com/CHANPAJN/antigravity-langpack/tree/v1.9.0"
+      },
+      "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/antigravity-langpack/icon.svg",
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/antigravity-langpack-0.1.1.tar.gz",
+      "sha256": "de694b2797239dbf6a5d5571922d2824998993207f1df3eddc9dde72c8ff6041",
+      "bytes": 1269067
     },
     {
       "name": "blender",

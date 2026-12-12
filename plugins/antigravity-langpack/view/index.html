@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Antigravity 汉化</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <main class="page">
+    <header class="header">
+      <div>
+        <h1>Antigravity 汉化</h1>
+        <p class="subtitle">零改包实时本地化，自动跟随所有桌面窗口与多账号会话</p>
+      </div>
+      <button id="rescanBtn" type="button" class="btn secondary">重新扫描</button>
+    </header>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>界面语言</h2>
+        <span id="statusBadge" class="badge">加载中…</span>
+      </div>
+      <div id="quickLocales" class="quick-grid" role="group" aria-label="常用语言"></div>
+      <label class="field">
+        <span>全部语言（15 套离线词库 + 原版英文）</span>
+        <select id="localeSelect"></select>
+      </label>
+      <p class="hint">切换后会即时应用到所有已连接的 Antigravity 窗口，也可在 Antigravity 的「设置 → 外观」内直接切换并自动同步。</p>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>已连接的桌面窗口</h2>
+        <span id="windowCount" class="muted">0 个窗口</span>
+      </div>
+      <ul id="windowList" class="window-list"></ul>
+      <p id="emptyHint" class="empty-hint" hidden>
+        尚未发现带调试端口的 Antigravity 窗口。请在 Antigravity 的「自定义启动参数」中填入 <code>--remote-debugging-port=0</code> 并重启对应窗口。
+      </p>
+    </section>
+
+    <p id="errorBox" class="error-box" role="alert" hidden></p>
+  </main>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

@@ -1,0 +1,40 @@
+{
+  "name": "antigravity-langpack",
+  "displayName": "Antigravity Language Pack",
+  "version": "0.1.1",
+  "description": "Localizes open Antigravity desktop windows in real time over local DevTools without modifying application files.",
+  "icon": "icon.svg",
+  "permissions": [
+    "files",
+    "network"
+  ],
+  "categories": [
+    "developer",
+    "productivity"
+  ],
+  "contributes": {
+    "mcpServers": [
+      {
+        "id": "main",
+        "command": [
+          "node",
+          "--disable-warning=ExperimentalWarning",
+          "server.mjs"
+        ]
+      }
+    ],
+    "views": [
+      {
+        "id": "panel",
+        "title": "Antigravity 汉化",
+        "icon": "icon.svg",
+        "entry": "view/index.html",
+        "server": "main"
+      }
+    ]
+  },
+  "kind": "guest",
+  "engines": {
+    "cage": ">=0.2.14"
+  }
+}

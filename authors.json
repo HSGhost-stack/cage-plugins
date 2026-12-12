@@ -1,8 +1,10 @@
 {
+  "agent-link": "HSGhost-stack",
   "agent-mesh": "pomelopaw",
   "agent-vault": "HSGhost-stack",
   "antigravity-accounts": "HSGhost-stack",
   "antigravity-app": "Lee-xeo",
+  "antigravity-langpack": "HSGhost-stack",
   "blender": "Lee-xeo",
   "browser": "Lee-xeo",
   "capability-mesh": "HSGhost-stack",
