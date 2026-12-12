@@ -1,6 +1,7 @@
 """Antigravity conversations: list, read and send, over fake homes whose
 databases hold steps encoded the way Antigravity 2.35 writes them."""
 
+import http.server
 import importlib.util
 import json
 import os
@@ -10,6 +11,8 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from datetime import datetime, timezone
 
@@ -126,14 +129,15 @@ def make_summaries(home, rows):
     database.execute("""CREATE TABLE `conversation_summaries` (`conversation_id` text,`title` text NOT NULL DEFAULT "",
         `preview` text NOT NULL DEFAULT "",`step_count` integer NOT NULL DEFAULT 0,`last_modified_time` datetime NOT NULL,
         `workspace_uris` text NOT NULL,`status` text NOT NULL DEFAULT "",`parent_conversation_id` text NOT NULL DEFAULT "",
-        `nesting_depth` integer NOT NULL DEFAULT 0,`last_user_input_time` datetime NOT NULL,PRIMARY KEY (`conversation_id`))""")
+        `nesting_depth` integer NOT NULL DEFAULT 0,`last_user_input_time` datetime NOT NULL,`project_id` text NOT NULL DEFAULT "",
+        PRIMARY KEY (`conversation_id`))""")
     for row in rows:
-        values = {"title": "", "preview": "", "status": "CASCADE_RUN_STATUS_IDLE", "parent": "", "depth": 0,
+        values = {"title": "", "preview": "", "status": "CASCADE_RUN_STATUS_IDLE", "parent": "", "depth": 0, "project": "",
                   "time": "2026-12-11 09:54:17.5451119+00:00", "uris": json.dumps(["file://" + PROJECT])}
         values.update(row)
-        database.execute("insert into conversation_summaries values (?,?,?,?,?,?,?,?,?,?)",
+        database.execute("insert into conversation_summaries values (?,?,?,?,?,?,?,?,?,?,?)",
                          (values["id"], values["title"], values["preview"], 1, values["time"], values["uris"],
-                          values["status"], values["parent"], values["depth"], values["time"]))
+                          values["status"], values["parent"], values["depth"], values["time"], values["project"]))
     database.commit()
     database.close()
 
@@ -205,6 +209,9 @@ class Base(unittest.TestCase):
         # The program's own home, which it also looks in for agentapi.
         self.saved_home = os.environ.get("HOME")
         os.environ["HOME"] = str(Path(self.folder.name) / "self")
+        # The program's own cache, never the real one.
+        self.saved_cache = os.environ.get("XDG_CACHE_HOME")
+        os.environ["XDG_CACHE_HOME"] = str(Path(self.folder.name) / "cache")
         server.SUMMARY_CACHE.clear()
         server.PARSED.clear()
 
@@ -213,6 +220,10 @@ class Base(unittest.TestCase):
             os.environ.pop("HOME", None)
         else:
             os.environ["HOME"] = self.saved_home
+        if self.saved_cache is None:
+            os.environ.pop("XDG_CACHE_HOME", None)
+        else:
+            os.environ["XDG_CACHE_HOME"] = self.saved_cache
         os.environ.pop("FAKE_SILENT", None)
         for name in ("FAKE_FAIL", "FAKE_HTTPS_ONLY", "FAKE_JSON_FAIL"):
             os.environ.pop(name, None)
@@ -699,6 +710,241 @@ class SendTest(Base):
             result = server.handle_call({"name": name, "arguments": {"account": {"home": str(self.home)}, "id": CONVERSATION}})
             self.assertTrue(result["isError"])
             self.assertEqual(result["content"][0]["text"], text)
+
+
+# ---------------------------------------------------------------- the running app's language server
+
+
+class FakeLanguageServer(http.server.BaseHTTPRequestHandler):
+    """Answers as Antigravity's language server does over Connect (JSON):
+    routes maps a path to (status, answer) or to a function of the body."""
+    routes = {}
+    calls = []
+    delay = 0
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        FakeLanguageServer.calls.append((self.path, dict(self.headers), body))
+        if FakeLanguageServer.delay:
+            time.sleep(FakeLanguageServer.delay)
+        if self.headers.get("x-codeium-csrf-token") != TOKEN or self.headers.get("x-antigravity-csrf-token") != TOKEN:
+            status, answer = 403, {"code": "permission_denied"}
+        else:
+            route = FakeLanguageServer.routes.get(self.path, (404, {"code": "unimplemented"}))
+            status, answer = route(body) if callable(route) else route
+        data = json.dumps(answer).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        try:
+            self.wfile.write(data)
+        except OSError:
+            pass  # The caller stopped waiting.
+
+    def log_message(self, *args):
+        pass
+
+
+LS = "/exa.language_server_pb.LanguageServerService/"
+
+
+def live_user(words, status="CORTEX_STEP_STATUS_DONE"):
+    return {"type": "CORTEX_STEP_TYPE_USER_INPUT", "status": status,
+            "metadata": {"createdAt": "2026-12-12T01:02:03Z"}, "userInput": {"userResponse": words, "items": [{"text": words}]}}
+
+
+def live_answer(words="", calls=(), status="CORTEX_STEP_STATUS_DONE"):
+    response = {"thinking": "private thoughts", "toolCalls": [{"id": i, "name": n, "argumentsJson": json.dumps(a)} for i, n, a in calls]}
+    if words:
+        response["response"] = words
+    return {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE", "status": status, "plannerResponse": response}
+
+
+def live_tool(call_id, name, arguments, status):
+    return {"type": "CORTEX_STEP_TYPE_GENERIC", "status": status,
+            "metadata": {"toolCall": {"id": call_id, "name": name, "argumentsJson": json.dumps(arguments)}},
+            "generic": {"result": {"output": "SECRET OUTPUT"}}}
+
+
+class LiveBase(Base):
+    def setUp(self):
+        super().setUp()
+        FakeLanguageServer.routes, FakeLanguageServer.calls, FakeLanguageServer.delay = {}, [], 0
+        self.http = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeLanguageServer)
+        threading.Thread(target=self.http.serve_forever, daemon=True).start()
+        self.port = self.http.server_address[1]
+        make_summaries(self.home, [{"id": CONVERSATION, "title": "Demo", "project": "proj-1"}])
+        make_conversation(self.home, CONVERSATION, [user("from the database"), answer("old answer")])
+        write_hub(self.home, http=self.port, https=self.port + 1 if self.port < 65535 else 1)
+        write_agentapi(self.home)
+        self.saved_send, self.saved_wait = server.SEND_SECONDS, server.NEW_CONVERSATION_WAIT
+        server.NEW_CONVERSATION_WAIT = 0.5
+
+    def tearDown(self):
+        server.SEND_SECONDS, server.NEW_CONVERSATION_WAIT = self.saved_send, self.saved_wait
+        self.http.shutdown()
+        self.http.server_close()
+        super().tearDown()
+
+    def trajectory(self, steps, status="CASCADE_RUN_STATUS_IDLE", total=None):
+        answer = {"trajectory": {"cascadeId": CONVERSATION, "steps": steps}, "status": status}
+        if total is not None:
+            answer["numTotalSteps"] = total
+        FakeLanguageServer.routes[LS + "GetCascadeTrajectory"] = (200, answer)
+
+    def paths(self):
+        return [path for path, _, _ in FakeLanguageServer.calls]
+
+    def agentapi_called(self):
+        return (self.home / "agentapi-call.txt").exists()
+
+
+class LiveReadTest(LiveBase):
+    def test_answer_in_progress(self):
+        self.trajectory([
+            live_user("live question"),
+            live_answer("partial answer", calls=[("c1", "run_command", {"CommandLine": "make test"})]),
+            live_tool("c1", "run_command", {"CommandLine": "make test"}, "CORTEX_STEP_STATUS_RUNNING"),
+        ], status="CASCADE_RUN_STATUS_RUNNING")
+        view = self.read()
+        self.assertTrue(view["running"])
+        turn = view["turns"][-1]
+        self.assertEqual((turn["prompt"], turn["text"], turn["status"]), ("live question", "partial answer", "running"))
+        self.assertEqual([(t["id"], t["detail"], t["status"]) for t in turn["tools"]], [("c1", "make test", "running")])
+        whole = json.dumps(view, ensure_ascii=False)
+        for hidden in ("SECRET OUTPUT", "private thoughts", TOKEN, "from the database"):
+            self.assertNotIn(hidden, whole)
+        path, headers, body = FakeLanguageServer.calls[0]
+        self.assertEqual(path, LS + "GetCascadeTrajectory")
+        self.assertEqual(body, {"cascadeId": CONVERSATION, "verbosity": "CLIENT_TRAJECTORY_VERBOSITY_PROD_UI"})
+        self.assertEqual(headers.get("Connect-Protocol-Version"), "1")
+
+    def test_token_follows_live_content(self):
+        self.trajectory([live_user("q"), live_answer("a")], status="CASCADE_RUN_STATUS_RUNNING")
+        first = self.read()
+        self.assertTrue(self.read(known=first["token"])["unchanged"])
+        self.trajectory([live_user("q"), live_answer("a, and more")], status="CASCADE_RUN_STATUS_RUNNING")
+        changed = self.read(known=first["token"])
+        self.assertNotIn("unchanged", changed)
+        self.assertEqual(changed["turns"][0]["text"], "a, and more")
+
+    def test_numbers_for_enums_and_snake_case(self):
+        self.trajectory([{"type": 14, "status": 3, "user_input": {"user_response": "numbers"}},
+                         {"type": "15", "status": 3, "planner_response": {"modified_response": "fine"}}])
+        turn = self.read()["turns"][0]
+        self.assertEqual((turn["prompt"], turn["text"]), ("numbers", "fine"))
+
+    def test_more_pages(self):
+        self.trajectory([live_user("q"), live_answer("one")], total=3)
+        FakeLanguageServer.routes[LS + "GetCascadeTrajectorySteps"] = lambda body: (
+            200, {"steps": [live_answer("two")]} if body.get("stepOffset") == 2 else {"steps": []})
+        self.assertEqual(self.read()["turns"][0]["text"], "one\n\ntwo")
+
+    def test_task_notice_and_error(self):
+        self.trajectory([live_user("q"), {"type": "CORTEX_STEP_TYPE_SYSTEM_MESSAGE", "status": "CORTEX_STEP_STATUS_DONE",
+                                          "systemMessage": {"eventType": "task_notification",
+                                                            "agentMessage": {"sender": CONVERSATION + "/task-3", "content": "done"},
+                                                            "renderInfo": {"contentBlocks": [{"terminal": {"command": "make", "exitCode": 2}}]}}},
+                         {"type": "CORTEX_STEP_TYPE_ERROR_MESSAGE", "errorMessage": {"error": {"userErrorMessage": "quota"}}}])
+        turn = self.read()["turns"][0]
+        self.assertEqual([(t["detail"], t["status"]) for t in turn["tools"]], [("task-3 完成 · 退出码 2 · make", "failed")])
+        self.assertEqual((turn["status"], turn["error"]), ("failed", "quota"))
+
+    def test_database_when_the_server_cannot_say(self):
+        for route in ((404, {"code": "unimplemented"}), (200, {"trajectory": {"steps": [{"status": 3}]}}), (200, ["not", "an object"]),
+                      (200, {"trajectory": {"steps": [{"type": 14, "userInput": {"userResponse": 5}}]}})):
+            FakeLanguageServer.routes[LS + "GetCascadeTrajectory"] = route
+            server.PARSED.clear()
+            self.assertEqual(self.read()["turns"][0]["prompt"], "from the database", route)
+
+    def test_live_conversation_not_yet_on_disk(self):
+        self.trajectory([live_user("brand new")], status="CASCADE_RUN_STATUS_RUNNING")
+        view = self.read("77777777-6666-4555-8444-333333333333")
+        self.assertEqual(view["turns"][0]["prompt"], "brand new")
+
+    def test_app_not_running_reads_the_database(self):
+        write_hub(self.home, pid=2 ** 22 + 12345, http=self.port)
+        self.assertEqual(self.read()["turns"][0]["prompt"], "from the database")
+        self.assertEqual(FakeLanguageServer.calls, [])
+
+
+class LiveSendTest(LiveBase):
+    def test_message_as_the_users(self):
+        FakeLanguageServer.routes[LS + "SendUserCascadeMessage"] = (200, {"cascadeId": CONVERSATION})
+        self.trajectory([live_user("hello from the phone")], status="CASCADE_RUN_STATUS_RUNNING")
+        request = "3F2504E0-4F89-41D3-9A0C-0305E82C3301"
+        view = server.send(self.home, {"id": CONVERSATION, "text": "-v hello from the phone", "request_id": request})
+        path, headers, body = FakeLanguageServer.calls[0]
+        self.assertEqual(path, LS + "SendUserCascadeMessage")
+        self.assertEqual(body, {"cascadeId": CONVERSATION, "items": [{"text": "-v hello from the phone"}],
+                                "clientMessageId": request.lower()})
+        self.assertFalse(self.agentapi_called())
+        self.assertEqual((view["turns"][0]["prompt"], view["turns"][0]["status"]), ("hello from the phone", "running"))
+        self.assertNotIn(TOKEN, json.dumps(view))
+
+    def test_request_id_only_when_it_is_one(self):
+        FakeLanguageServer.routes[LS + "SendUserCascadeMessage"] = (200, {})
+        server.send(self.home, {"id": CONVERSATION, "text": "hi", "request_id": "not-a-uuid"})
+        self.assertNotIn("clientMessageId", FakeLanguageServer.calls[0][2])
+
+    def test_command_line_when_the_server_will_not(self):
+        FakeLanguageServer.routes[LS + "SendUserCascadeMessage"] = (404, {"code": "unimplemented", "message": "no " + TOKEN})
+        server.send(self.home, {"id": CONVERSATION, "text": "via the command line"})
+        self.assertEqual(self.called()[2:], ["send-message", CONVERSATION, "via the command line"])
+        # Antigravity keeps it as a message from outside, hidden or not, from
+        # whatever sender: the phone shows it as the user's.
+        make_conversation(self.home, CONVERSATION, [user("first"), answer("a"),
+                                                    system("", "via the command line", hidden=True), answer("b")])
+        FakeLanguageServer.routes[LS + "GetCascadeTrajectory"] = (404, {})
+        turns = self.read()["turns"]
+        self.assertEqual([(t["prompt"], t["text"]) for t in turns], [("first", "a"), ("via the command line", "b")])
+
+    def test_sent_text_found_in_the_message_body(self):
+        server.remember_sent(self.home, CONVERSATION, "only in the body")
+        whole = step(101, f114=[(1, "[Message] timestamp=2026-12-12T00:00:00Z sender=cli\nonly in the body"), (4, [(3, "system")])])
+        make_conversation(self.home, CONVERSATION, [user("first"), answer("a"), whole, answer("b")])
+        FakeLanguageServer.routes[LS + "GetCascadeTrajectory"] = (404, {})
+        self.assertEqual([t["prompt"] for t in self.read()["turns"]], ["first", "only in the body"])
+
+    def test_no_answer_in_time_is_not_sent_again(self):
+        server.SEND_SECONDS = 0.3
+        FakeLanguageServer.delay = 1
+        FakeLanguageServer.routes[LS + "SendUserCascadeMessage"] = (200, {})
+        with self.assertRaises(server.Refused) as caught:
+            server.send(self.home, {"id": CONVERSATION, "text": "hi"})
+        self.assertIn("没有及时回应", str(caught.exception))
+        self.assertFalse(self.agentapi_called())
+
+    def test_new_conversation_in_the_project(self):
+        new = "88888888-7777-4666-8555-444444444444"
+        FakeLanguageServer.routes["/jetski.product.v1.ConversationService/CreateConversation"] = (200, {"conversation": {"id": new}})
+        self.trajectory([live_user("start it")], status="CASCADE_RUN_STATUS_RUNNING")
+        view = server.send(self.home, {"id": "", "workspace": PROJECT + "/sub", "text": "start it"})
+        self.assertEqual(self.paths()[:2], ["/product.v1.ConversationService/CreateConversation",
+                                            "/jetski.product.v1.ConversationService/CreateConversation"])
+        self.assertEqual(FakeLanguageServer.calls[1][2], {"projectId": "proj-1", "prompt": [{"text": "start it"}]})
+        self.assertEqual((view["id"], view["turns"][0]["prompt"]), (new, "start it"))
+        self.assertFalse(self.agentapi_called())
+
+    def test_new_conversation_outside_a_project(self):
+        new = "99999999-1111-4222-8333-444444444444"
+        FakeLanguageServer.routes[LS + "StartCascade"] = (200, {"cascadeId": new})
+        FakeLanguageServer.routes[LS + "SendUserCascadeMessage"] = (200, {})
+        self.trajectory([live_user("elsewhere")])
+        view = server.send(self.home, {"id": "", "workspace": "/e/Other Project", "text": "elsewhere"})
+        self.assertEqual(self.paths()[:2], [LS + "StartCascade", LS + "SendUserCascadeMessage"])
+        self.assertEqual(FakeLanguageServer.calls[0][2], {"workspaceUris": ["file:///e/Other%20Project"]})
+        self.assertEqual(FakeLanguageServer.calls[1][2]["cascadeId"], new)
+        self.assertEqual(view["id"], new)
+
+    def test_new_conversation_by_the_command_line(self):
+        view = server.send(self.home, {"id": "", "workspace": PROJECT, "text": "fallback"})
+        self.assertEqual(self.called()[2:], ["new-conversation", "fallback"])
+        self.assertEqual(view["id"], "99999999-8888-4777-8666-555555555555")
+
+    def called(self):
+        return (self.home / "agentapi-call.txt").read_text().split("\n")[:-1]
 
 
 # ---------------------------------------------------------------- the program

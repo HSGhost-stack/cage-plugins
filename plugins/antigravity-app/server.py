@@ -21,13 +21,26 @@ under the home, never writing to it:
         the phone. Thinking, command output and file contents are never
         passed on.
   ~/.gemini/antigravity/daemon/hub_<port>.json
-        written by a running Antigravity: its version and process.
-  ~/.gemini/antigravity/bin/agentapi
-        Antigravity's own command line, which talks to the running app at
-        the address and with the token its hub file names (given to it in
-        its environment, never passed on): send-message continues a
-        conversation, new-conversation starts one. Only while the app
-        runs; this program never starts it.
+        written by a running Antigravity: its version, process, the port
+        of its language server on 127.0.0.1 and the CSRF token that server
+        asks for (sent to it only, never passed on).
+
+While the app runs, its language server is asked (Connect, JSON over
+HTTP, on 127.0.0.1 only) first:
+
+  LanguageServerService/GetCascadeTrajectory
+        the steps of a conversation as they are now, answer in progress
+        included; the same steps the database keeps, read the same way.
+  LanguageServerService/SendUserCascadeMessage
+        a message of the user's, as one typed in the app's own window.
+  ConversationService/CreateConversation (or, outside a project,
+  LanguageServerService/StartCascade and then a message)
+        a new conversation.
+
+When one of these cannot be had, the database is read, and messages go
+through Antigravity's own command line (~/.gemini/antigravity/bin/agentapi:
+send-message, new-conversation), given the same address and token in its
+environment. This program never starts the app.
 
 Called by the workbench only, one JSON-RPC message per line on stdin and
 stdout.
@@ -43,7 +56,10 @@ import sqlite3
 import subprocess
 import sys
 import time
+import socket
+import urllib.error
 import urllib.parse
+import urllib.request
 from collections import OrderedDict
 from pathlib import Path
 
@@ -54,7 +70,7 @@ SOURCE = "desktop"
 VERIFIED_VERSIONS = ("2.35", "2.36")
 # Changes when the reading below changes, so that tokens of an older
 # reading are not taken as current.
-PARSER = "3"
+PARSER = "4"
 UNSUPPORTED_TEXT = "当前 Antigravity 版本暂不支持查看内容，请更新插件"
 STEP_NOTE = "（这里有内容暂不支持查看，请更新插件）"
 # More than this share of the steps that cannot be read, and the whole
@@ -81,6 +97,25 @@ UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
 CONNECTION_WORDS = ("connection refused", "connection reset", "dial tcp", "connect:", "eof", "tls", "x509", "certificate",
                     "http response", "http2", "protocol", "malformed", "unavailable", "no such host", "timeout")
 RUNNING_STATUSES = {"CASCADE_RUN_STATUS_RUNNING", "CASCADE_RUN_STATUS_CANCELING", "CASCADE_RUN_STATUS_BUSY"}
+RUNNING_NUMBERS = {2, 3, 4}
+
+# The running app's language server (Connect, JSON). Method and field names
+# are those of the message definitions Antigravity 2.35.2 carries; the
+# conversation service is the one its own "conversations" skill documents.
+LANGUAGE_SERVER = "/exa.language_server_pb.LanguageServerService/"
+CONVERSATION_SERVICES = ("/product.v1.ConversationService/", "/jetski.product.v1.ConversationService/")
+CSRF_HEADERS = ("x-codeium-csrf-token", "x-antigravity-csrf-token")
+VERBOSITY = "CLIENT_TRAJECTORY_VERBOSITY_PROD_UI"
+NO_PROJECT = ("", "outside-of-project")
+READ_SECONDS = 8
+TRAJECTORY_BYTES = 64 << 20
+STEP_PAGES = 20
+# Straight to 127.0.0.1, never through a proxy the environment names.
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+# What the phone sent through the command line, which Antigravity keeps as
+# a message from outside the conversation: hashes only, in this program's
+# own cache, to show those as the user's again.
+SENT_KEEP = 50
 
 # Limits of one answer, as the workbench bounds them again.
 PROMPT_BYTES = 32 << 10
@@ -100,6 +135,10 @@ TYPE_USER_INPUT, TYPE_PLANNER_RESPONSE, TYPE_ERROR_MESSAGE, TYPE_SYSTEM_MESSAGE,
 # CortexStepStatus.
 STATUS_PENDING, STATUS_RUNNING, STATUS_DONE, STATUS_INVALID, STATUS_CLEARED = 1, 2, 3, 4, 5
 STATUS_CANCELED, STATUS_ERROR, STATUS_GENERATING, STATUS_WAITING, STATUS_QUEUED, STATUS_INTERRUPTED = 6, 7, 8, 9, 11, 12
+STATUS_NAMES = {"UNSPECIFIED": 0, "PENDING": 1, "RUNNING": 2, "DONE": 3, "INVALID": 4, "CLEARED": 5, "CANCELED": 6,
+                "ERROR": 7, "GENERATING": 8, "WAITING": 9, "QUEUED": 11, "INTERRUPTED": 12}
+TYPE_NAMES = {"USER_INPUT": TYPE_USER_INPUT, "PLANNER_RESPONSE": TYPE_PLANNER_RESPONSE, "ERROR_MESSAGE": TYPE_ERROR_MESSAGE,
+              "SYSTEM_MESSAGE": TYPE_SYSTEM_MESSAGE, "GENERIC": TYPE_GENERIC}
 TOOL_STATUS = {STATUS_PENDING: "pending", STATUS_RUNNING: "running", STATUS_DONE: "completed", STATUS_CLEARED: "completed",
                STATUS_CANCELED: "stopped", STATUS_ERROR: "failed", STATUS_GENERATING: "running", STATUS_WAITING: "pending",
                STATUS_QUEUED: "pending", STATUS_INTERRUPTED: "stopped"}
@@ -116,7 +155,7 @@ ANSWER_RESPONSE, ANSWER_MODIFIED, ANSWER_TOOL_CALLS = 1, 8, 7
 ERROR_DETAILS, ERROR_USER_MESSAGE, ERROR_SHORT = 3, 1, 2
 # CortexStepSystemMessage.agent_message, an AgentMessage: what send-message
 # delivers.
-SYSTEM_EVENT_TYPE, SYSTEM_AGENT_MESSAGE, MESSAGE_SENDER, MESSAGE_CONTENT, MESSAGE_HIDDEN = 3, 4, 3, 4, 11
+SYSTEM_MESSAGE_TEXT, SYSTEM_EVENT_TYPE, SYSTEM_AGENT_MESSAGE, MESSAGE_SENDER, MESSAGE_CONTENT, MESSAGE_HIDDEN = 1, 3, 4, 3, 4, 11
 SYSTEM_SENDER = "system"
 # A background task's notice (a command that finished, a timer that went
 # off): its StepRenderInfo (2) holds a title (1) and content_blocks (10), whose terminal
@@ -439,6 +478,7 @@ def summaries(home):
                 "updated_at": max(unix_time(item.get("last_modified_time")), unix_time(item.get("last_user_input_time"))),
                 "status": item.get("status") or "",
                 "steps": item.get("step_count") or 0,
+                "project": item.get("project_id") if isinstance(item.get("project_id"), str) else "",
             })
     except sqlite3.Error:
         return cached[1] if cached else []
@@ -560,7 +600,7 @@ def read_steps(path):
         database.close()
 
 
-def read_step(kind, status, payload, form):
+def read_step(kind, status, payload, form, mine=frozenset()):
     """What one step says, as an event to apply: ("prompt", text),
     ("answer", text, [calls]), ("error", text) or ("step", None), each with
     the step's status and its own tool call (or None) as the last two
@@ -585,6 +625,13 @@ def read_step(kind, status, payload, form):
         system = inner(step, STEP_SYSTEM_MESSAGE)
         message = inner(system, SYSTEM_AGENT_MESSAGE)
         sender, content = text(message, MESSAGE_SENDER), text(message, MESSAGE_CONTENT)
+        if mine:
+            # What the phone sent through the command line, whatever the
+            # app made of its sender: the user's message.
+            whole = text(system, SYSTEM_MESSAGE_TEXT)
+            for candidate in (content, whole.split("\n", 1)[1] if "\n" in whole else ""):
+                if candidate.strip() and sent_hash(candidate) in mine:
+                    return ("prompt", candidate.strip(), state, None)
         if not message or number(message, MESSAGE_HIDDEN) or sender == SYSTEM_SENDER or not content.strip():
             return None
         if text(system, SYSTEM_EVENT_TYPE):
@@ -662,18 +709,23 @@ def add_activity(turn, identifier, name, detail, status):
     turn["tools"].append({"id": identifier, "name": name, "detail": detail[:DETAIL_CHARS], "status": status})
 
 
-def parse_conversation(path, running):
-    """The turns of one conversation database. A step that cannot be read
-    leaves a note where it was; raises Unsupported when the table cannot be
-    read or too many steps cannot."""
+def parse_conversation(path, running, mine=frozenset()):
+    """The turns of one conversation database; see parse_rows."""
+    return parse_rows(read_steps(path), running, mine)
+
+
+def parse_rows(rows, running, mine=frozenset()):
+    """The turns of a conversation's steps, as (index, type, status,
+    payload, format). A step that cannot be read leaves a note where it
+    was; raises Unsupported when too many steps cannot."""
     turns, turn, read, bad, noted, reason = [], None, 0, 0, False, ""
-    for index, kind, status, payload, form in read_steps(path):
+    for index, kind, status, payload, form in rows:
         if payload is None:
             continue  # Still being written.
         read += 1
         identifier = "step-%s" % index
         try:
-            event = read_step(kind, status, payload, form)
+            event = read_step(kind, status, payload, form, mine)
         except Unsupported as problem:
             bad += 1
             reason = reason or "第 %s 步：%s" % (index, problem)
@@ -752,22 +804,268 @@ def bound_history(turns):
     return turns, truncated
 
 
-# Conversations parsed last: path -> (token, turns, truncated).
+# ---------------------------------------------------------------- the running app
+
+
+class Unreachable(Exception):
+    """The language server did not take the call: it may not have the
+    method, or may not answer at all. Worth another way."""
+
+
+class NoAnswer(Exception):
+    """The call went out but no answer came back in time: it may have been
+    done, so it is not tried another way."""
+
+
+def rpc(hub, path, body, timeout=READ_SECONDS):
+    """One Connect call (JSON) to the running app's language server, its
+    answer as a dict. The token goes in the request headers only."""
+    port = hub.get("httpPort")
+    if not isinstance(port, int) or isinstance(port, bool) or not 0 < port < 65536:
+        raise Unreachable("no port")
+    headers = {"Content-Type": "application/json", "Connect-Protocol-Version": "1"}
+    for name in CSRF_HEADERS:
+        headers[name] = hub["csrfToken"]
+    request = urllib.request.Request("http://127.0.0.1:%d%s" % (port, path), data=json.dumps(body).encode("utf-8"),
+                                     method="POST", headers=headers)
+    try:
+        with OPENER.open(request, timeout=timeout) as response:
+            data = response.read(TRAJECTORY_BYTES + 1)
+    except urllib.error.HTTPError as failure:
+        reason = ""
+        try:
+            detail = json.loads(failure.read(1 << 16) or b"{}")
+        except (OSError, ValueError):
+            detail = {}
+        if isinstance(detail, dict):
+            reason = detail.get("code") or detail.get("message") or ""
+        raise Unreachable(("HTTP %d %s" % (failure.code, reason if isinstance(reason, str) else "")).strip())
+    except (socket.timeout, TimeoutError):
+        raise NoAnswer()
+    except (urllib.error.URLError, OSError) as failure:
+        if isinstance(getattr(failure, "reason", None), (socket.timeout, TimeoutError)):
+            raise NoAnswer()
+        raise Unreachable("unreachable")
+    if len(data) > TRAJECTORY_BYTES:
+        raise Unreachable("answer too large")
+    try:
+        answer = json.loads(data or b"{}")
+    except ValueError:
+        raise Unreachable("not JSON")
+    if not isinstance(answer, dict):
+        raise Unreachable("not an object")
+    return answer
+
+
+# How a step the language server gives as JSON maps onto the numbered
+# fields of the same record in a conversation's database, for the fields
+# read_step reads: (number, kind), kind a nested map for an inner record.
+CALL_JSON = {"id": (CALL_ID, "text"), "name": (CALL_NAME, "text"), "argumentsJson": (CALL_ARGUMENTS, "text")}
+STEP_JSON = {
+    "type": (STEP_TYPE, "type"),
+    "status": (STEP_STATUS, "status"),
+    "metadata": (STEP_METADATA, {"toolCall": (META_TOOL_CALL, CALL_JSON)}),
+    "userInput": (STEP_USER_INPUT, {"query": (INPUT_QUERY, "text"), "userResponse": (INPUT_RESPONSE, "text"),
+                                    "items": (INPUT_ITEMS, {"text": (ITEM_TEXT, "text")}),
+                                    "images": (INPUT_IMAGES, {}), "media": (INPUT_MEDIA, {})}),
+    "plannerResponse": (STEP_PLANNER_RESPONSE, {"response": (ANSWER_RESPONSE, "text"), "modifiedResponse": (ANSWER_MODIFIED, "text"),
+                                                "toolCalls": (ANSWER_TOOL_CALLS, CALL_JSON)}),
+    "errorMessage": (STEP_ERROR_MESSAGE, {"error": (ERROR_DETAILS, {"userErrorMessage": (ERROR_USER_MESSAGE, "text"),
+                                                                    "shortError": (ERROR_SHORT, "text")})}),
+    "systemMessage": (STEP_SYSTEM_MESSAGE, {
+        "message": (SYSTEM_MESSAGE_TEXT, "text"),
+        "eventType": (SYSTEM_EVENT_TYPE, "text"),
+        "agentMessage": (SYSTEM_AGENT_MESSAGE, {"sender": (MESSAGE_SENDER, "text"), "content": (MESSAGE_CONTENT, "text"),
+                                                "hideFromUser": (MESSAGE_HIDDEN, "flag")}),
+        "renderInfo": (SYSTEM_RENDER, {"title": (RENDER_TITLE, "text"), "contentBlocks": (RENDER_BLOCKS, {
+            "terminal": (BLOCK_TERMINAL, {"command": (TERMINAL_COMMAND, "text"), "exitCode": (TERMINAL_EXIT, "whole")})})}),
+    }),
+}
+
+
+def put_varint(value):
+    if value < 0:
+        value += 1 << 64
+    out = bytearray()
+    while True:
+        byte = value & 0x7F
+        value >>= 7
+        if not value:
+            out.append(byte)
+            return bytes(out)
+        out.append(byte | 0x80)
+
+
+def json_key(name):
+    return name.replace("_", "").lower()
+
+
+def enum_number(value, names, prefix):
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        if value.startswith(prefix):
+            return names.get(value[len(prefix):], 0)
+        if value.isdigit():
+            return int(value)
+    raise Unreachable("enum")
+
+
+def encode_json(value, schema):
+    """A JSON record as the protocol buffer bytes of its known fields.
+    Raises Unreachable for a record not shaped as expected."""
+    if not isinstance(value, dict):
+        raise Unreachable("not a record")
+    keys = {json_key(name): name for name in schema}
+    out = bytearray()
+    for name, item in value.items():
+        known = keys.get(json_key(name)) if isinstance(name, str) else None
+        if known is None:
+            continue
+        field, kind = schema[known]
+        for one in (item if isinstance(item, list) else [item]):
+            if isinstance(kind, dict):
+                inner_bytes = encode_json(one, kind)
+                out += put_varint(field << 3 | 2) + put_varint(len(inner_bytes)) + inner_bytes
+            elif kind == "text":
+                if not isinstance(one, str):
+                    raise Unreachable("text")
+                data = one.encode("utf-8")
+                out += put_varint(field << 3 | 2) + put_varint(len(data)) + data
+            elif kind == "flag":
+                out += put_varint(field << 3) + put_varint(1 if one is True else 0)
+            elif kind == "whole":
+                if isinstance(one, str) and re.match(r"^-?\d{1,19}$", one):
+                    one = int(one)
+                if not isinstance(one, int) or isinstance(one, bool):
+                    raise Unreachable("number")
+                out += put_varint(field << 3) + put_varint(one)
+            elif kind == "type":
+                out += put_varint(field << 3) + put_varint(enum_number(one, TYPE_NAMES, "CORTEX_STEP_TYPE_"))
+            elif kind == "status":
+                out += put_varint(field << 3) + put_varint(enum_number(one, STATUS_NAMES, "CORTEX_STEP_STATUS_"))
+    return bytes(out)
+
+
+def json_rows(steps):
+    """The steps the language server gave, as rows of a steps table."""
+    rows = []
+    for index, step in enumerate(steps):
+        if not isinstance(step, dict) or "type" not in step:
+            raise Unreachable("step without a type")
+        kind = enum_number(step["type"], TYPE_NAMES, "CORTEX_STEP_TYPE_")
+        status = enum_number(step.get("status", 0), STATUS_NAMES, "CORTEX_STEP_STATUS_")
+        rows.append((index, kind, status, encode_json(step, STEP_JSON), 0))
+    return rows
+
+
+def live_steps(hub, conversation):
+    """The steps of a conversation as the running app has them now, and
+    whether it runs. Raises Unreachable or NoAnswer when it cannot tell."""
+    answer = rpc(hub, LANGUAGE_SERVER + "GetCascadeTrajectory", {"cascadeId": conversation, "verbosity": VERBOSITY})
+    trajectory = answer.get("trajectory")
+    steps = trajectory.get("steps", []) if isinstance(trajectory, dict) else None
+    if not isinstance(steps, list):
+        raise Unreachable("no trajectory")
+    steps = list(steps)
+    total = answer.get("numTotalSteps", 0)
+    total = int(total) if isinstance(total, (int, str)) and str(total).isdigit() else 0
+    for _ in range(STEP_PAGES):
+        if len(steps) >= total:
+            break
+        more = rpc(hub, LANGUAGE_SERVER + "GetCascadeTrajectorySteps",
+                   {"cascadeId": conversation, "stepOffset": len(steps), "verbosity": VERBOSITY}).get("steps")
+        if not isinstance(more, list) or not more:
+            break
+        steps.extend(more)
+    status = answer.get("status", "")
+    running = status in RUNNING_STATUSES or status in RUNNING_NUMBERS
+    return steps, running
+
+
+# ---------------------------------------------------------------- what the phone sent
+
+
+def sent_hash(value):
+    return hashlib.sha256(" ".join(value.split()).encode("utf-8")).hexdigest()[:32]
+
+
+def sent_file():
+    base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
+    return Path(base) / "cage-antigravity-app" / "sent.json"
+
+
+def sent_by_phone(home, conversation):
+    data = read_json(sent_file()) or {}
+    found = data.get(str(home) + "\n" + conversation)
+    return frozenset(x for x in found if isinstance(x, str)) if isinstance(found, list) else frozenset()
+
+
+def remember_sent(home, conversation, value):
+    """Notes that the phone sent this through the command line; a note that
+    cannot be kept only shows the message as Antigravity labels it."""
+    path = sent_file()
+    data = read_json(path) or {}
+    key = str(home) + "\n" + conversation
+    kept = [x for x in data.get(key, []) if isinstance(x, str)] if isinstance(data.get(key), list) else []
+    data[key] = (kept + [sent_hash(value)])[-SENT_KEEP:]
+    if len(data) > 200:
+        for old in list(data)[:-200]:
+            data.pop(old, None)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        temporary = path.with_name(path.name + ".%d.tmp" % os.getpid())
+        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            json.dump(data, stream)
+        os.replace(temporary, path)
+    except OSError:
+        pass
+
+
+# ---------------------------------------------------------------- reading
+
+
+# Conversations parsed last: key -> (token, turns, truncated).
 PARSED = OrderedDict()
 PARSED_KEEP = 8
 
 
+def unsupported_turns(version, problem):
+    # Why, for the user to show: where and which field, never what the
+    # conversation says.
+    why = "，".join(p for p in ("Antigravity " + version if version else "", str(problem)) if p)
+    return [{"id": "unsupported", "prompt": "", "text": "%s（%s）" % (UNSUPPORTED_TEXT, why), "tools": [], "status": "completed",
+             "error": "", "truncated": False}]
+
+
 def read_conversation(home, conversation, known=None):
+    """A conversation as the phone shows it: from the running app when it
+    can say, which includes the answer in progress, else from the database."""
     if not isinstance(conversation, str) or not ID.match(conversation) or "/" in conversation or conversation.startswith("."):
         raise Refused("没有这个会话")
     summary = summary_of(home, conversation)
     path = home / CONVERSATIONS / (conversation + ".db")
-    if summary is None and not path.exists():
+    version = app_version(home)
+    mine = sent_by_phone(home, conversation)
+    hub = live_hub(home)
+    live = None
+    if hub is not None:
+        try:
+            steps, running = live_steps(hub, conversation)
+            live = (json_rows(steps), running, steps)
+        except (Unreachable, NoAnswer):
+            live = None
+    if summary is None and live is None and not path.exists():
         raise Refused("没有这个会话")
     summary = summary or {"title": "", "folders": [], "updated_at": 0.0, "status": ""}
-    running = app_running(home) and summary["status"] in RUNNING_STATUSES
-    version = app_version(home)
-    seed = json.dumps([PARSER, version, running, database_state(path), summary["title"], summary["updated_at"]])
+    if live is not None:
+        rows, running, steps = live
+        content = hashlib.sha256(json.dumps(steps, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+        seed = json.dumps([PARSER, "live", version, running, content, summary["title"], sorted(mine)])
+    else:
+        running = hub is not None and summary["status"] in RUNNING_STATUSES
+        seed = json.dumps([PARSER, version, running, database_state(path), summary["title"], summary["updated_at"], sorted(mine)])
     token = "p%s-%s" % (PARSER, hashlib.sha256(seed.encode()).hexdigest()[:32])
     answer = {"id": conversation, "token": token, "title": summary["title"] or "Antigravity",
               "source": SOURCE, "workspace": summary["folders"][0] if summary["folders"] else "",
@@ -775,21 +1073,25 @@ def read_conversation(home, conversation, known=None):
     if isinstance(known, str) and known == token:
         answer["unchanged"] = True
         return answer
-    cached = PARSED.get(str(path))
+    key = str(path)
+    cached = PARSED.get(key)
     if cached and cached[0] == token:
         turns, truncated = cached[1], cached[2]
     else:
-        try:
-            turns = parse_conversation(path, running) if path.exists() else []
-        except Unsupported as problem:
-            # Why, for the user to show: where and which field, never what
-            # the conversation says.
-            why = "，".join(p for p in ("Antigravity " + version if version else "", str(problem)) if p)
-            turns = [{"id": "unsupported", "prompt": "", "text": "%s（%s）" % (UNSUPPORTED_TEXT, why), "tools": [], "status": "completed",
-                      "error": "", "truncated": False}]
+        turns = None
+        if live is not None:
+            try:
+                turns = parse_rows(live[0], running, mine)
+            except Unsupported:
+                turns = None  # What the database keeps may still be read.
+        if turns is None:
+            try:
+                turns = parse_conversation(path, running, mine) if path.exists() else []
+            except Unsupported as problem:
+                turns = unsupported_turns(version, problem)
         turns, truncated = bound_history(turns)
-        PARSED[str(path)] = (token, turns, truncated)
-        PARSED.move_to_end(str(path))
+        PARSED[key] = (token, turns, truncated)
+        PARSED.move_to_end(key)
         while len(PARSED) > PARSED_KEEP:
             PARSED.popitem(last=False)
     answer["turns"] = turns
@@ -893,6 +1195,10 @@ def message_text(value):
         raise Refused("消息是空的")
     if len(value.encode("utf-8")) > PROMPT_BYTES:
         raise Refused("消息超过 32 KiB")
+    return value
+
+
+def for_command_line(value):
     # Antigravity's command line would take a leading dash for an option.
     return " " + value if value.startswith("-") else value
 
@@ -901,26 +1207,91 @@ def known_conversations(home):
     return {Path(p).stem for p in glob.glob(str(home / CONVERSATIONS / "*.db"))} | {row["id"] for row in summaries(home)}
 
 
+def user_message(hub, conversation, content, request):
+    """Gives the running app a message of the user's for a conversation, as
+    its own window does. Raises Unreachable or NoAnswer."""
+    body = {"cascadeId": conversation, "items": [{"text": content}]}
+    if isinstance(request, str) and UUID.fullmatch(request.lower()):
+        body["clientMessageId"] = request.lower()
+    rpc(hub, LANGUAGE_SERVER + "SendUserCascadeMessage", body, timeout=SEND_SECONDS)
+
+
+def project_of(home, workspace):
+    """The Antigravity project of a folder: that of its latest conversation."""
+    folder = os.path.normpath(workspace) if workspace.startswith("/") else ""
+    for row in sorted(summaries(home), key=lambda r: r["updated_at"], reverse=True):
+        if folder and row.get("project") not in NO_PROJECT and any(inside(f, folder) or inside(folder, f) for f in row["folders"]):
+            return row["project"]
+    return ""
+
+
+def start_conversation(hub, home, workspace, content, request):
+    """A new conversation started by the running app, with its first
+    message; its id. Raises Unreachable or NoAnswer."""
+    project = project_of(home, workspace)
+    if project:
+        for service in CONVERSATION_SERVICES:
+            try:
+                answer = rpc(hub, service + "CreateConversation", {"projectId": project, "prompt": [{"text": content}]},
+                             timeout=SEND_SECONDS)
+            except Unreachable as failure:
+                if str(failure).startswith("HTTP 404"):
+                    continue  # The service under its other name.
+                raise
+            created = answer.get("conversation")
+            conversation = created.get("id") if isinstance(created, dict) else None
+            if not isinstance(conversation, str) or not ID.match(conversation):
+                raise Unreachable("no id")
+            return conversation
+        raise Unreachable("no conversation service")
+    body = {}
+    if workspace.startswith("/"):
+        body["workspaceUris"] = ["file://" + urllib.parse.quote(os.path.normpath(workspace))]
+    answer = rpc(hub, LANGUAGE_SERVER + "StartCascade", body, timeout=SEND_SECONDS)
+    conversation = answer.get("cascadeId")
+    if not isinstance(conversation, str) or not ID.match(conversation):
+        raise Unreachable("no id")
+    user_message(hub, conversation, content, request)
+    return conversation
+
+
 def send(home, arguments):
+    """Gives the phone's message to a conversation, or starts one with it:
+    through the running app's language server, as a message typed in its
+    window; through its command line when the server will not take it."""
     content = message_text(arguments.get("text"))
     source = arguments.get("source")
     if source not in (None, "", SOURCE):
         raise Refused("Antigravity 只有桌面版的对话")
     conversation = arguments.get("id") or ""
-    if live_hub(home) is None:
+    request = arguments.get("request_id")
+    hub = live_hub(home)
+    if hub is None:
         raise Refused(NOT_RUNNING)
     if conversation:
         if not isinstance(conversation, str) or not ID.match(conversation):
             raise Refused("没有这个会话")
         if conversation not in known_conversations(home):
             raise Refused("没有这个会话")
-        run_agentapi(home, ["send-message", conversation, content])
+        try:
+            user_message(hub, conversation, content, request)
+        except NoAnswer:
+            raise Refused("Antigravity 没有及时回应，请在电脑上的 Antigravity 窗口中查看")
+        except Unreachable:
+            run_agentapi(home, ["send-message", conversation, for_command_line(content)])
+            remember_sent(home, conversation, content)
         SUMMARY_CACHE.pop(str(home), None)
         return read_conversation(home, conversation)
     workspace = arguments.get("workspace") if isinstance(arguments.get("workspace"), str) else ""
     before = known_conversations(home)
-    output = run_agentapi(home, ["new-conversation", content], workspace)
-    found = [match for match in UUID.findall(output) if match not in before]
+    found = []
+    try:
+        found = [start_conversation(hub, home, workspace, content, request)]
+    except NoAnswer:
+        raise Refused("Antigravity 没有及时回应，请在电脑上的 Antigravity 窗口中查看")
+    except Unreachable:
+        output = run_agentapi(home, ["new-conversation", for_command_line(content)], workspace)
+        found = [match for match in UUID.findall(output) if match not in before]
     deadline = time.monotonic() + NEW_CONVERSATION_WAIT
     while not found:
         SUMMARY_CACHE.pop(str(home), None)
@@ -931,17 +1302,21 @@ def send(home, arguments):
     if not found or not ID.match(found[0]):
         raise Refused("Antigravity 没有说明新对话的编号，请在电脑上的 Antigravity 窗口中查看")
     conversation = found[0]
+    SUMMARY_CACHE.pop(str(home), None)
+    try:
+        return read_conversation(home, conversation)
+    except Refused:
+        pass
     while conversation not in known_conversations(home) and time.monotonic() < deadline:
         time.sleep(0.3)
         SUMMARY_CACHE.pop(str(home), None)
-    if conversation not in known_conversations(home):
-        # Started, but not written down yet: the next read shows it.
-        return {"id": conversation, "token": "new-" + conversation, "title": "Antigravity", "source": SOURCE,
-                "workspace": workspace, "updated_at": time.time(), "running": True, "truncated": False,
-                "turns": [{"id": "new", "prompt": trim_bytes(content.lstrip(), PROMPT_BYTES)[0], "text": "", "tools": [],
-                           "status": "queued", "error": "", "truncated": False}]}
-    SUMMARY_CACHE.pop(str(home), None)
-    return read_conversation(home, conversation)
+    if conversation in known_conversations(home):
+        return read_conversation(home, conversation)
+    # Started, but not written down yet: the next read shows it.
+    return {"id": conversation, "token": "new-" + conversation, "title": "Antigravity", "source": SOURCE,
+            "workspace": workspace, "updated_at": time.time(), "running": True, "truncated": False,
+            "turns": [{"id": "new", "prompt": trim_bytes(content, PROMPT_BYTES)[0], "text": "", "tools": [],
+                       "status": "queued", "error": "", "truncated": False}]}
 
 
 # ---------------------------------------------------------------- JSON-RPC
@@ -984,7 +1359,7 @@ def answer(message):
     params = message.get("params") if isinstance(message.get("params"), dict) else {}
     if method == "initialize":
         return {"protocolVersion": params.get("protocolVersion") or "2024-11-05", "capabilities": {"tools": {}},
-                "serverInfo": {"name": "antigravity-app", "version": "0.2.3"}}
+                "serverInfo": {"name": "antigravity-app", "version": "0.2.4"}}
     if method == "tools/list":
         return {"tools": TOOLS}
     if method == "tools/call":
