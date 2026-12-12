@@ -1,15 +1,15 @@
 {
   "zh-CN": {
     "displayName": "Codex",
-    "description": "在环境中运行 OpenAI 官方的 Codex 桌面应用（Linux 版 ChatGPT 应用），从 OpenAI 签名软件源安装，默认使用最新版本。手机可按项目查看 Codex 对话，并在手机上继续终端里的对话。"
+    "description": "在环境中运行 OpenAI 官方的 Codex 桌面应用（Linux 版 ChatGPT 应用），从 OpenAI 签名软件源安装，默认使用最新版本。手机可按项目查看 Codex 对话，分开展示进度和回答，并可新建或继续桌面与终端对话。"
   },
   "zh-TW": {
     "displayName": "Codex",
-    "description": "在環境中執行 OpenAI 官方的 Codex 桌面應用程式（Linux 版 ChatGPT 應用程式），從 OpenAI 簽署的軟體源安裝，預設使用最新版本。手機可依專案檢視 Codex 對話，並在手機上繼續終端機裡的對話。"
+    "description": "在環境中執行 OpenAI 官方的 Codex 桌面應用程式（Linux 版 ChatGPT 應用程式），從 OpenAI 簽署的軟體源安裝，預設使用最新版本。手機可依專案檢視 Codex 對話，分開顯示進度和回答，並可建立或繼續桌面與終端機對話。"
   },
   "ru": {
     "displayName": "Codex",
-    "description": "Запускает в среде официальное настольное приложение Codex от OpenAI (приложение ChatGPT для Linux), устанавливая последнюю версию из подписанного репозитория OpenAI. Телефон показывает беседы Codex по проектам и может продолжать беседы терминала."
+    "description": "Запускает в среде официальное настольное приложение Codex от OpenAI (приложение ChatGPT для Linux), устанавливая последнюю версию из подписанного репозитория OpenAI. Телефон показывает беседы Codex по проектам и позволяет начать или продолжить беседу в приложении или терминале."
   },
   "ar": {
     "displayName": "Codex",

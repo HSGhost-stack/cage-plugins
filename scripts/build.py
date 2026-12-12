@@ -705,9 +705,14 @@ def desktop_apps(folder, data, schemes):
         fail(f"{name}: desktopApps must list one to four applications")
     ids, taken = [], list(schemes)
     for app in apps:
-        only(f"{name}: desktopApps", app, {"id", "title", "icon", "source", "command", "schemes", "packages"})
+        only(f"{name}: desktopApps", app, {"id", "title", "icon", "source", "command", "schemes", "packages", "cliPathEnv"})
         app_id = str(app.get("id", ""))
         where = f"{name}: desktopApps {app_id}"
+        if "cliPathEnv" in app:
+            if (not re.fullmatch(r"[A-Z][A-Z0-9_]{0,53}_CLI_PATH", str(app["cliPathEnv"]))
+                    or "conversations" not in data.get("roles", []) or floor < (0, 2, 14)
+                    or not inside(folder, "desktop-cli.py", (".py",))):
+                fail(f"{where}: cliPathEnv needs a *_CLI_PATH name, desktop-cli.py, conversations role and engines.cage >=0.2.14")
         if not NAME.match(app_id) or len(app_id) > 40 or app_id in ids:
             fail(f"{name}: desktopApps needs a unique id")
         if not isinstance(app.get("title"), str) or not 0 < len(app["title"].strip()) <= 80:

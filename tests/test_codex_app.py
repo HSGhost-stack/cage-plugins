@@ -418,7 +418,7 @@ class CodexAppTests(unittest.TestCase):
         self.assertNotIn(str(self.home), server.SERVERS)
         wait_for(lambda: any(m.get("exited") for m in self.fake_messages()))
 
-    def test_desktop_and_busy_conversations_are_not_sent_to(self):
+    def test_offline_desktop_and_busy_conversations_are_not_sent_to(self):
         self.use_fake()
         work = str(self.work)
         self.write_log(ONE, [meta(ONE, work, source="vscode", originator="Codex Desktop"), event("user_message", message="hi")])
@@ -429,6 +429,105 @@ class CodexAppTests(unittest.TestCase):
         with self.assertRaises(server.Refused):
             server.stop(self.home, {"id": TWO})
         self.assertEqual(server.SERVERS, {})
+
+    def test_progress_and_answers_do_not_mix(self):
+        self.write_log(ONE, [
+            meta(ONE, str(self.work), source="vscode", originator="Codex Desktop"),
+            event("task_started", turn_id="old"), event("user_message", message="build"),
+            event("agent_message", message="checking"),
+            item("message", role="assistant", phase="commentary", content=[{"type": "output_text", "text": "checking"}]),
+            event("task_complete", last_agent_message="done"),
+            event("task_started", turn_id="new"),
+            event("item_completed", item={"type": "AgentMessage", "phase": "commentary", "text": "progress"}),
+            event("item_completed", item={"type": "AgentMessage", "phase": "partial_answer", "text": "A"}),
+            event("item_completed", item={"type": "AgentMessage", "phase": "final_answer", "text": "B"}),
+            event("task_complete", last_agent_message="B"),
+        ])
+        answer = server.read_conversation(self.home, ONE)
+        self.assertTrue(answer["notice"])
+        self.assertFalse(answer["can_stop"])
+        self.assertEqual([(t["progress"], t["text"]) for t in answer["turns"]], [("checking", "done"), ("progress", "A\n\nB")])
+        self.assertEqual(server.SERVERS, {})
+
+    def desktop(self):
+        # Use the actual JSON-RPC adapter, replacing only the desktop socket.
+        fake = self.home / "desktop.py"
+        script = FAKE_APP_SERVER.replace('originator": "cage_mobile"', 'originator": "Codex Desktop"')
+        script = script.replace('"userAgent": "fake"', '"userAgent": "fake", "codexHome": home')
+        script = script.replace('    elif method == "thread/resume":', '''
+    elif method == "thread/read":
+        out({"id": ident, "result": {"thread": {"id": params["threadId"], "status": {"type": "idle"}}}})
+    elif method == "thread/resume":''')
+        fake.write_text(script)
+        original = server.__file__
+        self.addCleanup(setattr, server, "__file__", original)
+        server.__file__ = str(self.home / "server.py")
+        fake.rename(self.home / "desktop-cli.py")
+        client = server.AppServer(self.home, desktop=True)
+        client.start()
+        server.SERVERS[server.server_key(self.home, "desktop")] = client
+        return client
+
+    def test_desktop_live_progress_approval_and_reconnect(self):
+        self.write_log(ONE, [meta(ONE, str(self.work), source="vscode", originator="Codex Desktop"),
+                             event("user_message", message="hi"), event("task_complete")])
+        offline = server.read_conversation(self.home, ONE)
+        desktop = self.desktop()
+        online = server.read_conversation(self.home, ONE, offline["token"])
+        self.assertFalse(online["notice"])
+        answer = server.send(self.home, {"id": ONE, "text": "check", "request_id": "retry"})
+        self.assertTrue(answer["can_stop"])
+        turn = wait_for(lambda: desktop.active_turn(ONE))
+        info = {"threadId": ONE, "turnId": turn}
+        desktop.notification("item/started", dict(info, item={"id": "p", "type": "agentMessage", "phase": "commentary"}))
+        desktop.notification("item/agentMessage/delta", dict(info, itemId="p", delta="准备"))
+        desktop.notification("item/agentMessage/delta", dict(info, itemId="p", delta="好了"))
+        desktop.notification("item/started", dict(info, item={"id": "a", "type": "agentMessage", "phase": "final_answer"}))
+        desktop.notification("item/agentMessage/delta", dict(info, itemId="a", delta="re"))
+        desktop.notification("item/completed", dict(info, item={"id": "a", "type": "agentMessage", "text": "reply"}))
+        desktop.notification("item/completed", dict(info, item={"id": "r", "type": "reasoning", "text": "hidden"}))
+        desktop.notification("item/agentMessage/delta", dict(info, itemId="missing", delta="bad suffix"))
+        live = server.read_conversation(self.home, ONE, answer["token"])
+        self.assertEqual((live["turns"][-1]["progress"], live["turns"][-1]["text"]), ("准备好了", "reply"))
+        self.assertTrue(live["running"])
+        self.assertNotIn("hidden", json.dumps(live))
+        with self.assertRaises(server.Refused):
+            server.send(self.home, {"id": ONE, "text": "new"})
+        with self.assertRaises(server.Refused):
+            server.send(self.home, {"id": ONE, "text": "different", "request_id": "retry"})
+        approval = wait_for(lambda: server.read_conversation(self.home, ONE)["turns"][-1]["approval"])
+        server.respond(self.home, {"id": ONE, "approval": approval["id"], "allow": True})
+        wait_for(lambda: not server.read_conversation(self.home, ONE)["running"])
+        desktop.stop()
+        self.assertTrue(server.read_conversation(self.home, ONE)["notice"])
+        self.assertNotIn(str(self.home), server.SERVERS)
+
+    def test_desktop_start_retry_stop(self):
+        desktop = self.desktop()
+        params = {"id": "", "source": "desktop", "text": "one", "request_id": "create", "workspace": str(self.work)}
+        answer = server.send(self.home, params)
+        self.assertEqual((answer["id"], answer["source"]), (NEW, "desktop"))
+        self.assertEqual(server.send(self.home, params)["id"], NEW)
+        self.assertEqual(sum(m.get("method") == "turn/start" for m in self.fake_messages()), 1)
+        wait_for(lambda: desktop.live(NEW)["approval"])
+        server.stop(self.home, {"id": NEW})
+        wait_for(lambda: not server.read_conversation(self.home, NEW)["running"])
+        self.assertEqual(server.read_conversation(self.home, NEW)["turns"][-1]["status"], "stopped")
+        self.assertTrue(desktop.alive())
+
+    def test_desktop_active_elsewhere_and_archived_are_not_resumed(self):
+        self.write_log(ONE, [meta(ONE, str(self.work), source="vscode", originator="Codex Desktop")])
+        self.write_log(TWO, [meta(TWO, str(self.work))], folder="archived_sessions")
+        desktop = self.desktop()
+        calls = []
+        def busy(method, params, **kwargs):
+            calls.append(method)
+            return {"thread": {"status": {"type": "active"}}}
+        desktop.request = busy
+        for thread in (ONE, TWO):
+            with self.assertRaises(server.Refused):
+                server.send(self.home, {"id": thread, "text": "more"})
+        self.assertEqual(calls, ["thread/read"])
 
     def test_stdio_protocol(self):
         self.write_log(ONE, [meta(ONE, str(self.work)), event("user_message", message="hello")])

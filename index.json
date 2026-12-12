@@ -1275,8 +1275,8 @@
     },
     {
       "name": "codex-app",
-      "version": "0.2.0",
-      "description": "Runs OpenAI's official Codex desktop app (the ChatGPT app for Linux) in the environment, installed from OpenAI's signed repository at its latest release. The phone lists and reads Codex conversations by project, and continues terminal conversations.",
+      "version": "0.2.1",
+      "description": "Runs OpenAI's official Codex desktop app (the ChatGPT app for Linux) in the environment, installed from OpenAI's signed repository at its latest release. The phone lists and reads Codex conversations by project, streams progress and replies, and starts or continues both desktop and terminal conversations.",
       "permissions": [],
       "author": {
         "name": "Lee-xeo",
@@ -1285,15 +1285,15 @@
       "i18n": {
         "zh-CN": {
           "displayName": "Codex",
-          "description": "在环境中运行 OpenAI 官方的 Codex 桌面应用（Linux 版 ChatGPT 应用），从 OpenAI 签名软件源安装，默认使用最新版本。手机可按项目查看 Codex 对话，并在手机上继续终端里的对话。"
+          "description": "在环境中运行 OpenAI 官方的 Codex 桌面应用（Linux 版 ChatGPT 应用），从 OpenAI 签名软件源安装，默认使用最新版本。手机可按项目查看 Codex 对话，分开展示进度和回答，并可新建或继续桌面与终端对话。"
         },
         "zh-TW": {
           "displayName": "Codex",
-          "description": "在環境中執行 OpenAI 官方的 Codex 桌面應用程式（Linux 版 ChatGPT 應用程式），從 OpenAI 簽署的軟體源安裝，預設使用最新版本。手機可依專案檢視 Codex 對話，並在手機上繼續終端機裡的對話。"
+          "description": "在環境中執行 OpenAI 官方的 Codex 桌面應用程式（Linux 版 ChatGPT 應用程式），從 OpenAI 簽署的軟體源安裝，預設使用最新版本。手機可依專案檢視 Codex 對話，分開顯示進度和回答，並可建立或繼續桌面與終端機對話。"
         },
         "ru": {
           "displayName": "Codex",
-          "description": "Запускает в среде официальное настольное приложение Codex от OpenAI (приложение ChatGPT для Linux), устанавливая последнюю версию из подписанного репозитория OpenAI. Телефон показывает беседы Codex по проектам и может продолжать беседы терминала."
+          "description": "Запускает в среде официальное настольное приложение Codex от OpenAI (приложение ChatGPT для Linux), устанавливая последнюю версию из подписанного репозитория OpenAI. Телефон показывает беседы Codex по проектам и позволяет начать или продолжить беседу в приложении или терминале."
         },
         "ar": {
           "displayName": "Codex",
@@ -1350,7 +1350,7 @@
       ],
       "kind": "guest",
       "engines": {
-        "cage": ">=0.2.13"
+        "cage": ">=0.2.14"
       },
       "contributes": {
         "mcpServers": [
@@ -1385,8 +1385,10 @@
               "codex"
             ],
             "packages": [
-              "git"
-            ]
+              "git",
+              "python3-websockets"
+            ],
+            "cliPathEnv": "CODEX_CLI_PATH"
           }
         ],
         "conversations": [
@@ -1410,6 +1412,7 @@
                 "kind": "desktop",
                 "title": "桌面版",
                 "continue": {
+                  "send": true,
                   "desktop": true
                 }
               }
@@ -1419,9 +1422,9 @@
       },
       "runtime": "python3",
       "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/codex-app/icon.png",
-      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/codex-app-0.2.0.tar.gz",
-      "sha256": "2c1c2e09e4f621382b9a7cfa85944c75cd94014600da9cbc166e7228f97adf16",
-      "bytes": 49911
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/codex-app-0.2.1.tar.gz",
+      "sha256": "b9ffb40456b0ddb3358271519f0ddd046644cd32e553a40c408370107c78777b",
+      "bytes": 54306
     },
     {
       "name": "codex-dispatch",

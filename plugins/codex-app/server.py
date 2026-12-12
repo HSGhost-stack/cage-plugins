@@ -2,7 +2,7 @@
 """Codex conversations, for Cage's phone (the conversations role).
 
 For one account's home at a time, it lists the Codex conversations of a
-project, shows one as a chat, and continues a terminal conversation:
+project, shows one as a chat, and continues a terminal or desktop conversation:
 
   ~/.codex/sessions/**/rollout-*.jsonl(.zst)   the conversation logs Codex
   ~/.codex/archived_sessions/...               writes, live and archived
@@ -18,10 +18,10 @@ project, shows one as a chat, and continues a terminal conversation:
   conversation_respond    thread/start, thread/resume, turn/start,
                           turn/interrupt, and the approvals it asks for
 
-Reading never starts a program. The app-server is started for an account's
-home when the phone first sends something, and stops by itself after some
-minutes without work. Conversations of the desktop app are only read: the
-app keeps its own app-server, and they go on in its window.
+Desktop conversations use a separate client of the window's own server
+over a per-home Unix socket. Reading never starts a Codex server. When
+the window is offline history is still readable. Terminal conversations
+use a private stdio server launched on demand.
 
 Called by Cage only, one JSON-RPC message per line on stdin and stdout.
 """
@@ -30,6 +30,7 @@ import io
 import json
 import os
 import re
+import secrets
 import shlex
 import shutil
 import sqlite3
@@ -40,7 +41,9 @@ import time
 from collections import OrderedDict
 from pathlib import Path
 
-VERSION = "0.2.0"
+VERSION = "0.2.1"
+DESKTOP_NAME = "cage_mobile_desktop"
+OFFLINE = "请在电脑上打开这个账号的 Codex 桌面版。升级插件后需更新或修复一次桌面应用并重新打开窗口。"
 # Codex's program: the one the Codex app installs, else one on the PATH.
 CODEX_PROGRAMS = ("/usr/lib/chatgpt/resources/codex",)
 # How this adapter introduces itself to the app-server; Codex records it as
@@ -89,12 +92,12 @@ TOOLS = [
      "inputSchema": {"type": "object", "required": ["account", "id"],
                      "properties": {"account": ACCOUNT_PROPERTY, "id": {"type": "string"}, "known": {"type": "string"}}}},
     {"name": "conversation_send",
-     "description": "Gives a message to a Codex terminal conversation, or starts one in a project folder, and answers the conversation as it is now.",
+     "description": "Gives a message to a Codex desktop or terminal conversation, or starts one in a project folder, and answers the conversation as it is now.",
      "inputSchema": {"type": "object", "required": ["account", "id", "text"],
                      "properties": {"account": ACCOUNT_PROPERTY, "id": {"type": "string"}, "workspace": {"type": "string"},
                                     "source": {"type": "string"}, "text": {"type": "string"}, "request_id": {"type": "string"}}}},
     {"name": "conversation_stop",
-     "description": "Stops the answer a Codex conversation is giving to a message sent from the phone.",
+     "description": "Stops an active turn on the connected desktop or phone terminal server.",
      "inputSchema": {"type": "object", "required": ["account", "id"],
                      "properties": {"account": ACCOUNT_PROPERTY, "id": {"type": "string"}, "request_id": {"type": "string"}}}},
     {"name": "conversation_respond",
@@ -330,7 +333,7 @@ def source_kind(source, originator):
     return "cli"
 
 
-def thread_rows(home):
+def thread_rows(home, ident=None):
     """Codex's own list of conversations: {id: row}."""
     rows = {}
     for path in sorted(codex_dir(home).glob("state_*.sqlite"), reverse=True):
@@ -338,7 +341,8 @@ def thread_rows(home):
             database = sqlite3.connect("file:%s?mode=ro" % path, uri=True, timeout=1)
             try:
                 database.row_factory = sqlite3.Row
-                for row in database.execute("select * from threads"):
+                query = "select * from threads" + (" where id = ?" if ident else "")
+                for row in database.execute(query, (ident,) if ident else ()):
                     row = dict(row)
                     if isinstance(row.get("id"), str) and row["id"] not in rows:
                         rows[row["id"]] = row
@@ -352,7 +356,7 @@ def thread_rows(home):
 
 
 def thread_row(home, conversation):
-    return thread_rows(home).get(conversation) or {}
+    return thread_rows(home, conversation).get(conversation) or {}
 
 
 def row_title(row):
@@ -679,7 +683,7 @@ class Transcript(Incremental):
             self.user_message(user_text(payload.get("message")), "event")
         elif kind == "agent_message":
             if isinstance(payload.get("message"), str):
-                self.ensure_turn()["texts"]["event"].append(payload["message"])
+                self.ensure_turn()["texts"]["event"].append((payload.get("phase"), payload["message"]))
         elif kind == "context_compacted":
             self.note_compaction()
         elif kind == "exec_command_end":
@@ -704,7 +708,7 @@ class Transcript(Incremental):
             return
         if kind in ("agentMessage", "agent_message"):
             if done:
-                self.ensure_turn()["texts"]["item"].append(agent_text(item))
+                self.ensure_turn()["texts"]["item"].append((item.get("phase"), agent_text(item)))
             return
         if kind in ("contextCompaction", "context_compaction"):
             self.note_compaction()
@@ -739,7 +743,7 @@ class Transcript(Incremental):
             text = "\n".join(p.get("text", "") for p in payload.get("content") or []
                              if isinstance(p, dict) and p.get("type") == "output_text")
             if text.strip():
-                self.ensure_turn()["texts"]["response"].append(text)
+                self.ensure_turn()["texts"]["response"].append((payload.get("phase"), text))
 
     def view(self):
         """The turns as the phone gets them, before the history bound."""
@@ -747,20 +751,28 @@ class Transcript(Incremental):
         for turn in self.turns:
             prompts = turn["prompts"]["item"] or turn["prompts"]["event"]
             texts = turn["texts"]["item"] or turn["texts"]["event"] or turn["texts"]["response"]
-            if not texts and turn["last_message"]:
-                texts = [turn["last_message"]]
+            # A legacy agent_message sometimes lacks the phase carried by
+            # the matching response_item. Never guess it from punctuation.
+            responses = turn["texts"]["response"]
+            if responses and [v for _, v in texts] == [v for _, v in responses]:
+                texts = [(phase or other, v) for (phase, v), (other, _) in zip(texts, responses)]
+            comments = [v for phase, v in texts if phase == "commentary"]
+            replies = [v for phase, v in texts if phase != "commentary"]
+            if not replies and turn["last_message"] and turn["last_message"] not in comments:
+                replies = [turn["last_message"]]
             newer = any(entry["kind"] == "item" for entry in turn["entries"])
             tools = [dict(entry["tool"]) for entry in turn["entries"]
                      if entry["kind"] == "both" or entry["kind"] == ("item" if newer else "response")]
             prompt, cut_prompt = clip("\n\n".join(prompts), PROMPT_LIMIT)
-            text, cut_text = clip("\n\n".join(t.strip() for t in texts if t.strip()), REPLY_LIMIT)
+            text, cut_text = clip("\n\n".join(t.strip() for t in replies if t.strip()), REPLY_LIMIT)
+            progress, cut_progress = clip("\n\n".join(t.strip() for t in comments if t.strip()), PROMPT_LIMIT)
             for tool in tools:
                 tool["detail"] = clip(tool["detail"], DETAIL_LIMIT)[0]
-            if not (prompt or text or tools or turn["error"]):
+            if not (prompt or progress or text or tools or turn["error"]):
                 continue
-            turns.append({"id": turn["id"], "prompt": prompt, "text": text, "tools": tools[-TOOLS_PER_TURN:],
+            turns.append({"id": turn["id"], "prompt": prompt, "progress": progress, "text": text, "tools": tools[-TOOLS_PER_TURN:],
                           "status": turn["status"], "error": clip(turn["error"], 2000)[0], "approval": None,
-                          "truncated": cut_prompt or cut_text or len(tools) > TOOLS_PER_TURN})
+                          "truncated": cut_prompt or cut_progress or cut_text or len(tools) > TOOLS_PER_TURN})
         return turns
 
 
@@ -809,6 +821,7 @@ class Summary(Incremental):
                 self.prompt = "" if injected(text) else title_of(text)
 
 
+RECENT_LOGS = OrderedDict()
 SUMMARIES = {}
 TRANSCRIPTS = OrderedDict()
 CACHE_LOCK = threading.Lock()
@@ -868,7 +881,6 @@ def list_conversations(home, workspaces):
     if not folders:
         return {"conversations": []}
     rows = thread_rows(home)
-    server = SERVERS.get(str(home))
     seen, found, now = set(), [], time.time()
     logs = all_logs(home)
     with CACHE_LOCK:
@@ -891,7 +903,8 @@ def list_conversations(home, workspaces):
             if facts["subtask"] or not facts["workspace"] or not within(facts["workspace"], folders):
                 continue
             running = summary.open and now - mtime / 1e9 < RUNNING_STALE
-            if server is not None and server.active_turn(ident):
+            owner = SERVERS.get(server_key(home, facts["source"]))
+            if owner is not None and owner.active_turn(ident):
                 running = True
             others = summary.later - {facts["source"]}
             found.append({"id": ident, "source": facts["source"], "also": sorted(others)[0] if others else "",
@@ -908,8 +921,18 @@ def list_conversations(home, workspaces):
 def find_log(home, conversation):
     """(path, size, mtime_ns, archived) of a conversation's log, the one
     written last; None when it has none."""
+    cached = RECENT_LOGS.get((str(home), conversation))
+    if cached:
+        try:
+            stat = cached[0].stat()
+            return cached[0], stat.st_size, stat.st_mtime_ns, cached[1]
+        except OSError:
+            RECENT_LOGS.pop((str(home), conversation), None)
     for entry in all_logs(home):
         if log_conversation(entry[0]) == conversation:
+            RECENT_LOGS[(str(home), conversation)] = (entry[0], entry[3])
+            while len(RECENT_LOGS) > TRANSCRIPTS_KEPT:
+                RECENT_LOGS.popitem(last=False)
             return entry
     return None
 
@@ -917,12 +940,33 @@ def find_log(home, conversation):
 def read_conversation(home, conversation, known=None):
     if not isinstance(conversation, str) or not CONVERSATION_ID.match(conversation):
         raise Refused("对话编号无效")
-    server = SERVERS.get(str(home))
-    live = server.live(conversation) if server is not None else None
     entry = find_log(home, conversation)
+    row = thread_row(home, conversation)
+    if entry is not None:
+        with CACHE_LOCK:
+            summary = summary_of(*entry[:3])
+        facts = describe_conversation(home, conversation, summary.meta if summary else {}, row, entry[3])
+        source = facts["source"]
+    else:
+        # A newly started thread has no rollout until the first message.
+        source = "desktop" if known_thread(home, "desktop", conversation) else "cli"
+        facts = describe_conversation(home, conversation, {}, row, False)
+        facts["source"] = source
+    server = SERVERS.get(server_key(home, source))
+    notice = ""
+    if source == "desktop" and not facts["archived"] and not facts["subtask"]:
+        try:
+            server = server_for(home, source)
+            if entry:
+                server.watch(conversation)
+        except Refused:
+            notice = OFFLINE
+            server = None
+    live = server.live(conversation) if server and server.alive() else None
     if entry is None and live is None:
         raise Refused("这个账号里没有这段对话")
-    row = thread_row(home, conversation)
+    if facts["archived"] or facts["subtask"]:
+        notice = "已归档或子任务对话仅供查看"
     if entry is not None:
         path, size, mtime, archived = entry
         token = "%x.%x" % (size, mtime)
@@ -930,7 +974,9 @@ def read_conversation(home, conversation, known=None):
         path, size, mtime, archived = None, 0, time.time_ns(), False
         token = "new"
     if live is not None:
-        token += ".%d" % live["generation"]
+        token += ".%s.%d" % (server.instance, live["generation"])
+    if notice:
+        token += ".archived" if facts["archived"] else ".readonly"
     stale = time.time() - mtime / 1e9 >= RUNNING_STALE
     if stale:
         token += ".s"  # A turn left open reads as interrupted from now on.
@@ -941,8 +987,6 @@ def read_conversation(home, conversation, known=None):
         if transcript is None:
             raise Refused("读不了这段对话的记录")
         turns = transcript.view()
-        meta = transcript.meta
-    facts = describe_conversation(home, conversation, meta, row, archived)
     if live is not None:
         turns = overlay(turns, live)
     if turns and turns[-1]["status"] == "running" and stale and not (live and live["active"]):
@@ -950,7 +994,8 @@ def read_conversation(home, conversation, known=None):
     running = bool(turns) and turns[-1]["status"] in ("running", "queued") or bool(live and live["active"])
     turns, truncated = bounded(turns)
     title = facts["title"] or (title_of(turns[0]["prompt"]) if turns else "") or "（无标题）"
-    return {"id": conversation, "token": token, "unchanged": False, "title": title, "source": facts["source"],
+    return {"id": conversation, "token": token, "unchanged": False, "notice": notice,
+            "can_stop": bool(live and live["active"]), "title": title, "source": facts["source"],
             "workspace": facts["workspace"] or (live or {}).get("workspace", ""), "updated_at": updated_at(row, mtime),
             "running": running, "truncated": truncated, "turns": turns}
 
@@ -967,6 +1012,21 @@ def overlay(turns, live):
     if live["active"] and turns and turns[-1]["status"] not in ("running", "queued"):
         if turns[-1]["id"] == live["active"]:
             turns[-1]["status"] = "running"
+    stream = live.get("stream")
+    if stream:
+        target = next((t for t in reversed(turns) if t["id"] == stream["id"]), None)
+        if target is None and live["active"] == stream["id"]:
+            target = dict(stream)
+            turns.append(target)
+        if target is not None and target["status"] == "running":
+            for field in ("prompt", "progress", "text", "error"):
+                if stream.get(field) and len(stream[field]) >= len(target.get(field, "")):
+                    target[field] = stream[field]
+            tools = {t["id"]: t for t in target["tools"]}
+            tools.update((t["id"], t) for t in stream["tools"])
+            target["tools"] = list(tools.values())[-TOOLS_PER_TURN:]
+            target["status"] = stream["status"]
+            target["truncated"] |= stream["truncated"]
     if live.get("approval"):
         if not turns:
             turns.append({"id": live["active"] or "approval", "prompt": "", "text": "", "tools": [], "status": "running",
@@ -1000,8 +1060,13 @@ def codex_command():
 class AppServer:
     """`codex app-server` for one account's home, spoken to over stdio."""
 
-    def __init__(self, home):
+    def __init__(self, home, desktop=False):
         self.home = home
+        self.desktop = desktop
+        self.instance = secrets.token_hex(6)
+        self.streams = OrderedDict()
+        self.watched = {}
+        self.completed = {}
         self.lock = threading.RLock()
         self.child = None
         self.next_id = 0
@@ -1013,25 +1078,33 @@ class AppServer:
         self.changes = OrderedDict()  # file-change item -> its changes, for approvals
         self.generation = {}   # thread -> counter of changes the log does not show
         self.loaded = set()
-        self.requests = OrderedDict()  # request_id -> thread
+        self.requests = OrderedDict()  # request id -> original input and resulting thread
         self.approvals = 0
         self.last_used = time.monotonic()
 
     # -- process
 
     def start(self):
-        command = codex_command()
+        if self.desktop:
+            command = [sys.executable, str(Path(__file__).with_name("desktop-cli.py")), "--phone-client"]
+        else:
+            program = codex_command()
+            command = program + ["app-server"] if program else None
         if not command:
             raise Refused("环境里没有安装 Codex")
         env = dict(os.environ, CODEX_HOME=str(codex_dir(self.home)), HOME=str(self.home))
         try:
-            self.child = subprocess.Popen(command + ["app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            self.child = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                           stderr=subprocess.DEVNULL, cwd=str(self.home), env=env)
         except OSError as failure:
             raise Refused("启动 Codex 失败：%s" % failure)
         threading.Thread(target=self.read, args=(self.child,), daemon=True).start()
         try:
-            self.request("initialize", {"clientInfo": {"name": CLIENT_NAME, "title": CLIENT_TITLE, "version": VERSION}})
+            name = DESKTOP_NAME if self.desktop else CLIENT_NAME
+            hello = self.request("initialize", {"clientInfo": {"name": name, "title": CLIENT_TITLE, "version": VERSION}},
+                                 timeout=5 if self.desktop else REQUEST_SECONDS)
+            if self.desktop and Path(hello.get("codexHome") or "").resolve() != codex_dir(self.home).resolve():
+                raise Refused("桌面服务使用了其他账号目录")
             self.notify("initialized")
         except Refused:
             self.stop()
@@ -1170,9 +1243,17 @@ class AppServer:
         turn = params.get("turn") if isinstance(params.get("turn"), dict) else {}
         with self.lock:
             if method == "turn/started" and thread:
+                self.begin_stream(thread, turn.get("id"))
                 self.active[thread] = turn.get("id") or self.active.get(thread) or "turn"
                 self.bump(thread)
             elif method == "turn/completed" and thread:
+                self.completed[thread] = turn.get("id")
+                stream = self.streams.get(thread)
+                if stream and stream.current["id"] == turn.get("id"):
+                    stream.current["status"] = {"interrupted": "stopped", "failed": "failed"}.get(turn.get("status"), "completed")
+                    stream.current["error"] = get(turn.get("error"), "message") or ""
+                if self.active.get(thread) and turn.get("id") and self.active[thread] != turn["id"]:
+                    return
                 if self.active.get(thread) in (None, turn.get("id")) or not turn.get("id"):
                     self.active.pop(thread, None)
                 for key in [k for k, p in self.pending.items() if p["thread"] == thread]:
@@ -1181,20 +1262,98 @@ class AppServer:
                 self.bump(thread)
             elif method == "serverRequest/resolved":
                 for key in [k for k, p in self.pending.items() if p["rpc"] == params.get("requestId")]:
-                    del self.pending[key]
-                self.bump(thread)
-            elif method == "item/started":
+                    self.bump(self.pending.pop(key)["thread"])
+            elif thread and method in ("item/started", "item/completed", "item/agentMessage/delta"):
+                self.stream_item(thread, method, params)
                 item = params.get("item") if isinstance(params.get("item"), dict) else {}
                 if item.get("type") == "fileChange" and item.get("id"):
-                    self.changes[item["id"]] = item.get("changes") or []
+                    self.changes[(thread, item["id"])] = item.get("changes") or []
                     while len(self.changes) > 32:
                         self.changes.popitem(last=False)
             elif method == "thread/closed" and thread:
                 self.loaded.discard(thread)
+                self.watched.pop(thread, None)
+                self.active.pop(thread, None)
+                self.bump(thread)
+
+    def begin_stream(self, thread, ident):
+        if not ident:
+            return
+        stream = self.streams.get(thread)
+        if stream and stream.current["id"] == ident:
+            return
+        stream = Transcript()
+        stream.new_turn(ident, "running")
+        stream.messages = OrderedDict()
+        self.streams[thread] = stream
+        self.streams.move_to_end(thread)
+        while len(self.streams) > TRANSCRIPTS_KEPT:
+            self.streams.popitem(last=False)
+
+    def stream_item(self, thread, method, params):
+        turn = params.get("turnId") or self.active.get(thread)
+        if not turn or self.completed.get(thread) == turn or self.active.get(thread, turn) != turn:
+            return
+        self.begin_stream(thread, turn)
+        stream = self.streams[thread]
+        item = params.get("item") or {}
+        key = params.get("itemId") or item.get("id")
+        if key and (method == "item/agentMessage/delta" or item.get("type") == "agentMessage"):
+            phase, text = stream.messages.get(key, (None, ""))
+            if method == "item/agentMessage/delta":
+                # Joined mid-item without its start: the missing prefix and
+                # phase arrive with item/completed. Never show a stray suffix.
+                if key not in stream.messages:
+                    return
+                text += params.get("delta") or ""
+            else:
+                phase, text = item.get("phase") or phase, agent_text(item) or text
+            stream.messages[key] = (phase, text[:REPLY_LIMIT + 1])
+            stream.current["texts"]["item"] = list(stream.messages.values())
+        elif item.get("type") == "userMessage":
+            if method == "item/completed":
+                stream.current["prompts"]["item"] = [user_text(item.get("content"))]
+        elif describe_item(item):
+            stream.item(item, method == "item/completed")
+        else:
+            return
+        self.bump(thread)
+
+    def watch(self, thread, sending=False):
+        """Only join already-loaded conversations while reading. Recheck the
+        desktop before sending, even when our local log still looks idle."""
+        if not sending and (thread in self.loaded or time.monotonic() < self.watched.get(thread, 0)):
+            return
+        status = self.request("thread/read", {"threadId": thread}, timeout=4).get("thread", {}).get("status", {})
+        state = status.get("type")
+        if sending and state == "active":
+            raise Refused("上一条消息还在回答中")
+        if state not in ("idle", "active"):
+            if sending and state != "notLoaded":
+                raise Refused("无法确认桌面会话状态，请在电脑上检查窗口")
+            self.watched[thread] = time.monotonic() + 3
+            return
+        self.resume(thread)
+        if state == "active" and not self.active_turn(thread):
+            # Joining mid-answer: recover the prefix that preceded our subscription.
+            page = self.request("thread/turns/list", {"threadId": thread, "limit": 1, "itemsView": "full"}, timeout=4)
+            for turn in page.get("data", []):
+                ident = turn.get("id")
+                with self.lock:
+                    if not ident or turn.get("status") != "inProgress" or self.completed.get(thread) == ident:
+                        continue
+                    self.active[thread] = ident
+                    self.begin_stream(thread, ident)
+                    for item in turn.get("items", []):
+                        self.stream_item(thread, "item/completed", {"turnId": ident, "item": item})
+                    self.bump(thread)
 
     def server_request(self, ident, method, params):
         approval = self.approval_of(method, params)
         if approval is None:
+            if self.desktop:
+                # Another client (the desktop) can handle forms and questions.
+                return
             refusal = {
                 "item/tool/requestUserInput": "手机端不能回答这个问题",
                 "mcpServer/elicitation/request": "手机端不能填写这个表单",
@@ -1207,7 +1366,7 @@ class AppServer:
         thread = params.get("threadId") or params.get("conversationId") or ""
         with self.lock:
             self.approvals += 1
-            key = "approval-%d" % self.approvals
+            key = "approval-%s-%d" % (self.instance, self.approvals)
             self.pending[key] = {"rpc": ident, "method": method, "params": params, "thread": thread,
                                  "view": {"id": key, "tool": approval[0], "input": approval[1], "preview": approval[2]}}
             self.bump(thread)
@@ -1225,7 +1384,7 @@ class AppServer:
                                   "reason": params.get("reason")}), False
         if method == "item/fileChange/requestApproval":
             with self.lock:
-                changes = self.changes.get(params.get("itemId")) or []
+                changes = self.changes.get((params.get("threadId"), params.get("itemId"))) or []
             files, diff = [], ""
             for change in changes if isinstance(changes, list) else []:
                 if isinstance(change, dict):
@@ -1278,7 +1437,10 @@ class AppServer:
             if thread not in self.generation and thread not in self.sent and thread not in self.active:
                 return None
             approval = next((p["view"] for p in self.pending.values() if p["thread"] == thread), None)
+            stream = self.streams.get(thread)
+            turns = stream.view() if stream else []
             return {"generation": self.generation.get(thread, 0), "active": self.active.get(thread),
+                    "stream": turns[-1] if turns else None,
                     "sent": self.sent.get(thread), "approval": approval, "workspace": self.workspaces.get(thread, "")}
 
     def start_thread(self, workspace):
@@ -1296,7 +1458,9 @@ class AppServer:
         with self.lock:
             if thread in self.loaded:
                 return
-        self.request("thread/resume", {"threadId": thread, "excludeTurns": True})
+        response = self.request("thread/resume", {"threadId": thread, "excludeTurns": True})
+        if response.get("thread", {}).get("id") != thread:
+            raise Refused("Codex 返回了其他对话")
         with self.lock:
             self.loaded.add(thread)
 
@@ -1304,7 +1468,7 @@ class AppServer:
         result = self.request("turn/start", {"threadId": thread, "input": [{"type": "text", "text": text, "text_elements": []}]})
         turn = (result.get("turn") or {}).get("id") or ""
         with self.lock:
-            if turn and (result.get("turn") or {}).get("status") in (None, "inProgress"):
+            if turn and self.completed.get(thread) != turn and (result.get("turn") or {}).get("status") in (None, "inProgress"):
                 self.active.setdefault(thread, turn)
             self.sent[thread] = {"turn": turn, "prompt": text, "at": time.time()}
             self.bump(thread)
@@ -1325,21 +1489,41 @@ SERVERS_LOCK = threading.Lock()
 JANITOR = None
 
 
-def server_for(home):
+def server_key(home, source):
+    return (str(home), "desktop") if source == "desktop" else str(home)
+
+
+def known_thread(home, source, thread):
+    server = SERVERS.get(server_key(home, source))
+    return server and server.alive() and server.live(thread) is not None
+
+
+def server_for(home, source="cli"):
     """The account's app-server, started when it is not running."""
     global JANITOR
-    key = str(home)
+    key = server_key(home, source)
     with SERVERS_LOCK:
         server = SERVERS.get(key)
         if server is not None and server.alive():
             server.touch()
             return server
-        server = AppServer(home)
+        if source == "desktop":
+            socket = codex_dir(home) / "mobile.sock"
+            # Codex creates a symlink to its private runtime socket. Verify
+            # codexHome during initialize before any conversation operation.
+            if not socket.is_socket():
+                raise Refused(OFFLINE)
+        server = AppServer(home, desktop=source == "desktop")
         SERVERS[key] = server
         if JANITOR is None or not JANITOR.is_alive():
             JANITOR = threading.Thread(target=janitor, daemon=True)
             JANITOR.start()
-    server.start()
+    try:
+        server.start()
+    except Refused:
+        if server.desktop:
+            raise Refused(OFFLINE)
+        raise
     return server
 
 
@@ -1390,8 +1574,8 @@ def send(home, arguments):
     if conversation:
         if not isinstance(conversation, str) or not CONVERSATION_ID.match(conversation):
             raise Refused("对话编号无效")
-        server = SERVERS.get(str(home))
-        known = server is not None and server.alive() and server.live(conversation) is not None
+        source = "desktop" if known_thread(home, "desktop", conversation) else "cli"
+        known = known_thread(home, source, conversation)
         entry = find_log(home, conversation)
         if entry is None and not known:
             raise Refused("这个账号里没有这段对话")
@@ -1400,33 +1584,42 @@ def send(home, arguments):
                 summary = summary_of(entry[0], entry[1], entry[2])
             meta = summary.meta if summary else {}
             facts = describe_conversation(home, conversation, meta, thread_row(home, conversation), entry[3])
-            if facts["source"] == "desktop":
-                raise Refused("这是桌面版的对话，请在 Codex 桌面窗口里继续")
+            if facts["archived"] or facts["subtask"]:
+                raise Refused("已归档或子任务对话仅供查看")
+            source = facts["source"]
+            server = SERVERS.get(server_key(home, source))
             fresh = time.time() - entry[2] / 1e9 < RUNNING_STALE
             if summary and summary.open and fresh and not (server and server.active_turn(conversation)):
                 raise Refused("这段对话正在别处进行中，请等这一轮结束后再发")
     else:
         source = arguments.get("source") or "cli"
-        if source != "cli":
-            raise Refused("新对话只能作为 CLI 对话开始；桌面版请在 Codex 桌面窗口里新建")
+        if source not in ("cli", "desktop"):
+            raise Refused("未知的会话来源")
         workspace = folder_of(arguments.get("workspace"))
         if not workspace or not os.path.isdir(workspace):
             raise Refused("项目文件夹不存在")
-    server = server_for(home)
+    server = server_for(home, source)
     with server.lock:
         done = server.requests.get(request) if request else None
     if done:
-        return read_conversation(home, done)
+        if done[0] != conversation or done[1] != text or done[2] != arguments.get("workspace"):
+            raise Refused("发送编号已用于其他消息")
+        return read_conversation(home, done[3])
+    original = conversation
     if not conversation:
         conversation = server.start_thread(workspace)
     else:
         if server.active_turn(conversation):
             raise Refused("上一条消息还在回答中")
+        if server.desktop:
+            server.watch(conversation, sending=True)
         server.resume(conversation)
+        if server.active_turn(conversation):
+            raise Refused("上一条消息还在回答中")
     server.start_turn(conversation, text)
     if request:
         with server.lock:
-            server.requests[request] = conversation
+            server.requests[request] = (original, text, arguments.get("workspace"), conversation)
             while len(server.requests) > 256:
                 server.requests.popitem(last=False)
     return read_conversation(home, conversation)
@@ -1436,7 +1629,8 @@ def stop(home, arguments):
     conversation = arguments.get("id")
     if not isinstance(conversation, str) or not CONVERSATION_ID.match(conversation):
         raise Refused("对话编号无效")
-    server = SERVERS.get(str(home))
+    source = read_conversation(home, conversation)["source"]
+    server = SERVERS.get(server_key(home, source))
     if server is None or not server.alive() or not server.interrupt(conversation):
         answer = read_conversation(home, conversation)
         if answer.get("running"):
@@ -1451,7 +1645,8 @@ def respond(home, arguments):
         raise Refused("对话编号无效")
     if not isinstance(key, str) or not SAFE_ID.match(key) or not isinstance(arguments.get("allow"), bool):
         raise Refused("缺少审批编号或决定")
-    server = SERVERS.get(str(home))
+    source = read_conversation(home, conversation)["source"]
+    server = SERVERS.get(server_key(home, source))
     if server is None or not server.alive():
         raise Refused("这个审批已经失效：Codex 已停止")
     server.respond(conversation, key, arguments["allow"])
