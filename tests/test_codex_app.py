@@ -139,6 +139,7 @@ class CodexAppTests(unittest.TestCase):
         (self.home / ".codex").mkdir()
         self.work = self.home / "work"
         (self.work / "sub").mkdir(parents=True)
+        server.SENT_REQUESTS.clear()
         server.SUMMARIES.clear()
         server.TRANSCRIPTS.clear()
         self.addCleanup(server.stop_all)
@@ -528,6 +529,51 @@ class CodexAppTests(unittest.TestCase):
             with self.assertRaises(server.Refused):
                 server.send(self.home, {"id": thread, "text": "more"})
         self.assertEqual(calls, ["thread/read"])
+
+    def test_account_switch_preserves_incremental_cache_and_prunes_only_local_logs(self):
+        first = self.write_log(ONE, [meta(ONE, str(self.work)), event("user_message", message="first")])
+        self.listed(str(self.work))
+        cached = server.SUMMARIES[str(first)]
+        original, self.home = self.home, self.home / "other #1?"
+        second = self.write_log(ONE, [meta(ONE, str(self.work)), event("user_message", message="second")])
+        self.write_threads([(ONE, "", "vscode", "user", "Codex Desktop", str(self.work), "second", "Other", 0, 100, None)])
+        self.assertEqual(self.listed(str(self.work))[ONE]["title"], "Other")
+        self.assertIs(server.SUMMARIES[str(first)], cached)
+        second.unlink()
+        self.assertFalse(self.listed(str(self.work)))
+        self.assertNotIn(str(second), server.SUMMARIES)
+        self.home = original
+        self.assertEqual(self.listed(str(self.work))[ONE]["title"], "first")
+        self.assertIs(server.SUMMARIES[str(first)], cached)
+
+    def test_desktop_retry_after_disconnect_never_creates_a_second_thread(self):
+        desktop = self.desktop()
+        args = {"id": "", "text": "go", "request_id": "repeat", "source": "desktop", "workspace": str(self.work)}
+        server.send(self.home, args)
+        wait_for(lambda: desktop.live(NEW)["approval"])
+        desktop.stop()
+        self.assertEqual(server.send(self.home, args)["id"], NEW)
+        with self.assertRaises(server.Refused):
+            server.send(self.home, dict(args, source="cli"))
+        self.assertEqual(sum(m.get("method") == "turn/start" for m in self.fake_messages()), 1)
+        self.assertNotIn(str(self.home), server.SERVERS)
+
+    def test_new_conversation_needs_an_explicit_source(self):
+        self.use_fake()
+        with self.assertRaisesRegex(server.Refused, "会话来源"):
+            server.send(self.home, {"workspace": str(self.work), "text": "go"})
+        self.assertEqual(self.fake_messages(), [])
+
+    def test_history_byte_limit_keeps_latest_and_counts_multibyte_text(self):
+        turns = [{"text": "中文" * 100}, {"text": "reply"}, {"text": "检查进度"}]
+        self.addCleanup(setattr, server, "HISTORY_LIMIT", server.HISTORY_LIMIT)
+        server.HISTORY_LIMIT = len(json.dumps(turns[1:], ensure_ascii=False).encode())
+        self.assertEqual(server.bounded(turns), (turns[1:], True))
+        server.HISTORY_LIMIT -= 1
+        self.assertEqual(server.bounded(turns), (turns[2:], True))
+        server.HISTORY_LIMIT = 1
+        self.assertEqual(server.bounded(turns[2:]), (turns[2:], False))
+        self.assertEqual(server.bounded([]), ([], False))
 
     def test_stdio_protocol(self):
         self.write_log(ONE, [meta(ONE, str(self.work)), event("user_message", message="hello")])

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Codex conversations, for Cage's phone (the conversations role).
+"""Codex conversations for the desktop workbench and phone (the conversations role).
 
 For one account's home at a time, it lists the Codex conversations of a
 project, shows one as a chat, and continues a terminal or desktop conversation:
@@ -26,6 +26,7 @@ use a private stdio server launched on demand.
 Called by Cage only, one JSON-RPC message per line on stdin and stdout.
 """
 
+import hashlib
 import io
 import json
 import os
@@ -41,7 +42,7 @@ import time
 from collections import OrderedDict
 from pathlib import Path
 
-VERSION = "0.2.1"
+VERSION = "0.2.2"
 DESKTOP_NAME = "cage_mobile_desktop"
 OFFLINE = "请在电脑上打开这个账号的 Codex 桌面版。升级插件后需更新或修复一次桌面应用并重新打开窗口。"
 # Codex's program: the one the Codex app installs, else one on the PATH.
@@ -49,7 +50,7 @@ CODEX_PROGRAMS = ("/usr/lib/chatgpt/resources/codex",)
 # How this adapter introduces itself to the app-server; Codex records it as
 # the originator of the conversations it starts.
 CLIENT_NAME = "cage_mobile"
-CLIENT_TITLE = "Cage (phone)"
+CLIENT_TITLE = "Cage"
 
 LOG_FOLDERS = ("sessions", "archived_sessions")
 CONVERSATION_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -97,7 +98,7 @@ TOOLS = [
                      "properties": {"account": ACCOUNT_PROPERTY, "id": {"type": "string"}, "workspace": {"type": "string"},
                                     "source": {"type": "string"}, "text": {"type": "string"}, "request_id": {"type": "string"}}}},
     {"name": "conversation_stop",
-     "description": "Stops an active turn on the connected desktop or phone terminal server.",
+     "description": "Stops the current turn of a connected desktop or terminal conversation.",
      "inputSchema": {"type": "object", "required": ["account", "id"],
                      "properties": {"account": ACCOUNT_PROPERTY, "id": {"type": "string"}, "request_id": {"type": "string"}}}},
     {"name": "conversation_respond",
@@ -338,10 +339,19 @@ def thread_rows(home, ident=None):
     rows = {}
     for path in sorted(codex_dir(home).glob("state_*.sqlite"), reverse=True):
         try:
-            database = sqlite3.connect("file:%s?mode=ro" % path, uri=True, timeout=1)
+            database = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)
             try:
                 database.row_factory = sqlite3.Row
-                query = "select * from threads" + (" where id = ?" if ident else "")
+                # Project lists poll across accounts. Skip large columns such
+                # as instructions and keep only metadata this adapter reads.
+                available = {r["name"] for r in database.execute("pragma table_info(threads)")}
+                fields = ("id", "source", "thread_source", "originator", "cwd", "name", "title", "first_user_message",
+                          "preview", "archived", "updated_at", "updated_at_ms")
+                if "id" not in available:
+                    continue
+                query = "select " + ",".join(k for k in fields if k in available) + " from threads"
+                if ident:
+                    query += " where id = ?"
                 for row in database.execute(query, (ident,) if ident else ()):
                     row = dict(row)
                     if isinstance(row.get("id"), str) and row["id"] not in rows:
@@ -885,7 +895,10 @@ def list_conversations(home, workspaces):
     logs = all_logs(home)
     with CACHE_LOCK:
         live = {str(path) for path, _, _, _ in logs}
-        for key in [k for k in SUMMARIES if k not in live]:
+        # Another account may have just populated its own cache. Only
+        # prune files in the directories actually scanned on this call.
+        prefixes = tuple(str(codex_dir(home) / folder) + "/" for folder in LOG_FOLDERS)
+        for key in [k for k in SUMMARIES if k.startswith(prefixes) and k not in live]:
             del SUMMARIES[key]
         for path, size, mtime, archived in logs:
             ident = log_conversation(path)
@@ -1038,11 +1051,16 @@ def overlay(turns, live):
 
 def bounded(turns):
     """Drops the earliest turns until the history fits what one answer carries."""
-    truncated = False
-    while len(turns) > 1 and len(json.dumps(turns, ensure_ascii=False).encode()) > HISTORY_LIMIT:
-        turns = turns[1:]
-        truncated = True
-    return turns, truncated
+    # Count JSON bytes from the newest turn backwards. Re-encoding
+    # every suffix made long transcripts slow on both polling clients.
+    size = 2  # []
+    for index in range(len(turns) - 1, -1, -1):
+        size += len(json.dumps(turns[index], ensure_ascii=False).encode())
+        if size > HISTORY_LIMIT:
+            first = min(index + 1, len(turns) - 1)
+            return turns[first:], first > 0
+        size += 2  # comma and space before the next turn
+    return turns, False
 
 
 # ---------------------------------------------------------------------------
@@ -1078,7 +1096,6 @@ class AppServer:
         self.changes = OrderedDict()  # file-change item -> its changes, for approvals
         self.generation = {}   # thread -> counter of changes the log does not show
         self.loaded = set()
-        self.requests = OrderedDict()  # request id -> original input and resulting thread
         self.approvals = 0
         self.last_used = time.monotonic()
 
@@ -1355,8 +1372,8 @@ class AppServer:
                 # Another client (the desktop) can handle forms and questions.
                 return
             refusal = {
-                "item/tool/requestUserInput": "手机端不能回答这个问题",
-                "mcpServer/elicitation/request": "手机端不能填写这个表单",
+                "item/tool/requestUserInput": "当前会话面板不能回答这个问题",
+                "mcpServer/elicitation/request": "当前会话面板不能填写这个表单",
             }.get(method, "这个客户端不支持该请求")
             if method == "mcpServer/elicitation/request":
                 self.reply(ident, {"action": "decline", "content": None})
@@ -1487,6 +1504,9 @@ class AppServer:
 SERVERS = {}
 SERVERS_LOCK = threading.Lock()
 JANITOR = None
+# MCP calls are served serially. A client can retry a send after its
+# desktop connection was replaced. Keep only a fingerprint and thread id.
+SENT_REQUESTS = OrderedDict()
 
 
 def server_key(home, source):
@@ -1569,8 +1589,19 @@ def send(home, arguments):
         raise Refused("消息不能为空")
     if len(text.encode()) > PROMPT_LIMIT:
         raise Refused("消息超过 32 KiB")
-    request = arguments.get("request_id") if isinstance(arguments.get("request_id"), str) else ""
+    request = arguments.get("request_id") or ""
+    if not isinstance(request, str) or len(request) > 128:
+        raise Refused("发送编号无效")
     conversation = arguments.get("id") or ""
+    if request:
+        key = (str(home), request)
+        payload = [conversation, arguments.get("source"), arguments.get("workspace"), text]
+        fingerprint = hashlib.sha256(json.dumps(payload, ensure_ascii=False).encode()).digest()
+        done = SENT_REQUESTS.get(key)
+        if done:
+            if done[0] != fingerprint:
+                raise Refused("发送编号已用于其他消息")
+            return read_conversation(home, done[1])
     if conversation:
         if not isinstance(conversation, str) or not CONVERSATION_ID.match(conversation):
             raise Refused("对话编号无效")
@@ -1592,20 +1623,13 @@ def send(home, arguments):
             if summary and summary.open and fresh and not (server and server.active_turn(conversation)):
                 raise Refused("这段对话正在别处进行中，请等这一轮结束后再发")
     else:
-        source = arguments.get("source") or "cli"
+        source = arguments.get("source")
         if source not in ("cli", "desktop"):
             raise Refused("未知的会话来源")
         workspace = folder_of(arguments.get("workspace"))
         if not workspace or not os.path.isdir(workspace):
             raise Refused("项目文件夹不存在")
     server = server_for(home, source)
-    with server.lock:
-        done = server.requests.get(request) if request else None
-    if done:
-        if done[0] != conversation or done[1] != text or done[2] != arguments.get("workspace"):
-            raise Refused("发送编号已用于其他消息")
-        return read_conversation(home, done[3])
-    original = conversation
     if not conversation:
         conversation = server.start_thread(workspace)
     else:
@@ -1618,10 +1642,9 @@ def send(home, arguments):
             raise Refused("上一条消息还在回答中")
     server.start_turn(conversation, text)
     if request:
-        with server.lock:
-            server.requests[request] = (original, text, arguments.get("workspace"), conversation)
-            while len(server.requests) > 256:
-                server.requests.popitem(last=False)
+        SENT_REQUESTS[key] = (fingerprint, conversation)
+        while len(SENT_REQUESTS) > 512:
+            SENT_REQUESTS.popitem(last=False)
     return read_conversation(home, conversation)
 
 
@@ -1634,7 +1657,7 @@ def stop(home, arguments):
     if server is None or not server.alive() or not server.interrupt(conversation):
         answer = read_conversation(home, conversation)
         if answer.get("running"):
-            raise Refused("这一轮不是从手机发起的，请在它所在的终端或窗口里停止")
+            raise Refused("请在发起这一轮的终端或窗口里停止")
         return answer
     return read_conversation(home, conversation)
 
