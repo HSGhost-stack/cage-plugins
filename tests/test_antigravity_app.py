@@ -354,7 +354,8 @@ class ReadTest(Base):
 
 
 class VersionGuardTest(Base):
-    """Records this reader does not know give a note, never their bytes."""
+    """Any version is read, each step checked; records this reader does not
+    know give a note, never their bytes."""
 
     def setUp(self):
         super().setUp()
@@ -366,9 +367,17 @@ class VersionGuardTest(Base):
         self.assertEqual(view["turns"][0]["prompt"], "")
         self.assertEqual(view["title"], "Demo")
 
-    def test_other_version(self):
-        write_hub(self.home, version="2.36.0", pid=2 ** 22 + 12345)
-        make_conversation(self.home, CONVERSATION, [user("hi"), answer("there")])
+    def test_newer_versions_read(self):
+        for version in ("2.36.0", "3.0.0"):
+            write_hub(self.home, version=version, pid=2 ** 22 + 12345)
+            make_conversation(self.home, CONVERSATION, [user("hi " + version), answer("there")])
+            self.assertEqual(server.app_version(self.home), version)
+            turn = self.read()["turns"][0]
+            self.assertEqual((turn["prompt"], turn["text"]), ("hi " + version, "there"))
+
+    def test_newer_version_with_changed_records_falls_back(self):
+        write_hub(self.home, version="3.0.0", pid=2 ** 22 + 12345)
+        make_conversation(self.home, CONVERSATION, [user("hi"), step(15, f21=[(1, "moved")])])
         self.assertUnsupported(self.read())
 
     def test_version_from_agentapi(self):
@@ -377,17 +386,38 @@ class VersionGuardTest(Base):
         path.write_text('#!/bin/sh\nexec "/opt/x/releases/3.0.1/resources/bin/language_server" agentapi "$@"\n')
         self.assertEqual(server.app_version(self.home), "3.0.1")
         make_conversation(self.home, CONVERSATION, [user("hi")])
-        self.assertUnsupported(self.read())
-
-    def test_verified_version_reads(self):
-        write_hub(self.home, version="2.35.9", pid=2 ** 22 + 12345)
-        make_conversation(self.home, CONVERSATION, [user("hi"), answer("there")])
-        self.assertEqual(self.read()["turns"][0]["text"], "there")
+        self.assertEqual(self.read()["turns"][0]["prompt"], "hi")
 
     def test_unknown_version_reads_checked_steps(self):
         make_conversation(self.home, CONVERSATION, [user("hi"), answer("there")])
         self.assertEqual(server.app_version(self.home), "")
         self.assertEqual(self.read()["turns"][0]["text"], "there")
+
+    def test_a_few_bad_steps_leave_notes(self):
+        garbage = (15, 3, b"\xff\xfe\x00garbage\x9c")
+        make_conversation(self.home, CONVERSATION, [
+            user("one"), answer("first"), garbage, garbage, answer("after"),
+            (14, 3, b"\xff\x00broken input"), answer("reply to it"),
+            user("three"), answer("a"), answer("b"), answer("c"), answer("d"),
+        ])
+        turns = self.read()["turns"]
+        self.assertEqual([t["prompt"] for t in turns], ["one", server.STEP_NOTE, "three"])
+        # Two bad steps in a row leave one note, where they were.
+        self.assertEqual(turns[0]["text"], "first\n\n" + server.STEP_NOTE + "\n\nafter")
+        self.assertEqual(turns[1]["text"], "reply to it")
+        self.assertNotIn("garbage", json.dumps(turns))
+        self.assertNotIn("broken", json.dumps(turns))
+
+    def test_bad_step_before_any_message(self):
+        make_conversation(self.home, CONVERSATION, [(15, 3, b"\xff"), user("q"), answer("a"), user("q2"), answer("b")])
+        turns = self.read()["turns"]
+        self.assertEqual((turns[0]["prompt"], turns[0]["text"]), ("", server.STEP_NOTE))
+        self.assertEqual(turns[2]["text"], "b")
+
+    def test_too_many_bad_steps_fall_back(self):
+        bad = (15, 3, b"\xff\xfe")
+        make_conversation(self.home, CONVERSATION, [user("q"), answer("a"), bad, user("q2"), bad, answer("b"), bad])
+        self.assertUnsupported(self.read())
 
     def test_garbage_payload(self):
         make_conversation(self.home, CONVERSATION, [user("hi"), (15, 3, b"\xff\xfe\x00garbage\x9c")])

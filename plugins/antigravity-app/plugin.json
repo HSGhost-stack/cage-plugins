@@ -1,7 +1,7 @@
 {
   "name": "antigravity-app",
   "displayName": "Antigravity",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Runs Google's official Antigravity desktop app in the environment. Each update fetches Google's latest Linux release, because the app cannot update itself there. The phone also lists the app's conversations by project, shows them as chats, and passes on messages while the app runs.",
   "icon": "icon.png",
   "engines": { "cage": ">=0.2.13" },

@@ -275,7 +275,7 @@
     },
     {
       "name": "antigravity-app",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "description": "Runs Google's official Antigravity desktop app in the environment. Each update fetches Google's latest Linux release, because the app cannot update itself there. The phone also lists the app's conversations by project, shows them as chats, and passes on messages while the app runs.",
       "permissions": [],
       "author": {
@@ -418,9 +418,9 @@
       },
       "runtime": "python3",
       "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/antigravity-app/icon.png",
-      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/antigravity-app-0.2.0.tar.gz",
-      "sha256": "7f3644e0b0b101ca8e66abf973c838c7aeb95f4e414f569f750249db51f2e8b2",
-      "bytes": 35785
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/antigravity-app-0.2.1.tar.gz",
+      "sha256": "fce77abc084639b7db84ef199b69c433abceda4e464dae6e9f1080e68774deac",
+      "bytes": 36212
     },
     {
       "name": "blender",

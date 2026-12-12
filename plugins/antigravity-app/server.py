@@ -12,12 +12,14 @@ under the home, never writing to it:
         one database per conversation; each row of its steps table is one
         step (a message, an answer, a tool call...) as a protocol buffer
         without a schema. The numbered fields read below were matched
-        against the message definitions Antigravity 2.35.2 carries, and
-        only the versions in VERIFIED_VERSIONS are read: for any other, or
-        for a step that does not decode as expected, the conversation is
-        listed but its content is replaced by a note to update the plugin,
-        so that nothing undecodable reaches the phone. Thinking, command
-        output and file contents are never passed on.
+        against the message definitions Antigravity 2.35.2 carries. Any
+        version is read, each step held to what those definitions say: a
+        step that does not decode as expected is left out with a short
+        note in its place, and when too many do (or the table itself
+        changed) the conversation is listed but its content is replaced by
+        a note to update the plugin, so that nothing undecodable reaches
+        the phone. Thinking, command output and file contents are never
+        passed on.
   ~/.gemini/antigravity/daemon/hub_<port>.json
         written by a running Antigravity: its version and process.
   ~/.gemini/antigravity/bin/agentapi
@@ -45,12 +47,17 @@ from pathlib import Path
 
 SOURCE = "desktop"
 # Antigravity versions whose conversation records this reader was checked
-# against, by major.minor. Add one only after reading its records.
-VERIFIED_VERSIONS = ("2.35",)
+# against, by major.minor. A record only: every version is read, held to
+# the checks of each step.
+VERIFIED_VERSIONS = ("2.35", "2.36")
 # Changes when the reading below changes, so that tokens of an older
 # reading are not taken as current.
-PARSER = "1"
+PARSER = "2"
 UNSUPPORTED_TEXT = "当前 Antigravity 版本暂不支持查看内容，请更新插件"
+STEP_NOTE = "（这里有内容暂不支持查看，请更新插件）"
+# More than this share of the steps that cannot be read, and the whole
+# conversation gives way to UNSUPPORTED_TEXT.
+BAD_STEP_SHARE = 0.25
 NOT_RUNNING = "Antigravity 没有在运行，请先在电脑上打开它"
 NO_STOP = "Antigravity 不支持从手机停止回答，请在电脑上的 Antigravity 窗口中停止"
 NO_RESPOND = "Antigravity 不支持从手机批准操作，请在电脑上的 Antigravity 窗口中处理"
@@ -314,14 +321,6 @@ def app_version(home):
     return ""
 
 
-def verified(version):
-    """A version this reader was checked against. When no version can be
-    found the records are still read, held to the checks of each step."""
-    if not version:
-        return True
-    return ".".join(version.split(".")[:2]) in VERIFIED_VERSIONS
-
-
 # ---------------------------------------------------------------- the list
 
 
@@ -548,75 +547,111 @@ def read_steps(path):
         database.close()
 
 
-def parse_conversation(path, running):
-    """The turns of one conversation database. Raises Unsupported for any
+def read_step(kind, status, payload, form):
+    """What one step says, as an event to apply: ("prompt", text),
+    ("answer", text, [calls]), ("error", text) or ("step", None), each with
+    the step's status and its own tool call (or None) as the last two
+    entries; None for a step with nothing to show. Raises Unsupported for a
     step that is not as Antigravity 2.35 writes it."""
-    turns, turn = [], None
+    if form not in (0, None):
+        raise Unsupported("step format %r" % form)
+    try:
+        step = decode(payload)
+    except ValueError:
+        raise Unsupported("not a record")
+    if number(step, STEP_TYPE) != kind:
+        raise Unsupported("type differs")
+    state = number(step, STEP_STATUS) or status
+    metadata = inner(step, STEP_METADATA)
+    own = tool_call(inner(metadata, META_TOOL_CALL)) if META_TOOL_CALL in metadata else None
+    if kind == TYPE_USER_INPUT:
+        if STEP_USER_INPUT not in step:
+            raise Unsupported("no input")
+        return ("prompt", user_prompt(inner(step, STEP_USER_INPUT)), state, None)
+    if kind == TYPE_SYSTEM_MESSAGE:
+        system = inner(step, STEP_SYSTEM_MESSAGE)
+        message = inner(system, SYSTEM_AGENT_MESSAGE)
+        sender, content = text(message, MESSAGE_SENDER), text(message, MESSAGE_CONTENT)
+        if not message or number(message, MESSAGE_HIDDEN) or sender == SYSTEM_SENDER or not content.strip():
+            return None
+        # A message given to the conversation from outside: by agentapi
+        # send-message (the phone's own messages come this way), or by one
+        # of its background tasks, which says what event it is.
+        if text(system, SYSTEM_EVENT_TYPE):
+            content = TASK_PREFIX + content
+        return ("prompt", content, state, None)
+    if kind == TYPE_PLANNER_RESPONSE:
+        if STEP_PLANNER_RESPONSE not in step:
+            raise Unsupported("no answer")
+        answer = inner(step, STEP_PLANNER_RESPONSE)
+        words = text(answer, ANSWER_MODIFIED) or text(answer, ANSWER_RESPONSE)
+        calls = []
+        for value in answer.get(ANSWER_TOOL_CALLS, []):
+            try:
+                calls.append(tool_call(decode(value)))
+            except ValueError:
+                raise Unsupported("tool call is not a record")
+        return ("answer", words.strip(), calls, state, own)
+    if kind == TYPE_ERROR_MESSAGE:
+        details = inner(inner(step, STEP_ERROR_MESSAGE), ERROR_DETAILS)
+        message = text(details, ERROR_USER_MESSAGE) or text(details, ERROR_SHORT)
+        return ("error", message.strip()[:2000], state, own)
+    return ("step", None, state, own)
+
+
+def parse_conversation(path, running):
+    """The turns of one conversation database. A step that cannot be read
+    leaves a note where it was; raises Unsupported when the table cannot be
+    read or too many steps cannot."""
+    turns, turn, read, bad, noted = [], None, 0, 0, False
     for index, kind, status, payload, form in read_steps(path):
         if payload is None:
             continue  # Still being written.
-        if form not in (0, None):
-            raise Unsupported("step format %r" % form)
-        try:
-            step = decode(payload)
-        except ValueError:
-            raise Unsupported("step %s is not a record" % index)
-        if number(step, STEP_TYPE) != kind:
-            raise Unsupported("step %s: type differs" % index)
-        state = number(step, STEP_STATUS) or status
-        metadata = inner(step, STEP_METADATA)
+        read += 1
         identifier = "step-%s" % index
-        if kind == TYPE_USER_INPUT:
-            if STEP_USER_INPUT not in step:
-                raise Unsupported("step %s: no input" % index)
-            turn = new_turn(identifier, user_prompt(inner(step, STEP_USER_INPUT)))
+        try:
+            event = read_step(kind, status, payload, form)
+        except Unsupported:
+            bad += 1
+            if kind in (TYPE_USER_INPUT, TYPE_SYSTEM_MESSAGE):
+                turn = new_turn(identifier, STEP_NOTE)
+                turns.append(turn)
+            elif not noted:
+                if turn is None:
+                    turn = new_turn(identifier, "")
+                    turns.append(turn)
+                turn["_parts"].append(STEP_NOTE)
+            noted = True
+            continue
+        if event is None:
+            continue
+        noted = False
+        what, state, own = event[0], event[-2], event[-1]
+        if what == "prompt":
+            turn = new_turn(identifier, event[1])
             turns.append(turn)
             continue
-        if kind == TYPE_SYSTEM_MESSAGE:
-            system = inner(step, STEP_SYSTEM_MESSAGE)
-            message = inner(system, SYSTEM_AGENT_MESSAGE)
-            sender, content = text(message, MESSAGE_SENDER), text(message, MESSAGE_CONTENT)
-            if message and not number(message, MESSAGE_HIDDEN) and sender != SYSTEM_SENDER and content.strip():
-                # A message given to the conversation from outside: by agentapi
-                # send-message (the phone's own messages come this way), or by
-                # one of its background tasks, which says what event it is.
-                if text(system, SYSTEM_EVENT_TYPE):
-                    content = TASK_PREFIX + content
-                turn = new_turn(identifier, content)
-                turns.append(turn)
-            continue
         if turn is None:
-            if kind not in (TYPE_PLANNER_RESPONSE, TYPE_ERROR_MESSAGE) and META_TOOL_CALL not in metadata:
+            if what == "step" and own is None:
                 continue
             turn = new_turn(identifier, "")
             turns.append(turn)
-        if kind == TYPE_PLANNER_RESPONSE:
-            if STEP_PLANNER_RESPONSE not in step:
-                raise Unsupported("step %s: no answer" % index)
-            answer = inner(step, STEP_PLANNER_RESPONSE)
-            words = text(answer, ANSWER_MODIFIED) or text(answer, ANSWER_RESPONSE)
-            if words.strip():
-                turn["_parts"].append(words.strip())
+        if what == "answer":
+            if event[1]:
+                turn["_parts"].append(event[1])
                 turn["_failed"] = False
-            for value in answer.get(ANSWER_TOOL_CALLS, []):
-                try:
-                    call = decode(value)
-                except ValueError:
-                    raise Unsupported("step %s: tool call is not a record" % index)
-                call_id, name, arguments = tool_call(call)
+            for call_id, name, arguments in event[2]:
                 add_tool(turn, call_id, name, arguments, "")
-        elif kind == TYPE_ERROR_MESSAGE:
-            details = inner(inner(step, STEP_ERROR_MESSAGE), ERROR_DETAILS)
-            message = text(details, ERROR_USER_MESSAGE) or text(details, ERROR_SHORT)
-            if message.strip():
-                turn["error"] = message.strip()[:2000]
-                turn["_failed"] = True
-        if META_TOOL_CALL in metadata:
-            call_id, name, arguments = tool_call(inner(metadata, META_TOOL_CALL))
-            add_tool(turn, call_id, name, arguments, TOOL_STATUS.get(state, ""))
+        elif what == "error" and event[1]:
+            turn["error"] = event[1]
+            turn["_failed"] = True
+        if own is not None:
+            add_tool(turn, own[0], own[1], own[2], TOOL_STATUS.get(state, ""))
         turn["_last"] = state
         if state == STATUS_WAITING:
             turn["_waiting"] = True
+    if bad and bad > read * BAD_STEP_SHARE:
+        raise Unsupported("%d of %d steps" % (bad, read))
     for position, turn in enumerate(turns):
         reply, cut = trim_bytes("\n\n".join(turn.pop("_parts")), REPLY_BYTES)
         turn["text"] = reply
@@ -671,8 +706,6 @@ def read_conversation(home, conversation, known=None):
         turns, truncated = cached[1], cached[2]
     else:
         try:
-            if not verified(version):
-                raise Unsupported("version %s" % version)
             turns = parse_conversation(path, running) if path.exists() else []
         except Unsupported:
             turns = [{"id": "unsupported", "prompt": "", "text": UNSUPPORTED_TEXT, "tools": [], "status": "completed",
@@ -811,7 +844,7 @@ def answer(message):
     params = message.get("params") if isinstance(message.get("params"), dict) else {}
     if method == "initialize":
         return {"protocolVersion": params.get("protocolVersion") or "2024-11-05", "capabilities": {"tools": {}},
-                "serverInfo": {"name": "antigravity-app", "version": "0.2.0"}}
+                "serverInfo": {"name": "antigravity-app", "version": "0.2.1"}}
     if method == "tools/list":
         return {"tools": TOOLS}
     if method == "tools/call":
