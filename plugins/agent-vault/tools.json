@@ -1,0 +1,304 @@
+[
+  {
+    "name": "vault_status",
+    "description": "查看本机资料库、备份和还原点概况",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "_meta": {
+      "ui": {
+        "visibility": [
+          "app"
+        ]
+      }
+    }
+  },
+  {
+    "name": "vault_backup",
+    "description": "将个人技能、偏好、记忆与历史资料备份到本机资料库",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "_meta": {
+      "ui": {
+        "visibility": [
+          "app"
+        ]
+      }
+    }
+  },
+  {
+    "name": "vault_diff",
+    "description": "比较两份备份或查看本机资料的待备份变化",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "description": "备份编号，默认使用最新版本"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "base": {
+          "type": "string",
+          "description": "基准备份编号"
+        }
+      },
+      "additionalProperties": false
+    },
+    "_meta": {
+      "ui": {
+        "visibility": [
+          "app"
+        ]
+      }
+    }
+  },
+  {
+    "name": "vault_preview",
+    "description": "查看指定目标的导入计划与冲突",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "description": "备份编号，默认使用最新版本"
+        },
+        "target": {
+          "type": "string",
+          "description": "目标标识"
+        },
+        "source": {
+          "type": "string",
+          "description": "优先来源，默认 auto"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "target"
+      ]
+    },
+    "_meta": {
+      "ui": {
+        "visibility": [
+          "app"
+        ]
+      }
+    }
+  },
+  {
+    "name": "vault_apply",
+    "description": "应用已预览的导入计划并创建还原点",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "description": "备份编号，默认使用最新版本"
+        },
+        "target": {
+          "type": "string",
+          "description": "目标标识"
+        },
+        "source": {
+          "type": "string",
+          "description": "优先来源，默认 auto"
+        },
+        "plan_id": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "target",
+        "plan_id"
+      ]
+    },
+    "_meta": {
+      "ui": {
+        "visibility": [
+          "app"
+        ]
+      }
+    }
+  },
+  {
+    "name": "vault_rollback",
+    "description": "按还原点撤回导入",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "restore_id": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "restore_id"
+      ]
+    },
+    "_meta": {
+      "ui": {
+        "visibility": [
+          "app"
+        ]
+      }
+    }
+  },
+  {
+    "name": "vault_export_zip",
+    "description": "将一份备份导出为本机或共享目录中的压缩包",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "description": "备份编号，默认使用最新版本"
+        },
+        "destination": {
+          "type": "string",
+          "enum": [
+            "local",
+            "shared"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "_meta": {
+      "ui": {
+        "visibility": [
+          "app"
+        ]
+      }
+    }
+  },
+  {
+    "name": "vault_import_zip",
+    "description": "校验并读入指定目录内的备份压缩包",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path"
+      ]
+    },
+    "_meta": {
+      "ui": {
+        "visibility": [
+          "app"
+        ]
+      }
+    }
+  },
+  {
+    "name": "vault_auto",
+    "description": "更改运行期间的自动备份开关",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "enabled"
+      ]
+    },
+    "_meta": {
+      "ui": {
+        "visibility": [
+          "app"
+        ]
+      }
+    }
+  },
+  {
+    "name": "vault_search",
+    "description": "按关键词查找资料库中的记忆或历史会话摘要",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "description": "备份编号，默认使用最新版本"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "query": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "all",
+            "memory",
+            "sessions"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "query"
+      ]
+    }
+  },
+  {
+    "name": "vault_read",
+    "description": "分段读取资料库中的一条记忆或历史会话",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "description": "备份编号，默认使用最新版本"
+        },
+        "id": {
+          "type": "string"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ]
+    }
+  }
+]

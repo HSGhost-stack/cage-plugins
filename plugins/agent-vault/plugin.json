@@ -1,0 +1,36 @@
+{
+  "name": "agent-vault",
+  "displayName": "Agent Vault",
+  "version": "0.1.1",
+  "description": "Back up personal skills, preferences, memories and past chats locally. Preview imports to Codex, Claude Code or Antigravity and roll back changes.",
+  "icon": "icon.svg",
+  "permissions": [],
+  "categories": [
+    "productivity",
+    "files"
+  ],
+  "contributes": {
+    "mcpServers": [
+      {
+        "id": "main",
+        "command": [
+          "python3",
+          "server.py"
+        ]
+      }
+    ],
+    "views": [
+      {
+        "id": "panel",
+        "title": "Agent 资料库",
+        "icon": "icon.svg",
+        "entry": "view/index.html",
+        "server": "main"
+      }
+    ]
+  },
+  "kind": "guest",
+  "engines": {
+    "cage": ">=0.2.2"
+  }
+}

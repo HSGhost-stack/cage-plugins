@@ -120,6 +120,112 @@
       "bytes": 62711
     },
     {
+      "name": "agent-vault",
+      "version": "0.1.1",
+      "description": "Back up personal skills, preferences, memories and past chats locally. Preview imports to Codex, Claude Code or Antigravity and roll back changes.",
+      "permissions": [],
+      "author": {
+        "name": "HSGhost-stack",
+        "official": true
+      },
+      "i18n": {
+        "zh-CN": {
+          "displayName": "Agent 资料库",
+          "description": "在本机备份个人技能、偏好、记忆和历史会话。支持预览并导入 Codex、Claude Code 或 Antigravity，可回滚更改。"
+        },
+        "zh-TW": {
+          "displayName": "Agent 資料庫",
+          "description": "在本機備份個人技能、偏好設定、記憶和歷史對話。可預覽並匯入 Codex、Claude Code 或 Antigravity，也可復原變更。"
+        },
+        "ru": {
+          "displayName": "Архив ассистентов",
+          "description": "Сохраняйте навыки, настройки, память и историю чатов на устройстве. Просматривайте изменения перед импортом в Codex, Claude Code или Antigravity и отменяйте их при необходимости."
+        },
+        "ar": {
+          "displayName": "أرشيف المساعدات",
+          "description": "احفظ نسخة محلية من مهاراتك وتفضيلاتك وذاكرتك ومحادثاتك السابقة. عاين التغييرات قبل الاستيراد إلى Codex أو Claude Code أو Antigravity وتراجع عنها عند الحاجة."
+        },
+        "fa": {
+          "displayName": "بایگانی دستیارها",
+          "description": "از مهارت‌ها، ترجیحات، حافظه و گفتگوهای قبلی روی دستگاه خود نسخهٔ پشتیبان بگیرید. پیش از ورود به Codex، Claude Code یا Antigravity تغییرات را ببینید و در صورت نیاز آن‌ها را برگردانید."
+        },
+        "ko": {
+          "displayName": "에이전트 보관함",
+          "description": "개인 스킬, 환경설정, 메모리와 이전 대화를 로컬에 백업합니다. Codex, Claude Code 또는 Antigravity로 가져오기 전에 변경 사항을 미리 보고 나중에 되돌릴 수 있습니다."
+        },
+        "es": {
+          "displayName": "Archivo de agentes",
+          "description": "Guarda una copia local de tus habilidades, preferencias, recuerdos y conversaciones. Revisa los cambios antes de importarlos en Codex, Claude Code o Antigravity y reviértelos si lo necesitas."
+        },
+        "my": {
+          "displayName": "အကူများအတွက် မှတ်တမ်းတိုက်",
+          "description": "ကိုယ်ပိုင် ကျွမ်းကျင်မှုများ၊ စိတ်ကြိုက်ဆက်တင်များ၊ မှတ်ဉာဏ်နှင့် ယခင်စကားဝိုင်းများကို စက်တွင် အရန်သိမ်းပါ။ Codex၊ Claude Code သို့မဟုတ် Antigravity သို့ မသွင်းမီ ကြိုကြည့်ပြီး ပြောင်းလဲမှုများကို ပြန်ဖျက်နိုင်သည်။"
+        },
+        "be": {
+          "displayName": "Архіў памочнікаў",
+          "description": "Захоўвайце лакальныя копіі навыкаў, налад, памяці і гісторыі чатаў. Праглядайце змены перад імпартам у Codex, Claude Code ці Antigravity і адмяняйце іх пры неабходнасці."
+        },
+        "ps": {
+          "displayName": "د مرستیالانو زېرمتون",
+          "description": "د خپلو مهارتونو، غوره توبونو، حافظې او پخوانیو خبرو ځايي شاتړ جوړ کړئ. Codex، Claude Code یا Antigravity ته له لېږد مخکې بدلونونه وګورئ او که اړتیا وي بېرته یې واړوئ."
+        },
+        "prs": {
+          "displayName": "بایگانی دستیاران",
+          "description": "از مهارت‌ها، تنظیمات دلخواه، حافظه و گفتگوهای گذشته در دستگاه خود نسخۀ پشتیبان بگیرید. پیش از وارد کردن به Codex، Claude Code یا Antigravity تغییرات را ببینید و در صورت نیاز آن‌ها را برگردانید."
+        },
+        "am": {
+          "displayName": "የረዳቶች ማኅደር",
+          "description": "የግል ክህሎቶችን፣ ምርጫዎችን፣ ትውስታን እና ያለፉ ውይይቶችን በመሣሪያዎ ላይ ያስቀምጡ። ወደ Codex፣ Claude Code ወይም Antigravity ከማስገባትዎ በፊት ለውጦችን ይመልከቱ፤ ካስፈለገም ይመልሱ።"
+        },
+        "so": {
+          "displayName": "Kaydka kaaliyeyaasha",
+          "description": "Qalabkaaga ku kaydi nuqul ka mid ah xirfadaha, dookhyada, xusuusta iyo wada sheekaysigii hore. Eeg isbeddellada ka hor intaadan u soo gelin Codex, Claude Code ama Antigravity, dibna uga noqo haddii loo baahdo."
+        },
+        "ti": {
+          "displayName": "ማህደር ሓገዝቲ",
+          "description": "ናይ ውልቅኻ ክእለታት፣ ምርጫታት፣ ዝኽርን ዝሓለፉ ዝርርባትን ኣብ መሳርሒኻ ዓቅብ። ናብ Codex፣ Claude Code ወይ Antigravity ቅድሚ ምእታውካ ለውጥታት ርአ፣ እንተድልዩ ድማ መልሶም።"
+        },
+        "fr": {
+          "displayName": "Archives des assistants",
+          "description": "Sauvegardez vos compétences, préférences, souvenirs et conversations sur votre appareil. Vérifiez les changements avant de les importer dans Codex, Claude Code ou Antigravity et annulez-les au besoin."
+        }
+      },
+      "displayName": "Agent Vault",
+      "categories": [
+        "productivity",
+        "files"
+      ],
+      "kind": "guest",
+      "engines": {
+        "cage": ">=0.2.2"
+      },
+      "contributes": {
+        "mcpServers": [
+          {
+            "id": "main",
+            "command": [
+              "python3",
+              "server.py"
+            ]
+          }
+        ],
+        "views": [
+          {
+            "id": "panel",
+            "title": "Agent 资料库",
+            "icon": "icon.svg",
+            "entry": "view/index.html",
+            "server": "main"
+          }
+        ]
+      },
+      "runtime": "python3",
+      "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/agent-vault/icon.svg",
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/agent-vault-0.1.1.tar.gz",
+      "sha256": "ddf46ea613046884fa47e567b73efd0e51674bc0ef52ffc7d6c1ac6a425cbfd1",
+      "bytes": 32784
+    },
+    {
       "name": "antigravity-accounts",
       "version": "0.2.0",
       "description": "Keeps several Antigravity accounts signed in side by side, each in its own window, and reports who is signed in and how much quota each model has left. Needs the Antigravity plugin. Reads Antigravity's own files and asks a running account's app for its status on 127.0.0.1.",

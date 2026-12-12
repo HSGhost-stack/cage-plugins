@@ -1,0 +1,5 @@
+[
+  {"id":"codex","name":"Codex","root":".codex","skills":"skills","rules":"AGENTS.md"},
+  {"id":"claude","name":"Claude Code","root":".claude","skills":"skills","rules":"CLAUDE.md"},
+  {"id":"antigravity","name":"Antigravity","root":".gemini","skills":"config/skills","rules":"GEMINI.md"}
+]
