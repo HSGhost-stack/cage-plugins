@@ -26,8 +26,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import mimetypes
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -71,7 +73,7 @@ PROTOCOL_DEFAULTS = {
 
 class CliAgentAdapter(Adapter):
     tier = "code"
-    capabilities = ("code", "chat")
+    capabilities = ("code", "chat", "vision")
     no_passthrough = True  # vendor params would become raw CLI flags
     cli_name = ""
     #: wired by the kernel
@@ -107,8 +109,37 @@ class CliAgentAdapter(Adapter):
         return sup
 
     # ---- build the command ----
-    def build_argv(self, ctx: CallContext, prompt: str) -> list[str]:  # pragma: no cover - abstract
+    def build_argv(self, ctx: CallContext, prompt: str, images: list[Path] | None = None) -> list[str]:  # pragma: no cover - abstract
         raise NotImplementedError
+
+    @staticmethod
+    def _prepare_images(ctx: CallContext) -> tuple[list[Path], Path | None]:
+        """Resolve vision image inputs to local paths; download/decode remote or data URIs into a temp dir."""
+        raw_imgs = ctx.inputs.get("images") or []
+        if ctx.capability != "vision" or not raw_imgs:
+            return [], None
+        paths: list[Path] = []
+        tmp_dir: Path | None = None
+        try:
+            for i, img in enumerate(raw_imgs):
+                _url, local = ctx.resolve_file(img)
+                if local is not None:
+                    paths.append(local)
+                    continue
+                if tmp_dir is None:
+                    tmp_dir = Path(tempfile.mkdtemp(prefix="mesh-vision-"))
+                fname, data, mime = ctx.file_bytes(img)
+                ext = Path(fname).suffix or (mimetypes.guess_extension(mime.split(";")[0].strip()) or ".png")
+                if ext == ".jpe":
+                    ext = ".jpg"
+                dest = tmp_dir / f"image_{i}{ext}"
+                dest.write_bytes(data)
+                paths.append(dest)
+            return paths, tmp_dir
+        except BaseException:
+            if tmp_dir is not None:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+            raise
 
     def parse(self, stdout: str) -> tuple[str, str, dict[str, Any]]:  # pragma: no cover - abstract
         raise NotImplementedError
@@ -161,13 +192,21 @@ class CliAgentAdapter(Adapter):
         prompt = ctx.inputs.get("task") or ctx.inputs.get("prompt") or ""
         if not prompt and ctx.inputs.get("messages"):
             prompt = "\n\n".join(f"{m.get('role')}: {m.get('content')}" for m in ctx.inputs["messages"])
+        if ctx.inputs.get("system") and prompt:
+            prompt = f"{ctx.inputs['system']}\n\n{prompt}"
         if not prompt:
             raise InvalidRequest("nothing to send to the agent")
         workspace = self._workspace(ctx)
+        images, tmp_dir = self._prepare_images(ctx)
         mode = self.mode_of(ctx)
         env = child_env()
-        env.update(self.clis.prepare_home(self.cli_name, ctx.credential, ctx.transport.name == "platform"))
-        argv = self.clis.argv_for(self.cli_name, ctx.credential) + self.build_argv(ctx, prompt)
+        try:
+            env.update(self.clis.prepare_home(self.cli_name, ctx.credential, ctx.transport.name == "platform"))
+            argv = self.clis.argv_for(self.cli_name, ctx.credential) + self.build_argv(ctx, prompt, images=images)
+        except BaseException:
+            if tmp_dir is not None:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+            raise
         gw_key = ""
         forwarder = None
         if mode == "inject":
@@ -226,6 +265,8 @@ class CliAgentAdapter(Adapter):
                 self.gateway.close_session(gw_key)
                 if forwarder is not None:
                     _stop_group(forwarder)
+                if tmp_dir is not None:
+                    shutil.rmtree(tmp_dir, ignore_errors=True)
                 raise
         else:
             launch = ctx.transport.prepare_cli(ctx.credential, argv, env, workspace or None)
@@ -240,6 +281,8 @@ class CliAgentAdapter(Adapter):
                 self.gateway.close_session(gw_key)
             if forwarder is not None:
                 _stop_group(forwarder)
+            if tmp_dir is not None:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
             cleanup()
             raise NotSupported(f"could not start {self.title}: {exc}") from None
         key = f"{self.id}:{proc.pid}:{os.urandom(4).hex()}"
@@ -247,7 +290,7 @@ class CliAgentAdapter(Adapter):
         pidfile.write_text(json.dumps({"pid": proc.pid, "pgid": proc.pid, "argv0": launch_argv[0], "owner": os.getpid(), "started": time.time()}))
         with _LOCK:
             _PROCS[key] = {"proc": proc, "out": out.name, "err": err.name, "cleanup": cleanup, "gw_key": gw_key, "pidfile": str(pidfile),
-                           "forwarder": forwarder}
+                           "forwarder": forwarder, "tmp_dir": str(tmp_dir) if tmp_dir is not None else ""}
         return {"proc": key, "mode": mode}
 
     def _start_forwarder(self, ctx: CallContext, sock: str, key_hash: str) -> tuple[subprocess.Popen[bytes], int]:
@@ -343,6 +386,8 @@ class CliAgentAdapter(Adapter):
                     os.unlink(f)
                 except OSError:
                     pass
+            if entry.get("tmp_dir"):
+                shutil.rmtree(entry["tmp_dir"], ignore_errors=True)
             if entry.get("forwarder") is not None:
                 _stop_group(entry["forwarder"])
             if entry.get("gw_key") and self.gateway is not None:
@@ -411,7 +456,7 @@ class CodexCliAdapter(CliAgentAdapter):
     title = "Codex CLI"
     cli_name = "codex"
 
-    def build_argv(self, ctx: CallContext, prompt: str) -> list[str]:
+    def build_argv(self, ctx: CallContext, prompt: str, images: list[Path] | None = None) -> list[str]:
         # an explicit allow-list: no vendor params ever become flags
         sandbox = ctx.options.get("sandbox") or "read-only"
         session = checked_session(ctx.inputs.get("session"))
@@ -422,6 +467,8 @@ class CodexCliAdapter(CliAgentAdapter):
         effort = ctx.options.get("reasoning_effort")
         if effort in EFFORTS:
             argv += ["-c", f'model_reasoning_effort="{effort}"']
+        for img in images or []:
+            argv += ["-i", str(img)]
         return argv + ["--"] + ([session] if session else []) + [prompt]
 
     def parse(self, stdout: str) -> tuple[str, str, dict[str, Any]]:
@@ -449,7 +496,7 @@ class ClaudeCliAdapter(CliAgentAdapter):
     title = "Claude Code"
     cli_name = "claude"
 
-    def build_argv(self, ctx: CallContext, prompt: str) -> list[str]:
+    def build_argv(self, ctx: CallContext, prompt: str, images: list[Path] | None = None) -> list[str]:
         argv = ["-p", "--output-format", "json"]
         mode = "acceptEdits" if ctx.options.get("sandbox") == "workspace-write" else "plan"
         argv += ["--permission-mode", mode]
@@ -458,6 +505,11 @@ class ClaudeCliAdapter(CliAgentAdapter):
         session = checked_session(ctx.inputs.get("session"))
         if session:
             argv += ["--resume", session]
+        if images:
+            for d in dict.fromkeys(str(p.parent) for p in images):
+                argv += ["--add-dir", d]
+            refs = "\n".join(f"- {p}" for p in images)
+            prompt = f"Inspect the following image file(s) before answering:\n{refs}\n\n{prompt}"
         return argv + ["--", prompt]
 
     def parse(self, stdout: str) -> tuple[str, str, dict[str, Any]]:
@@ -476,10 +528,13 @@ class GeminiCliAdapter(CliAgentAdapter):
     title = "Gemini CLI"
     cli_name = "gemini"
 
-    def build_argv(self, ctx: CallContext, prompt: str) -> list[str]:
+    def build_argv(self, ctx: CallContext, prompt: str, images: list[Path] | None = None) -> list[str]:
         argv = ["--output-format", "json", "--approval-mode", "auto_edit" if ctx.options.get("sandbox") == "workspace-write" else "default"]
         if ctx.model:
             argv += ["-m", checked_model(ctx.model)]
+        if images:
+            refs = "\n".join(f"@{p}" for p in images)
+            prompt = f"{refs}\n\n{prompt}"
         return argv + ["--prompt=" + prompt]
 
     def parse(self, stdout: str) -> tuple[str, str, dict[str, Any]]:

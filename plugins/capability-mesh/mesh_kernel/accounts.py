@@ -48,11 +48,11 @@ _KIND_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("video.generate", ("video", "kling", "veo", "sora", "hunyuanvideo", "wan2", "wanx-video", "seedance")),
     ("3d.generate", ("3d", "rodin", "trellis", "tripo", "hunyuan3d")),
     ("image.edit", ("kontext", "inpaint", "image-edit", "edit")),
-    ("image.both", ("gpt-image", "gpt-img", "4o-image", "dall-e-2", "seedream", "qwen-image", "nano-banana", "img2", "flash-image")),
+    ("image.both", ("gpt-image", "gpt-img", "4o-image", "dall-e-2", "seedream", "qwen-image", "nano-banana", "img2", "flash-image", "image-preview", "image-generation")),
     ("image.generate", ("dall-e", "flux", "stable-diffusion", "sdxl", "kolors", "cogview", "imagen", "wanx", "image")),
 )
 _VISION_HINTS = ("vision", "-vl", "vl-", "4o", "gpt-4.1", "gpt-4.5", "gpt-5", "o3", "o4", "claude", "gemini",
-                 "glm-4v", "glm-4.5v", "glm-4.6v", "kimi-k2.5", "pixtral", "llava", "grok-3", "grok-4")
+                 "glm-4v", "glm-4.5v", "glm-4.6v", "kimi-k2.5", "pixtral", "llava", "grok-3", "grok-4", "llama-4")
 
 
 def kinds_of(model: str, info: dict[str, Any] | None = None) -> list[str]:
@@ -67,6 +67,8 @@ def kinds_of(model: str, info: dict[str, Any] | None = None) -> list[str]:
             out.append("chat")
             if "image" in mi:
                 out.append("vision")
+            if "audio" in mi:
+                out.append("audio.transcribe")
         if "image" in mo:
             out.append("image.generate")
             if "image" in mi:
@@ -308,6 +310,9 @@ class Accounts:
         if a.id == "anthropic":
             return HttpRequest("GET", a.base(cred) + "/v1/models", {"Accept": "application/json", "anthropic-version": "2023-06-01"}, None, 20.0,
                                auth=a.auth(cred))
+        if a.id == "gemini":
+            return HttpRequest("GET", a.base(cred) + "/v1beta/models?pageSize=1", {"Accept": "application/json", **a.headers(cred)}, None, 20.0,
+                               auth=a.auth(cred))
         if a.id == "replicate":
             return HttpRequest("GET", "https://api.replicate.com/v1/account", {"Accept": "application/json"}, None, 20.0, auth=a.auth(cred))
         return None
@@ -320,6 +325,8 @@ class Accounts:
         ks = [k for k in kinds_of(model, info) if k in caps]
         if vendor == "openai-compatible" and "image.generate" in ks and "image.edit" in caps and "image.edit" not in ks and "dall-e-3" not in model.lower():
             ks.append("image.edit")
+        if vendor == "gemini" and "vision" in ks and "audio.transcribe" in caps and "audio.transcribe" not in ks:
+            ks.append("audio.transcribe")
         return ks
 
     def models(self, cred_id: str) -> dict[str, Any]:
@@ -357,7 +364,7 @@ class Accounts:
                     rows.setdefault(n, set()).update(ks)
         if source == "cli":
             for n in names:
-                rows[n] = set(c for c in ("code", "chat") if c in caps)
+                rows[n] = set(caps)
         if source == "catalog" or not rows:
             for f in p.get("fallback") or []:
                 ks = [k for k in f.get("capabilities") or [] if k in caps]

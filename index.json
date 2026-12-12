@@ -758,7 +758,7 @@
     },
     {
       "name": "capability-mesh",
-      "version": "0.2.6",
+      "version": "0.2.7",
       "description": "Lets agents call other models for chat, coding, images, image understanding, speech, music, video and 3D models. Routing groups mix vendors and accounts with failover, spend limits and per-account network exits; results are saved as files in the project.",
       "permissions": [],
       "author": {
@@ -863,6 +863,7 @@
               "https://claude.ai/*",
               "https://console.anthropic.com/*",
               "https://accounts.google.com/*",
+              "https://aistudio.google.com/*",
               "https://platform.claude.com/*",
               "https://platform.openai.com/*",
               "https://fal.ai/*",
@@ -930,9 +931,9 @@
       },
       "runtime": "python3",
       "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/capability-mesh/icon.svg",
-      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/capability-mesh-0.2.6.tar.gz",
-      "sha256": "8c2d54810cd88110be16eeccbf410723ba232dcf2a7a23e3bfe78e2cb54bfe64",
-      "bytes": 212084
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/capability-mesh-0.2.7.tar.gz",
+      "sha256": "b3834cd533bbd3e4ed1fff8505dd3c9c49ff88d23536eddf63da456ccc737d66",
+      "bytes": 216551
     },
     {
       "name": "chrome-devtools",

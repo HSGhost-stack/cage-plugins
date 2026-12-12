@@ -1,7 +1,7 @@
 {
   "name": "capability-mesh",
   "displayName": "Capability Mesh",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "description": "Lets agents call other models for chat, coding, images, image understanding, speech, music, video and 3D models. Routing groups mix vendors and accounts with failover, spend limits and per-account network exits; results are saved as files in the project.",
   "icon": "icon.svg",
   "engines": {
@@ -40,6 +40,7 @@
           "https://claude.ai/*",
           "https://console.anthropic.com/*",
           "https://accounts.google.com/*",
+          "https://aistudio.google.com/*",
           "https://platform.claude.com/*",
           "https://platform.openai.com/*",
           "https://fal.ai/*",

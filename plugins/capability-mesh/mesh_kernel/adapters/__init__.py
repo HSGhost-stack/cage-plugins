@@ -6,13 +6,14 @@ from .aggregators import FalAdapter, ReplicateAdapter
 from .base import TIERS, Adapter, AdapterResult, CallContext, OutputFile, Poll
 from .cli import ClaudeCliAdapter, CliAgentAdapter, CodexCliAdapter, GeminiCliAdapter
 from .manifest import ManifestAdapter, validate_manifest
-from .protocol import AnthropicAdapter, OpenAIAdapter
+from .protocol import AnthropicAdapter, GeminiAdapter, OpenAIAdapter
 
 
 def builtin_adapters() -> dict[str, Adapter]:
     items: list[Adapter] = [
         OpenAIAdapter(),
         AnthropicAdapter(),
+        GeminiAdapter(),
         FalAdapter(),
         ReplicateAdapter(),
         CodexCliAdapter(),
@@ -27,6 +28,7 @@ __all__ = [
     "AdapterResult",
     "CallContext",
     "CliAgentAdapter",
+    "GeminiAdapter",
     "ManifestAdapter",
     "OutputFile",
     "Poll",
