@@ -324,6 +324,30 @@ class CodexLogTests(unittest.TestCase):
         (folder / ("rollout-2026-01-01T10-00-00-%s.jsonl" % ids[1])).unlink()
         self.assertEqual(prepare("/project"), ids[3])
 
+    def test_prepare_selected_desktop_conversation_does_not_pick_the_last_one(self):
+        self.write(self.home, Conversation(ONE, source="vscode", originator="Codex Desktop"), mtime=100)
+        self.write(self.home, Conversation(TWO), mtime=200)
+        self.assertEqual(server.handoff_prepare(self.home, "/project")["conversation"], TWO)
+        self.assertEqual(server.handoff_prepare(self.home, "/elsewhere", ONE)["conversation"], "")
+        self.assertEqual(server.handoff_prepare(self.other, "/project", ONE)["conversation"], "")
+        with self.assertRaises(server.Refused):
+            server.handoff_prepare(self.home, "/project", "")
+        request = call(2, "account_handoff_prepare", self.home)
+        request["params"]["arguments"].update(workspace="/project", conversation=ONE)
+        tools, prepared = stdio([{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, request])
+        prepare = next(tool for tool in tools["result"]["tools"] if tool["name"] == "account_handoff_prepare")
+        self.assertEqual(prepare["inputSchema"]["properties"]["conversation"]["type"], "string")
+        self.assertEqual(prepared["result"]["structuredContent"]["conversation"], ONE)
+        self.assertEqual(server.handoff_apply(self.other, self.home, ONE), {"resume": ["resume", ONE]})
+        self.assertIsNotNone(server.find_log(self.other, ONE))
+        self.assertIsNone(server.find_log(self.other, TWO))
+
+    def test_selecting_an_archived_or_subagent_conversation_never_falls_back(self):
+        self.write(self.home, Conversation(ONE), folder="archived_sessions")
+        self.write(self.home, Conversation(TWO, thread_source="subagent"))
+        for ident in (ONE, TWO):
+            self.assertEqual(server.handoff_prepare(self.home, "/project", ident)["conversation"], "")
+
     def test_a_conversation_moves_with_what_it_was_forked_from(self):
         parent, talk = Conversation(ONE), Conversation(TWO, forked_from_id=ONE)
         for conversation, answer in ((parent, "resp_1"), (talk, "resp_2")):

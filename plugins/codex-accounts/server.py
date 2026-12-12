@@ -23,7 +23,7 @@ Two more things come from the same logs (workbench 0.2.12 and later asks):
 
   account_token_stats       the tokens of every answer the logs record, by
                             day and model
-  account_handoff_prepare,  the latest conversation of a project folder, and
+  account_handoff_prepare,  a selected conversation or the latest in a project, and
   account_handoff_apply     its log copied into another account's home, where
                             `codex resume <id>` continues it
 
@@ -97,9 +97,10 @@ TOOLS = [
      "inputSchema": {"type": "object", "required": ["account"],
                      "properties": {"account": ACCOUNT_PROPERTY, "since": {"type": "integer"}}}},
     {"name": "account_handoff_prepare",
-     "description": "Names the latest conversation one Codex account had in a project folder, read from its conversation logs.",
+     "description": "Checks a selected conversation ID in a project folder or names the latest conversation there.",
      "inputSchema": {"type": "object", "required": ["account"],
-                     "properties": {"account": ACCOUNT_PROPERTY, "workspace": {"type": "string"}}}},
+                     "properties": {"account": ACCOUNT_PROPERTY, "workspace": {"type": "string"},
+                                    "conversation": {"type": "string"}}}},
     {"name": "account_handoff_apply",
      "description": "Copies one conversation log from another Codex account's home folder into this account's, and answers how Codex continues it there.",
      "inputSchema": {"type": "object", "required": ["account", "source", "conversation"],
@@ -282,7 +283,7 @@ def live_limits(home):
         return None
     try:
         messages = [
-            {"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "cage-codex-accounts", "version": "0.2.0"}}},
+            {"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "cage-codex-accounts", "version": "0.2.1"}}},
             {"method": "initialized"},
             {"id": 2, "method": "account/rateLimits/read"},
         ]
@@ -321,6 +322,11 @@ def live_limits(home):
             child.wait(timeout=5)
         except subprocess.SubprocessError:
             pass
+        for stream in (child.stdin, child.stdout):
+            try:
+                stream.close()
+            except OSError:
+                pass
 
 
 def number(value):
@@ -645,17 +651,22 @@ def conversation_title(home, conversation):
     return ""
 
 
-def handoff_prepare(home, workspace):
-    """The conversation to move: the account's latest one, in the project
+def handoff_prepare(home, workspace, requested=None):
+    """The selected conversation, or the account's latest one in the project
     folder when one is named. One the user had in that very folder comes
     before one in a folder under it, and both before a run without a user
     (`codex exec`), as `codex resume --last` leaves those out. Conversations
     Codex started by itself for a sub-task are never the user's."""
     folder = folder_of(workspace)
+    if requested is not None and (not isinstance(requested, str) or not CONVERSATION_ID.fullmatch(requested)):
+        raise Refused("conversation must be a conversation identifier")
     best, chosen = 4, ""
-    for path, _, _ in all_logs(home, ("sessions",))[:HANDOFF_LOGS]:
+    # The recent-log limit is for discovery. A selected history row may
+    # be older, and must never turn into the latest conversation instead.
+    logs = all_logs(home, ("sessions",))
+    for path, _, _ in (logs if requested else logs[:HANDOFF_LOGS]):
         conversation = log_conversation(path)
-        if not conversation:
+        if not conversation or (requested and conversation != requested):
             continue
         head = log_head(path)
         if (head.get("id") != conversation or head.get("thread_source") not in (None, "user")
@@ -830,7 +841,7 @@ def handle_call(params):
         elif name == "account_token_stats":
             payload = token_stats(home, arguments.get("since"))
         elif name == "account_handoff_prepare":
-            payload = handoff_prepare(home, arguments.get("workspace"))
+            payload = handoff_prepare(home, arguments.get("workspace"), arguments.get("conversation"))
         else:
             payload = handoff_apply(home, account_home(arguments, "source"), arguments.get("conversation"))
     except Refused as refusal:
@@ -843,7 +854,7 @@ def answer(message):
     params = message.get("params") if isinstance(message.get("params"), dict) else {}
     if method == "initialize":
         return {"protocolVersion": params.get("protocolVersion") or "2024-11-05", "capabilities": {"tools": {}},
-                "serverInfo": {"name": "codex-accounts", "version": "0.2.0"}}
+                "serverInfo": {"name": "codex-accounts", "version": "0.2.1"}}
     if method == "tools/list":
         return {"tools": TOOLS}
     if method == "tools/call":

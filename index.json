@@ -1124,7 +1124,7 @@
     },
     {
       "name": "codex-accounts",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "description": "Keeps several Codex accounts signed in side by side, each in its own window and terminal, and reports who is signed in and how much of the five-hour and weekly limits is left. Needs the Codex plugin.",
       "permissions": [],
       "author": {
@@ -1269,9 +1269,9 @@
       },
       "runtime": "python3",
       "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/codex-accounts/icon.png",
-      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/codex-accounts-0.2.0.tar.gz",
-      "sha256": "4d432ba2c55f9698f6b9ae4747944ba0a47832afc7c9b450243fbae316bac3d5",
-      "bytes": 43780
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/codex-accounts-0.2.1.tar.gz",
+      "sha256": "51ae505e76ab8a47f2e070cb7bec85613c966a8d9373126a7fba96675ee0015b",
+      "bytes": 44001
     },
     {
       "name": "codex-app",

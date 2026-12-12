@@ -557,7 +557,7 @@ def mobile(folder, data, servers):
             fail(f"{name}: conversations {app_id}: one to four sources")
         ids = []
         for item in sources:
-            only(f"{name}: conversations {app_id}: sources", item, {"id", "kind", "title", "continue"})
+            only(f"{name}: conversations {app_id}: sources", item, {"id", "kind", "title", "continue", "actions"})
             sid = item.get("id")
             where = f"{name}: conversations {app_id}/{sid}"
             if not isinstance(sid, str) or not NAME.match(sid) or len(sid) > 40 or sid in ids:
@@ -568,6 +568,22 @@ def mobile(folder, data, servers):
             if not isinstance(title, str) or len(title.encode()) > 40:
                 fail(f"{where}: title is too long")
             ids.append(sid)
+            actions = item.get("actions", [])
+            if not isinstance(actions, list) or len(actions) > 8 or actions and floor < (0, 2, 15):
+                fail(f"{where}: up to eight actions need engines.cage >=0.2.15")
+            action_ids = set()
+            for action in actions:
+                only(f"{where}: action", action, {"id", "title", "confirm", "input"})
+                key = action.get("id")
+                if not isinstance(key, str) or not NAME.fullmatch(key) or len(key) > 40 or key in action_ids:
+                    fail(f"{where}: invalid or repeated action id")
+                action_ids.add(key)
+                for field, limit in (("title", 80), ("confirm", 200), ("input", 80)):
+                    value = action.get(field, "")
+                    if field == "input" and value == "":
+                        continue
+                    if not plain(value) or value.strip() != value or len(value.encode()) > limit:
+                        fail(f"{where}: invalid action {field}")
             if "continue" in item:
                 go_on = item["continue"]
                 only(f"{where}: continue", go_on, {"send", "terminal", "desktop"})
@@ -577,8 +593,10 @@ def mobile(folder, data, servers):
                 if not isinstance(terminal, list) or len(terminal) > 8:
                     fail(f"{where}: at most eight terminal arguments")
                 for argument in terminal:
-                    if not (plain(argument) or argument == "{id}") or "${" in argument:
+                    if not plain(argument) or len(argument.encode()) > 200 or "${" in argument:
                         fail(f"{where}: terminal argument {argument!r} is not valid")
+                if terminal and (terminal.count("{id}") != 1 or any("{id}" in arg and arg != "{id}" for arg in terminal)):
+                    fail(f"{where}: terminal requires exactly one standalone {{id}} argument")
     if len(views) > 16:
         fail(f"{name}: mobileViews: at most sixteen")
     seen_views = []
@@ -1045,6 +1063,8 @@ def manifest(folder):
     shown += [view["title"] for view in data.get("contributes", {}).get("views", [])]
     shown += [view["title"] for view in data.get("contributes", {}).get("mobileViews", [])]
     shown += [s.get("title", "") for app in data.get("contributes", {}).get("conversations", []) for s in app.get("sources", [])]
+    shown += [a.get(k, "") for app in data.get("contributes", {}).get("conversations", [])
+              for source in app["sources"] for a in source.get("actions", []) for k in ("title", "confirm", "input")]
     for st in data.get("contributes", {}).get("settings", []):
         shown.extend([st.get("title", ""), st.get("description", "")])
     shown += [app["title"] for app in data.get("contributes", {}).get("desktopApps", [])]

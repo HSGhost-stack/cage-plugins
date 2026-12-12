@@ -140,6 +140,23 @@ class MobileManifestTests(unittest.TestCase):
             with self.subTest(expected):
                 self.assertIn(expected, self.refused(change))
 
+    def test_exact_terminal_and_actions(self):
+        def source(data):
+            return data["contributes"]["conversations"][0]["sources"][0]
+
+        for args in (["resume", "--last"], ["--id={id}"], ["{id}", "{id}"]):
+            self.assertIn("standalone", self.refused(lambda d: source(d)["continue"].update(terminal=args)))
+        action = {"id": "fork", "title": "Fork", "confirm": "Fork this chat?", "input": "Branch"}
+
+        def add(data, actions):
+            data["engines"]["cage"] = ">=0.2.15"
+            source(data).update(actions=actions)
+
+        self.check(lambda d: add(d, [action]))
+        self.assertIn("0.2.15", self.refused(lambda d: source(d).update(actions=[action])))
+        for actions in ([action, action], [dict(action, confirm="")], [dict(action, tool="other")], [dict(action, input=2)]):
+            self.assertIn("action", self.refused(lambda d: add(d, actions)))
+
     def test_mobile_pages_are_checked_for_reserved_words(self):
         (self.folder / "mobile" / "board.html").write_text("<p>runs in the guest</p>")
         self.assertIn("guest", self.refused(None))
