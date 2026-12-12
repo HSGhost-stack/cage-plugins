@@ -275,8 +275,8 @@
     },
     {
       "name": "antigravity-app",
-      "version": "0.1.1",
-      "description": "Runs Google's official Antigravity desktop app in the environment. Each update fetches Google's latest Linux release, because the app cannot update itself there.",
+      "version": "0.2.0",
+      "description": "Runs Google's official Antigravity desktop app in the environment. Each update fetches Google's latest Linux release, because the app cannot update itself there. The phone also lists the app's conversations by project, shows them as chats, and passes on messages while the app runs.",
       "permissions": [],
       "author": {
         "name": "Lee-xeo",
@@ -285,63 +285,63 @@
       "i18n": {
         "zh-CN": {
           "displayName": "Antigravity",
-          "description": "在环境中运行 Google 官方的 Antigravity 桌面应用。它在 Linux 上无法自行更新，每次更新都会获取 Google 发布的最新版本。"
+          "description": "在环境中运行 Google 官方的 Antigravity 桌面应用。它在 Linux 上无法自行更新，每次更新都会获取 Google 发布的最新版本。手机上还能按项目列出它的对话、以聊天形式查看，并在应用运行时转发消息。"
         },
         "zh-TW": {
           "displayName": "Antigravity",
-          "description": "在環境中執行 Google 官方的 Antigravity 桌面應用程式。它在 Linux 上無法自行更新，每次更新都會取得 Google 發布的最新版本。"
+          "description": "在環境中執行 Google 官方的 Antigravity 桌面應用程式。它在 Linux 上無法自行更新，每次更新都會取得 Google 發布的最新版本。手機上還能依專案列出它的對話、以聊天形式查看，並在應用程式執行時轉送訊息。"
         },
         "ru": {
           "displayName": "Antigravity",
-          "description": "Запускает в среде официальное настольное приложение Antigravity от Google. В Linux оно не обновляется само, поэтому каждое обновление загружает последнюю версию, выпущенную Google."
+          "description": "Запускает в среде официальное настольное приложение Antigravity от Google. В Linux оно не обновляется само, поэтому каждое обновление загружает последнюю версию, выпущенную Google. Телефон также показывает беседы приложения по проектам в виде чатов и передаёт сообщения, пока приложение работает."
         },
         "ar": {
           "displayName": "Antigravity",
-          "description": "يشغّل تطبيق Antigravity الرسمي لسطح المكتب من Google داخل البيئة. لا يستطيع التحديث بنفسه على Linux، لذا يجلب كل تحديث أحدث إصدار تنشره Google."
+          "description": "يشغّل تطبيق Antigravity الرسمي لسطح المكتب من Google داخل البيئة. لا يستطيع التحديث بنفسه على Linux، لذا يجلب كل تحديث أحدث إصدار تنشره Google. ويعرض الهاتف أيضًا محادثات التطبيق حسب المشروع على هيئة دردشات، وينقل الرسائل أثناء تشغيل التطبيق."
         },
         "fa": {
           "displayName": "Antigravity",
-          "description": "برنامهٔ رسمی دسکتاپ Antigravity از Google را در محیط اجرا می‌کند. این برنامه در Linux خودش به‌روز نمی‌شود، پس هر به‌روزرسانی آخرین نسخهٔ منتشرشدهٔ Google را دریافت می‌کند."
+          "description": "برنامهٔ رسمی دسکتاپ Antigravity از Google را در محیط اجرا می‌کند. این برنامه در Linux خودش به‌روز نمی‌شود، پس هر به‌روزرسانی آخرین نسخهٔ منتشرشدهٔ Google را دریافت می‌کند. گوشی همچنین گفتگوهای برنامه را بر اساس پروژه به شکل چت نشان می‌دهد و تا وقتی برنامه اجرا می‌شود پیام‌ها را می‌رساند."
         },
         "ko": {
           "displayName": "Antigravity",
-          "description": "Google의 공식 Antigravity 데스크톱 앱을 환경에서 실행합니다. Linux에서는 스스로 업데이트하지 못하므로 업데이트할 때마다 Google이 배포한 최신 버전을 받아옵니다."
+          "description": "Google의 공식 Antigravity 데스크톱 앱을 환경에서 실행합니다. Linux에서는 스스로 업데이트하지 못하므로 업데이트할 때마다 Google이 배포한 최신 버전을 받아옵니다. 휴대폰에서는 앱의 대화를 프로젝트별로 나열해 채팅처럼 보여 주고, 앱이 실행 중일 때 메시지를 전달합니다."
         },
         "es": {
           "displayName": "Antigravity",
-          "description": "Ejecuta en el entorno la aplicación de escritorio oficial Antigravity de Google. En Linux no puede actualizarse sola, así que cada actualización descarga la última versión publicada por Google."
+          "description": "Ejecuta en el entorno la aplicación de escritorio oficial Antigravity de Google. En Linux no puede actualizarse sola, así que cada actualización descarga la última versión publicada por Google. El teléfono también muestra las conversaciones de la aplicación por proyecto, como chats, y entrega mensajes mientras la aplicación está abierta."
         },
         "my": {
           "displayName": "Antigravity",
-          "description": "Google ၏ တရားဝင် Antigravity desktop အက်ပ်ကို ပတ်ဝန်းကျင်ထဲတွင် ဖွင့်ပေးပါသည်။ Linux တွင် ကိုယ်တိုင် အပ်ဒိတ်မလုပ်နိုင်သဖြင့် အပ်ဒိတ်တိုင်း Google ထုတ်ပြန်သော နောက်ဆုံးဗားရှင်းကို ရယူပါသည်။"
+          "description": "Google ၏ တရားဝင် Antigravity desktop အက်ပ်ကို ပတ်ဝန်းကျင်ထဲတွင် ဖွင့်ပေးပါသည်။ Linux တွင် ကိုယ်တိုင် အပ်ဒိတ်မလုပ်နိုင်သဖြင့် အပ်ဒိတ်တိုင်း Google ထုတ်ပြန်သော နောက်ဆုံးဗားရှင်းကို ရယူပါသည်။ ဖုန်းတွင် အက်ပ်၏ စကားပြောများကို ပရောဂျက်အလိုက် ချက်ပုံစံဖြင့် ပြပေးပြီး အက်ပ်ဖွင့်ထားစဉ် မက်ဆေ့ချ်များကို ပို့ပေးပါသည်။"
         },
         "be": {
           "displayName": "Antigravity",
-          "description": "Запускае ў асяроддзі афіцыйную настольную праграму Antigravity ад Google. У Linux яна не абнаўляецца сама, таму кожнае абнаўленне спампоўвае апошнюю версію, выпушчаную Google."
+          "description": "Запускае ў асяроддзі афіцыйную настольную праграму Antigravity ад Google. У Linux яна не абнаўляецца сама, таму кожнае абнаўленне спампоўвае апошнюю версію, выпушчаную Google. Тэлефон таксама паказвае размовы праграмы па праектах у выглядзе чатаў і перадае паведамленні, пакуль праграма працуе."
         },
         "ps": {
           "displayName": "Antigravity",
-          "description": "د Google رسمي Antigravity ډیسکټاپ اپلیکیشن په چاپېریال کې چلوي. په Linux کې پخپله نه تازه کېږي، نو هر تازه کول د Google وروستۍ خپره شوې نسخه راوړي."
+          "description": "د Google رسمي Antigravity ډیسکټاپ اپلیکیشن په چاپېریال کې چلوي. په Linux کې پخپله نه تازه کېږي، نو هر تازه کول د Google وروستۍ خپره شوې نسخه راوړي. تلیفون د اپلیکیشن خبرې اترې د پروژې له مخې د چټ په بڼه هم ښيي، او تر څو چې اپلیکیشن چلېږي پیغامونه رسوي."
         },
         "prs": {
           "displayName": "Antigravity",
-          "description": "اپلیکیشن رسمی دسکتاپ Antigravity از Google را در محیط اجرا می‌کند. این اپلیکیشن در Linux خودش به‌روز نمی‌شود، پس هر به‌روزرسانی آخرین نسخهٔ نشرشدهٔ Google را دریافت می‌کند."
+          "description": "اپلیکیشن رسمی دسکتاپ Antigravity از Google را در محیط اجرا می‌کند. این اپلیکیشن در Linux خودش به‌روز نمی‌شود، پس هر به‌روزرسانی آخرین نسخهٔ نشرشدهٔ Google را دریافت می‌کند. گوشی همچنان گفتگوهای اپلیکیشن را بر اساس پروژه به شکل چت نشان می‌دهد و تا زمانی که اپلیکیشن اجرا است پیام‌ها را می‌رساند."
         },
         "am": {
           "displayName": "Antigravity",
-          "description": "የGoogle ይፋዊ የAntigravity ዴስክቶፕ መተግበሪያን በአካባቢው ያስኬዳል። በLinux ላይ ራሱን ማዘመን ስለማይችል እያንዳንዱ ማዘመኛ Google ያወጣውን የቅርብ ጊዜ ስሪት ያመጣል።"
+          "description": "የGoogle ይፋዊ የAntigravity ዴስክቶፕ መተግበሪያን በአካባቢው ያስኬዳል። በLinux ላይ ራሱን ማዘመን ስለማይችል እያንዳንዱ ማዘመኛ Google ያወጣውን የቅርብ ጊዜ ስሪት ያመጣል። ስልኩም የመተግበሪያውን ውይይቶች በፕሮጀክት እንደ ቻት ያሳያል፣ መተግበሪያው በሚሠራበት ጊዜም መልዕክቶችን ያስተላልፋል።"
         },
         "so": {
           "displayName": "Antigravity",
-          "description": "Waxay deegaanka ku socodsiisaa abka desktop-ka rasmiga ah ee Antigravity ee Google. Linux kuma cusbooneysiin karo naftiisa, sidaas darteed cusbooneysiin kastaa waxay soo dejisaa noocii ugu dambeeyay ee Google sii daayay."
+          "description": "Waxay deegaanka ku socodsiisaa abka desktop-ka rasmiga ah ee Antigravity ee Google. Linux kuma cusbooneysiin karo naftiisa, sidaas darteed cusbooneysiin kastaa waxay soo dejisaa noocii ugu dambeeyay ee Google sii daayay. Taleefanku sidoo kale wuxuu u muujiyaa wada-hadallada abka mashruuc ahaan sida sheekeysi, wuxuuna gudbiyaa fariimaha inta abku shaqeynayo."
         },
         "ti": {
           "displayName": "Antigravity",
-          "description": "ወግዓዊ ናይ Google Antigravity ዴስክቶፕ ኣፕ ኣብቲ ከባቢ የንቀሳቕስ። ኣብ Linux ባዕሉ ክሕደስ ስለ ዘይክእል፣ ነፍሲ ወከፍ ምሕዳስ ናይ መወዳእታ ስሪት ካብ Google የምጽእ።"
+          "description": "ወግዓዊ ናይ Google Antigravity ዴስክቶፕ ኣፕ ኣብቲ ከባቢ የንቀሳቕስ። ኣብ Linux ባዕሉ ክሕደስ ስለ ዘይክእል፣ ነፍሲ ወከፍ ምሕዳስ ናይ መወዳእታ ስሪት ካብ Google የምጽእ። ተሌፎን እውን ዘረባታት ናይቲ ኣፕ ብፕሮጀክት ከም ቻት የርኢ፣ እቲ ኣፕ ክሰርሕ ከሎ ድማ መልእኽትታት የመሓላልፍ።"
         },
         "fr": {
           "displayName": "Antigravity",
-          "description": "Exécute dans l'environnement l'application de bureau officielle Antigravity de Google. Sous Linux, elle ne peut pas se mettre à jour seule : chaque mise à jour récupère la dernière version publiée par Google."
+          "description": "Exécute dans l'environnement l'application de bureau officielle Antigravity de Google. Sous Linux, elle ne peut pas se mettre à jour seule : chaque mise à jour récupère la dernière version publiée par Google. Le téléphone affiche aussi les conversations de l'application par projet, sous forme de discussions, et transmet des messages tant que l'application est ouverte."
         }
       },
       "displayName": "Antigravity",
@@ -350,9 +350,18 @@
       ],
       "kind": "guest",
       "engines": {
-        "cage": ">=0.2.1"
+        "cage": ">=0.2.13"
       },
       "contributes": {
+        "mcpServers": [
+          {
+            "id": "adapter",
+            "command": [
+              "python3",
+              "server.py"
+            ]
+          }
+        ],
         "desktopApps": [
           {
             "id": "antigravity",
@@ -390,12 +399,28 @@
               "git"
             ]
           }
+        ],
+        "conversations": [
+          {
+            "app": "antigravity",
+            "sources": [
+              {
+                "id": "desktop",
+                "kind": "desktop",
+                "continue": {
+                  "send": true,
+                  "desktop": true
+                }
+              }
+            ]
+          }
         ]
       },
+      "runtime": "python3",
       "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/antigravity-app/icon.png",
-      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/antigravity-app-0.1.1.tar.gz",
-      "sha256": "ca4841ab4a268b2191b0abca6ede13fad4e191b0bf52505ace5c3c13b9aecb5b",
-      "bytes": 23000
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/antigravity-app-0.2.0.tar.gz",
+      "sha256": "7f3644e0b0b101ca8e66abf973c838c7aeb95f4e414f569f750249db51f2e8b2",
+      "bytes": 35785
     },
     {
       "name": "blender",
@@ -1144,8 +1169,8 @@
     },
     {
       "name": "codex-app",
-      "version": "0.1.1",
-      "description": "Runs OpenAI's official Codex desktop app (the ChatGPT app for Linux) in the environment, installed from OpenAI's signed repository at its latest release.",
+      "version": "0.2.0",
+      "description": "Runs OpenAI's official Codex desktop app (the ChatGPT app for Linux) in the environment, installed from OpenAI's signed repository at its latest release. The phone lists and reads Codex conversations by project, and continues terminal conversations.",
       "permissions": [],
       "author": {
         "name": "Lee-xeo",
@@ -1154,63 +1179,63 @@
       "i18n": {
         "zh-CN": {
           "displayName": "Codex",
-          "description": "在环境中运行 OpenAI 官方的 Codex 桌面应用（Linux 版 ChatGPT 应用），从 OpenAI 签名软件源安装，默认使用最新版本。"
+          "description": "在环境中运行 OpenAI 官方的 Codex 桌面应用（Linux 版 ChatGPT 应用），从 OpenAI 签名软件源安装，默认使用最新版本。手机可按项目查看 Codex 对话，并在手机上继续终端里的对话。"
         },
         "zh-TW": {
           "displayName": "Codex",
-          "description": "在環境中執行 OpenAI 官方的 Codex 桌面應用程式（Linux 版 ChatGPT 應用程式），從 OpenAI 簽署的軟體源安裝，預設使用最新版本。"
+          "description": "在環境中執行 OpenAI 官方的 Codex 桌面應用程式（Linux 版 ChatGPT 應用程式），從 OpenAI 簽署的軟體源安裝，預設使用最新版本。手機可依專案檢視 Codex 對話，並在手機上繼續終端機裡的對話。"
         },
         "ru": {
           "displayName": "Codex",
-          "description": "Запускает в среде официальное настольное приложение Codex от OpenAI (приложение ChatGPT для Linux), устанавливая последнюю версию из подписанного репозитория OpenAI."
+          "description": "Запускает в среде официальное настольное приложение Codex от OpenAI (приложение ChatGPT для Linux), устанавливая последнюю версию из подписанного репозитория OpenAI. Телефон показывает беседы Codex по проектам и может продолжать беседы терминала."
         },
         "ar": {
           "displayName": "Codex",
-          "description": "يشغّل تطبيق Codex الرسمي لسطح المكتب من OpenAI (تطبيق ChatGPT لنظام Linux) داخل البيئة، ويثبّت أحدث إصدار من مستودع OpenAI الموقّع."
+          "description": "يشغّل تطبيق Codex الرسمي لسطح المكتب من OpenAI (تطبيق ChatGPT لنظام Linux) داخل البيئة، ويثبّت أحدث إصدار من مستودع OpenAI الموقّع. يعرض الهاتف محادثات Codex حسب المشروع، ويمكنه متابعة محادثات الطرفية."
         },
         "fa": {
           "displayName": "Codex",
-          "description": "برنامهٔ رسمی دسکتاپ Codex از OpenAI (برنامهٔ ChatGPT برای Linux) را در محیط اجرا می‌کند و آخرین نسخه را از مخزن امضاشدهٔ OpenAI نصب می‌کند."
+          "description": "برنامهٔ رسمی دسکتاپ Codex از OpenAI (برنامهٔ ChatGPT برای Linux) را در محیط اجرا می‌کند و آخرین نسخه را از مخزن امضاشدهٔ OpenAI نصب می‌کند. تلفن گفتگوهای Codex را بر اساس پروژه نشان می‌دهد و می‌تواند گفتگوهای ترمینال را ادامه دهد."
         },
         "ko": {
           "displayName": "Codex",
-          "description": "OpenAI의 공식 Codex 데스크톱 앱(Linux용 ChatGPT 앱)을 환경에서 실행하며, OpenAI의 서명된 저장소에서 최신 버전을 설치합니다."
+          "description": "OpenAI의 공식 Codex 데스크톱 앱(Linux용 ChatGPT 앱)을 환경에서 실행하며, OpenAI의 서명된 저장소에서 최신 버전을 설치합니다. 휴대폰에서 프로젝트별 Codex 대화를 보고 터미널 대화를 이어갈 수 있습니다."
         },
         "es": {
           "displayName": "Codex",
-          "description": "Ejecuta en el entorno la aplicación de escritorio oficial de Codex de OpenAI (la aplicación ChatGPT para Linux), instalando la última versión desde el repositorio firmado de OpenAI."
+          "description": "Ejecuta en el entorno la aplicación de escritorio oficial de Codex de OpenAI (la aplicación ChatGPT para Linux), instalando la última versión desde el repositorio firmado de OpenAI. El teléfono muestra las conversaciones de Codex por proyecto y puede continuar las conversaciones del terminal."
         },
         "my": {
           "displayName": "Codex",
-          "description": "OpenAI ၏ တရားဝင် Codex desktop အက်ပ် (Linux အတွက် ChatGPT အက်ပ်) ကို ပတ်ဝန်းကျင်ထဲတွင် ဖွင့်ပေးပြီး OpenAI ၏ လက်မှတ်ထိုးထားသော repository မှ နောက်ဆုံးဗားရှင်းကို ထည့်သွင်းပါသည်။"
+          "description": "OpenAI ၏ တရားဝင် Codex desktop အက်ပ် (Linux အတွက် ChatGPT အက်ပ်) ကို ပတ်ဝန်းကျင်ထဲတွင် ဖွင့်ပေးပြီး OpenAI ၏ လက်မှတ်ထိုးထားသော repository မှ နောက်ဆုံးဗားရှင်းကို ထည့်သွင်းပါသည်။ ဖုန်းတွင် Codex စကားဝိုင်းများကို project အလိုက် ကြည့်နိုင်ပြီး terminal စကားဝိုင်းများကို ဆက်လုပ်နိုင်ပါသည်။"
         },
         "be": {
           "displayName": "Codex",
-          "description": "Запускае ў асяроддзі афіцыйную настольную праграму Codex ад OpenAI (праграму ChatGPT для Linux), усталёўваючы апошнюю версію з падпісанага рэпазіторыя OpenAI."
+          "description": "Запускае ў асяроддзі афіцыйную настольную праграму Codex ад OpenAI (праграму ChatGPT для Linux), усталёўваючы апошнюю версію з падпісанага рэпазіторыя OpenAI. Тэлефон паказвае размовы Codex па праектах і можа працягваць размовы тэрмінала."
         },
         "ps": {
           "displayName": "Codex",
-          "description": "د OpenAI رسمي Codex ډیسکټاپ اپلیکیشن (د Linux لپاره ChatGPT اپلیکیشن) په چاپېریال کې چلوي، او وروستۍ نسخه د OpenAI له لاسلیک شوي ذخیرې نصبوي."
+          "description": "د OpenAI رسمي Codex ډیسکټاپ اپلیکیشن (د Linux لپاره ChatGPT اپلیکیشن) په چاپېریال کې چلوي، او وروستۍ نسخه د OpenAI له لاسلیک شوي ذخیرې نصبوي. تلیفون د Codex خبرې اترې د پروژې له مخې ښيي، او د ټرمینل خبرې اترې دوام ورکولی شي."
         },
         "prs": {
           "displayName": "Codex",
-          "description": "اپلیکیشن رسمی دسکتاپ Codex از OpenAI (اپلیکیشن ChatGPT برای Linux) را در محیط اجرا می‌کند و آخرین نسخه را از مخزن امضاشدهٔ OpenAI نصب می‌کند."
+          "description": "اپلیکیشن رسمی دسکتاپ Codex از OpenAI (اپلیکیشن ChatGPT برای Linux) را در محیط اجرا می‌کند و آخرین نسخه را از مخزن امضاشدهٔ OpenAI نصب می‌کند. تلفن گفتگوهای Codex را به اساس پروژه نشان می‌دهد و می‌تواند گفتگوهای ترمینال را ادامه دهد."
         },
         "am": {
           "displayName": "Codex",
-          "description": "የOpenAI ይፋዊ የCodex ዴስክቶፕ መተግበሪያን (ለLinux የChatGPT መተግበሪያ) በአካባቢው ያስኬዳል፤ የቅርብ ጊዜውን ስሪት ከOpenAI የተፈረመ ማከማቻ ይጭናል።"
+          "description": "የOpenAI ይፋዊ የCodex ዴስክቶፕ መተግበሪያን (ለLinux የChatGPT መተግበሪያ) በአካባቢው ያስኬዳል፤ የቅርብ ጊዜውን ስሪት ከOpenAI የተፈረመ ማከማቻ ይጭናል። ስልኩ የCodex ውይይቶችን በፕሮጀክት ያሳያል፤ የተርሚናል ውይይቶችንም መቀጠል ይችላል።"
         },
         "so": {
           "displayName": "Codex",
-          "description": "Waxay deegaanka ku socodsiisaa abka desktop-ka rasmiga ah ee Codex ee OpenAI (abka ChatGPT ee Linux), iyadoo ka rakibaysa noocii ugu dambeeyay kaydka la saxeexay ee OpenAI."
+          "description": "Waxay deegaanka ku socodsiisaa abka desktop-ka rasmiga ah ee Codex ee OpenAI (abka ChatGPT ee Linux), iyadoo ka rakibaysa noocii ugu dambeeyay kaydka la saxeexay ee OpenAI. Taleefanku wuxuu muujiyaa wada-hadallada Codex mashruuc kasta, wuxuuna sii wadi karaa wada-hadallada terminal-ka."
         },
         "ti": {
           "displayName": "Codex",
-          "description": "ወግዓዊ ናይ OpenAI Codex ዴስክቶፕ ኣፕ (ናይ Linux ChatGPT ኣፕ) ኣብቲ ከባቢ የንቀሳቕስ፤ ናይ መወዳእታ ስሪት ካብ ዝተፈረመ መዝገብ OpenAI ይተክል።"
+          "description": "ወግዓዊ ናይ OpenAI Codex ዴስክቶፕ ኣፕ (ናይ Linux ChatGPT ኣፕ) ኣብቲ ከባቢ የንቀሳቕስ፤ ናይ መወዳእታ ስሪት ካብ ዝተፈረመ መዝገብ OpenAI ይተክል። ስልኪ ናይ Codex ዝርርባት ብፕሮጀክት የርኢ፤ ናይ ተርሚናል ዝርርባት ድማ ክቕጽል ይኽእል።"
         },
         "fr": {
           "displayName": "Codex",
-          "description": "Exécute dans l'environnement l'application de bureau officielle Codex d'OpenAI (l'application ChatGPT pour Linux), installée en dernière version depuis le dépôt signé d'OpenAI."
+          "description": "Exécute dans l'environnement l'application de bureau officielle Codex d'OpenAI (l'application ChatGPT pour Linux), installée en dernière version depuis le dépôt signé d'OpenAI. Le téléphone affiche les conversations Codex par projet et peut poursuivre les conversations du terminal."
         }
       },
       "displayName": "Codex",
@@ -1219,9 +1244,18 @@
       ],
       "kind": "guest",
       "engines": {
-        "cage": ">=0.2.1"
+        "cage": ">=0.2.13"
       },
       "contributes": {
+        "mcpServers": [
+          {
+            "id": "adapter",
+            "command": [
+              "python3",
+              "server.py"
+            ]
+          }
+        ],
         "desktopApps": [
           {
             "id": "codex",
@@ -1248,12 +1282,40 @@
               "git"
             ]
           }
+        ],
+        "conversations": [
+          {
+            "app": "codex",
+            "sources": [
+              {
+                "id": "cli",
+                "kind": "cli",
+                "title": "CLI",
+                "continue": {
+                  "send": true,
+                  "terminal": [
+                    "resume",
+                    "{id}"
+                  ]
+                }
+              },
+              {
+                "id": "desktop",
+                "kind": "desktop",
+                "title": "桌面版",
+                "continue": {
+                  "desktop": true
+                }
+              }
+            ]
+          }
         ]
       },
+      "runtime": "python3",
       "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/codex-app/icon.png",
-      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/codex-app-0.1.1.tar.gz",
-      "sha256": "142a995059cb9f8ab0589f9c54a22ca881cd9bc7dcc31c8c782208440008a5f2",
-      "bytes": 31564
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/codex-app-0.2.0.tar.gz",
+      "sha256": "2c1c2e09e4f621382b9a7cfa85944c75cd94014600da9cbc166e7228f97adf16",
+      "bytes": 49911
     },
     {
       "name": "codex-dispatch",

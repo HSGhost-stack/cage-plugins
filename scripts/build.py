@@ -69,7 +69,10 @@ FALLBACK_FILES_SINCE = (0, 2, 9)
 # cli.resume, the arguments that continue a folder's last conversation, is
 # read from 0.2.12; older applications reject the field.
 CLI_RESUME_SINCE = (0, 2, 12)
-ROLES = {"search": "host", "accounts": "guest"}
+ROLES = {"search": "host", "accounts": "guest", "conversations": "guest"}
+# What a plugin adds to the phone (contributes.conversations and
+# contributes.mobileViews) is read from 0.2.13; older applications reject it.
+MOBILE_SINCE = (0, 2, 13)
 DEB_PACKAGE = re.compile(r"^[a-z0-9][a-z0-9+.-]{1,62}$")
 APT_WORD = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,62}$")
 FINGERPRINT = re.compile(r"^[0-9A-F]{40}$")
@@ -165,7 +168,8 @@ VIEW_TEXT = (".html", ".htm", ".js", ".mjs", ".cjs", ".css", ".json", ".txt", ".
 
 def check_view_files(folder, data):
     """What a plugin page shows is shown to people too: its files carry no reserved words."""
-    entries = [v["entry"] for v in data.get("contributes", {}).get("views", []) if v.get("entry")]
+    pages = data.get("contributes", {}).get("views", []) + data.get("contributes", {}).get("mobileViews", [])
+    entries = [v["entry"] for v in pages if v.get("entry")]
     roots = {pathlib.PurePosixPath(e).parent.as_posix() for e in entries}
     # a plugin ships as files: a symlink could pull in anything from outside it
     for dirpath, dirnames, filenames in os.walk(folder, followlinks=False):
@@ -391,7 +395,8 @@ def valid_setting_value(value):
 def contributes(folder, data):
     """Check the second manifest format: what the plugin adds."""
     name, c = folder.name, data["contributes"]
-    only(f"{name}: contributes", c, {"mcpServers", "views", "uriHandlers", "settings", "desktopApps", "accounts", "platform"})
+    only(f"{name}: contributes", c, {"mcpServers", "views", "uriHandlers", "settings", "desktopApps", "accounts", "platform",
+                                     "conversations", "mobileViews"})
     if "command" in data:
         fail(f"{name}: command belongs in contributes.mcpServers")
     engines = data.get("engines")
@@ -511,10 +516,111 @@ def contributes(folder, data):
         accounts(data)
     if "platform" in c:
         platform(data)
+    if "conversations" in c or "mobileViews" in c or "conversations" in data.get("roles", []):
+        mobile(folder, data, servers)
     for event in data.get("activationEvents", []):
         kind, _, target = str(event).partition(":")
         if not (event == "onStartupFinished" or kind == "onView" and target in views or kind == "onUri" and target in schemes):
             fail(f"{name}: unknown activation event {event!r}")
+
+
+def mobile(folder, data, servers):
+    """Check what the plugin adds to the phone as the application does
+    (internal/hostbridge/mobile_manifest.go): where an application's
+    conversations come from, and pages, cards and quick actions."""
+    name, c = data["name"], data["contributes"]
+    apps, views = c.get("conversations", []), c.get("mobileViews", [])
+    floor = tuple(int(part) for part in re.sub(r"^(>=|\^)", "", data["engines"]["cage"]).split("."))
+    if (apps or views) and floor < MOBILE_SINCE:
+        fail(f"{name}: conversations and mobileViews need engines.cage of at least {'.'.join(map(str, MOBILE_SINCE))}")
+    if not isinstance(apps, list) or not isinstance(views, list):
+        fail(f"{name}: conversations and mobileViews must be lists")
+    if ("conversations" in data.get("roles", [])) != bool(apps):
+        fail(f"{name}: contributes.conversations and roles [\"conversations\"] go together")
+    if apps and not servers:
+        fail(f"{name}: contributes.conversations needs an mcpServers program that answers the conversations tools")
+    if len(apps) > 4:
+        fail(f"{name}: conversations: at most four applications")
+    seen_apps = []
+    for app in apps:
+        only(f"{name}: conversations", app, {"app", "sources"})
+        app_id = app.get("app")
+        if not isinstance(app_id, str) or not NAME.match(app_id) or len(app_id) > 40 or app_id in seen_apps:
+            fail(f"{name}: conversations: app {app_id!r} is not valid or is repeated")
+        seen_apps.append(app_id)
+        sources = app.get("sources")
+        if not isinstance(sources, list) or not 0 < len(sources) <= 4:
+            fail(f"{name}: conversations {app_id}: one to four sources")
+        ids = []
+        for item in sources:
+            only(f"{name}: conversations {app_id}: sources", item, {"id", "kind", "title", "continue"})
+            sid = item.get("id")
+            where = f"{name}: conversations {app_id}/{sid}"
+            if not isinstance(sid, str) or not NAME.match(sid) or len(sid) > 40 or sid in ids:
+                fail(f"{name}: conversations {app_id}: source id {sid!r} is not valid or is repeated")
+            if item.get("kind") not in ("cli", "desktop"):
+                fail(f"{where}: kind must be cli or desktop")
+            title = item.get("title", "")
+            if not isinstance(title, str) or len(title.encode()) > 40:
+                fail(f"{where}: title is too long")
+            ids.append(sid)
+            if "continue" in item:
+                go_on = item["continue"]
+                only(f"{where}: continue", go_on, {"send", "terminal", "desktop"})
+                if any(not isinstance(go_on.get(key, False), bool) for key in ("send", "desktop")):
+                    fail(f"{where}: continue.send and continue.desktop are true or false")
+                terminal = go_on.get("terminal", [])
+                if not isinstance(terminal, list) or len(terminal) > 8:
+                    fail(f"{where}: at most eight terminal arguments")
+                for argument in terminal:
+                    if not (plain(argument) or argument == "{id}") or "${" in argument:
+                        fail(f"{where}: terminal argument {argument!r} is not valid")
+    if len(views) > 16:
+        fail(f"{name}: mobileViews: at most sixteen")
+    seen_views = []
+    for view in views:
+        only(f"{name}: mobileViews", view, {"id", "title", "icon", "kind", "entry", "server", "openUrls", "height", "tool",
+                                            "arguments", "confirm", "workspace", "agent"})
+        vid = view.get("id")
+        kind = view.get("kind") or "page"
+        where = f"{name}: mobileViews {vid}"
+        if not isinstance(vid, str) or not NAME.match(vid) or len(vid) > 40 or vid in seen_views:
+            fail(f"{name}: mobileViews: id {vid!r} is not valid or is repeated")
+        if not isinstance(view.get("title"), str) or not 0 < len(view["title"].encode()) <= 80:
+            fail(f"{where}: title is missing or too long")
+        if kind not in ("page", "card", "action"):
+            fail(f"{where}: kind must be page, card or action")
+        if "icon" in view and not inside(folder, view["icon"], (".png", ".svg")):
+            fail(f"{where}: icon must be a PNG or SVG file inside the plugin")
+        if "server" in view and view["server"] not in servers:
+            fail(f"{where}: server {view['server']!r} is not one of mcpServers")
+        if kind != "action" and not inside(folder, view.get("entry"), (".html",)):
+            fail(f"{where}: entry must be an HTML file inside the plugin")
+        tool = view.get("tool", "")
+        if kind == "action" and ("entry" in view or not view.get("server") or not isinstance(tool, str) or not 0 < len(tool) <= 64):
+            fail(f"{where}: an action names a server and a tool, and no entry")
+        if kind != "action" and any(key in view for key in ("tool", "arguments", "confirm", "workspace")):
+            fail(f"{where}: tool, arguments, confirm and workspace are for actions")
+        height = view.get("height")
+        if kind == "card" and (not isinstance(height, int) or isinstance(height, bool) or not 60 <= height <= 400):
+            fail(f"{where}: a card's height is between 60 and 400")
+        if kind != "card" and "height" in view:
+            fail(f"{where}: height is for cards")
+        if "agent" in view and (kind != "page" or not isinstance(view["agent"], str) or not NAME.match(view["agent"])
+                                or len(view["agent"]) > 40):
+            fail(f"{where}: agent is for pages and names an application")
+        if not isinstance(view.get("confirm", ""), str) or len(view.get("confirm", "").encode()) > 200:
+            fail(f"{where}: confirm is too long")
+        if not isinstance(view.get("workspace", False), bool):
+            fail(f"{where}: workspace is true or false")
+        if "arguments" in view:
+            arguments = view["arguments"]
+            if not isinstance(arguments, dict) or len(json.dumps(arguments, separators=(",", ":")).encode()) > 4096:
+                fail(f"{where}: arguments must be a JSON object")
+        for pattern in view.get("openUrls", []):
+            if not open_url_ok(pattern):
+                fail(f"{where}: openUrls pattern {pattern!r} is not valid")
+        seen_views.append(vid)
 
 
 # The host platform's vault and node egress (plugin platform contract v1).
@@ -893,6 +999,8 @@ def manifest(folder):
     # Only what is shown to people and models; kind and engines are structure.
     shown = [data["name"], data.get("displayName", ""), data["description"]]
     shown += [view["title"] for view in data.get("contributes", {}).get("views", [])]
+    shown += [view["title"] for view in data.get("contributes", {}).get("mobileViews", [])]
+    shown += [s.get("title", "") for app in data.get("contributes", {}).get("conversations", []) for s in app.get("sources", [])]
     for st in data.get("contributes", {}).get("settings", []):
         shown.extend([st.get("title", ""), st.get("description", "")])
     shown += [app["title"] for app in data.get("contributes", {}).get("desktopApps", [])]

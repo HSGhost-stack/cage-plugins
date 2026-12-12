@@ -1,62 +1,62 @@
 {
   "zh-CN": {
     "displayName": "Codex",
-    "description": "在环境中运行 OpenAI 官方的 Codex 桌面应用（Linux 版 ChatGPT 应用），从 OpenAI 签名软件源安装，默认使用最新版本。"
+    "description": "在环境中运行 OpenAI 官方的 Codex 桌面应用（Linux 版 ChatGPT 应用），从 OpenAI 签名软件源安装，默认使用最新版本。手机可按项目查看 Codex 对话，并在手机上继续终端里的对话。"
   },
   "zh-TW": {
     "displayName": "Codex",
-    "description": "在環境中執行 OpenAI 官方的 Codex 桌面應用程式（Linux 版 ChatGPT 應用程式），從 OpenAI 簽署的軟體源安裝，預設使用最新版本。"
+    "description": "在環境中執行 OpenAI 官方的 Codex 桌面應用程式（Linux 版 ChatGPT 應用程式），從 OpenAI 簽署的軟體源安裝，預設使用最新版本。手機可依專案檢視 Codex 對話，並在手機上繼續終端機裡的對話。"
   },
   "ru": {
     "displayName": "Codex",
-    "description": "Запускает в среде официальное настольное приложение Codex от OpenAI (приложение ChatGPT для Linux), устанавливая последнюю версию из подписанного репозитория OpenAI."
+    "description": "Запускает в среде официальное настольное приложение Codex от OpenAI (приложение ChatGPT для Linux), устанавливая последнюю версию из подписанного репозитория OpenAI. Телефон показывает беседы Codex по проектам и может продолжать беседы терминала."
   },
   "ar": {
     "displayName": "Codex",
-    "description": "يشغّل تطبيق Codex الرسمي لسطح المكتب من OpenAI (تطبيق ChatGPT لنظام Linux) داخل البيئة، ويثبّت أحدث إصدار من مستودع OpenAI الموقّع."
+    "description": "يشغّل تطبيق Codex الرسمي لسطح المكتب من OpenAI (تطبيق ChatGPT لنظام Linux) داخل البيئة، ويثبّت أحدث إصدار من مستودع OpenAI الموقّع. يعرض الهاتف محادثات Codex حسب المشروع، ويمكنه متابعة محادثات الطرفية."
   },
   "fa": {
     "displayName": "Codex",
-    "description": "برنامهٔ رسمی دسکتاپ Codex از OpenAI (برنامهٔ ChatGPT برای Linux) را در محیط اجرا می‌کند و آخرین نسخه را از مخزن امضاشدهٔ OpenAI نصب می‌کند."
+    "description": "برنامهٔ رسمی دسکتاپ Codex از OpenAI (برنامهٔ ChatGPT برای Linux) را در محیط اجرا می‌کند و آخرین نسخه را از مخزن امضاشدهٔ OpenAI نصب می‌کند. تلفن گفتگوهای Codex را بر اساس پروژه نشان می‌دهد و می‌تواند گفتگوهای ترمینال را ادامه دهد."
   },
   "ko": {
     "displayName": "Codex",
-    "description": "OpenAI의 공식 Codex 데스크톱 앱(Linux용 ChatGPT 앱)을 환경에서 실행하며, OpenAI의 서명된 저장소에서 최신 버전을 설치합니다."
+    "description": "OpenAI의 공식 Codex 데스크톱 앱(Linux용 ChatGPT 앱)을 환경에서 실행하며, OpenAI의 서명된 저장소에서 최신 버전을 설치합니다. 휴대폰에서 프로젝트별 Codex 대화를 보고 터미널 대화를 이어갈 수 있습니다."
   },
   "es": {
     "displayName": "Codex",
-    "description": "Ejecuta en el entorno la aplicación de escritorio oficial de Codex de OpenAI (la aplicación ChatGPT para Linux), instalando la última versión desde el repositorio firmado de OpenAI."
+    "description": "Ejecuta en el entorno la aplicación de escritorio oficial de Codex de OpenAI (la aplicación ChatGPT para Linux), instalando la última versión desde el repositorio firmado de OpenAI. El teléfono muestra las conversaciones de Codex por proyecto y puede continuar las conversaciones del terminal."
   },
   "my": {
     "displayName": "Codex",
-    "description": "OpenAI ၏ တရားဝင် Codex desktop အက်ပ် (Linux အတွက် ChatGPT အက်ပ်) ကို ပတ်ဝန်းကျင်ထဲတွင် ဖွင့်ပေးပြီး OpenAI ၏ လက်မှတ်ထိုးထားသော repository မှ နောက်ဆုံးဗားရှင်းကို ထည့်သွင်းပါသည်။"
+    "description": "OpenAI ၏ တရားဝင် Codex desktop အက်ပ် (Linux အတွက် ChatGPT အက်ပ်) ကို ပတ်ဝန်းကျင်ထဲတွင် ဖွင့်ပေးပြီး OpenAI ၏ လက်မှတ်ထိုးထားသော repository မှ နောက်ဆုံးဗားရှင်းကို ထည့်သွင်းပါသည်။ ဖုန်းတွင် Codex စကားဝိုင်းများကို project အလိုက် ကြည့်နိုင်ပြီး terminal စကားဝိုင်းများကို ဆက်လုပ်နိုင်ပါသည်။"
   },
   "be": {
     "displayName": "Codex",
-    "description": "Запускае ў асяроддзі афіцыйную настольную праграму Codex ад OpenAI (праграму ChatGPT для Linux), усталёўваючы апошнюю версію з падпісанага рэпазіторыя OpenAI."
+    "description": "Запускае ў асяроддзі афіцыйную настольную праграму Codex ад OpenAI (праграму ChatGPT для Linux), усталёўваючы апошнюю версію з падпісанага рэпазіторыя OpenAI. Тэлефон паказвае размовы Codex па праектах і можа працягваць размовы тэрмінала."
   },
   "ps": {
     "displayName": "Codex",
-    "description": "د OpenAI رسمي Codex ډیسکټاپ اپلیکیشن (د Linux لپاره ChatGPT اپلیکیشن) په چاپېریال کې چلوي، او وروستۍ نسخه د OpenAI له لاسلیک شوي ذخیرې نصبوي."
+    "description": "د OpenAI رسمي Codex ډیسکټاپ اپلیکیشن (د Linux لپاره ChatGPT اپلیکیشن) په چاپېریال کې چلوي، او وروستۍ نسخه د OpenAI له لاسلیک شوي ذخیرې نصبوي. تلیفون د Codex خبرې اترې د پروژې له مخې ښيي، او د ټرمینل خبرې اترې دوام ورکولی شي."
   },
   "prs": {
     "displayName": "Codex",
-    "description": "اپلیکیشن رسمی دسکتاپ Codex از OpenAI (اپلیکیشن ChatGPT برای Linux) را در محیط اجرا می‌کند و آخرین نسخه را از مخزن امضاشدهٔ OpenAI نصب می‌کند."
+    "description": "اپلیکیشن رسمی دسکتاپ Codex از OpenAI (اپلیکیشن ChatGPT برای Linux) را در محیط اجرا می‌کند و آخرین نسخه را از مخزن امضاشدهٔ OpenAI نصب می‌کند. تلفن گفتگوهای Codex را به اساس پروژه نشان می‌دهد و می‌تواند گفتگوهای ترمینال را ادامه دهد."
   },
   "am": {
     "displayName": "Codex",
-    "description": "የOpenAI ይፋዊ የCodex ዴስክቶፕ መተግበሪያን (ለLinux የChatGPT መተግበሪያ) በአካባቢው ያስኬዳል፤ የቅርብ ጊዜውን ስሪት ከOpenAI የተፈረመ ማከማቻ ይጭናል።"
+    "description": "የOpenAI ይፋዊ የCodex ዴስክቶፕ መተግበሪያን (ለLinux የChatGPT መተግበሪያ) በአካባቢው ያስኬዳል፤ የቅርብ ጊዜውን ስሪት ከOpenAI የተፈረመ ማከማቻ ይጭናል። ስልኩ የCodex ውይይቶችን በፕሮጀክት ያሳያል፤ የተርሚናል ውይይቶችንም መቀጠል ይችላል።"
   },
   "so": {
     "displayName": "Codex",
-    "description": "Waxay deegaanka ku socodsiisaa abka desktop-ka rasmiga ah ee Codex ee OpenAI (abka ChatGPT ee Linux), iyadoo ka rakibaysa noocii ugu dambeeyay kaydka la saxeexay ee OpenAI."
+    "description": "Waxay deegaanka ku socodsiisaa abka desktop-ka rasmiga ah ee Codex ee OpenAI (abka ChatGPT ee Linux), iyadoo ka rakibaysa noocii ugu dambeeyay kaydka la saxeexay ee OpenAI. Taleefanku wuxuu muujiyaa wada-hadallada Codex mashruuc kasta, wuxuuna sii wadi karaa wada-hadallada terminal-ka."
   },
   "ti": {
     "displayName": "Codex",
-    "description": "ወግዓዊ ናይ OpenAI Codex ዴስክቶፕ ኣፕ (ናይ Linux ChatGPT ኣፕ) ኣብቲ ከባቢ የንቀሳቕስ፤ ናይ መወዳእታ ስሪት ካብ ዝተፈረመ መዝገብ OpenAI ይተክል።"
+    "description": "ወግዓዊ ናይ OpenAI Codex ዴስክቶፕ ኣፕ (ናይ Linux ChatGPT ኣፕ) ኣብቲ ከባቢ የንቀሳቕስ፤ ናይ መወዳእታ ስሪት ካብ ዝተፈረመ መዝገብ OpenAI ይተክል። ስልኪ ናይ Codex ዝርርባት ብፕሮጀክት የርኢ፤ ናይ ተርሚናል ዝርርባት ድማ ክቕጽል ይኽእል።"
   },
   "fr": {
     "displayName": "Codex",
-    "description": "Exécute dans l'environnement l'application de bureau officielle Codex d'OpenAI (l'application ChatGPT pour Linux), installée en dernière version depuis le dépôt signé d'OpenAI."
+    "description": "Exécute dans l'environnement l'application de bureau officielle Codex d'OpenAI (l'application ChatGPT pour Linux), installée en dernière version depuis le dépôt signé d'OpenAI. Le téléphone affiche les conversations Codex par projet et peut poursuivre les conversations du terminal."
   }
 }

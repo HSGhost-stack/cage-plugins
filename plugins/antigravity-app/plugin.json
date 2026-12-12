@@ -1,14 +1,18 @@
 {
   "name": "antigravity-app",
   "displayName": "Antigravity",
-  "version": "0.1.1",
-  "description": "Runs Google's official Antigravity desktop app in the environment. Each update fetches Google's latest Linux release, because the app cannot update itself there.",
+  "version": "0.2.0",
+  "description": "Runs Google's official Antigravity desktop app in the environment. Each update fetches Google's latest Linux release, because the app cannot update itself there. The phone also lists the app's conversations by project, shows them as chats, and passes on messages while the app runs.",
   "icon": "icon.png",
-  "engines": { "cage": ">=0.2.1" },
+  "engines": { "cage": ">=0.2.13" },
   "kind": "guest",
   "permissions": [],
   "categories": ["developer"],
+  "roles": ["conversations"],
   "contributes": {
+    "mcpServers": [
+      { "id": "adapter", "command": ["python3", "server.py"] }
+    ],
     "desktopApps": [
       {
         "id": "antigravity",
@@ -22,6 +26,14 @@
         "command": ["antigravity"],
         "schemes": ["antigravity"],
         "packages": ["libnss3", "libgtk-3-0t64", "libgbm1", "libasound2t64", "libatk-bridge2.0-0t64", "libcups2t64", "libxss1", "libxtst6", "libsecret-1-0", "libnotify4", "libxshmfence1", "libdrm2", "libxkbfile1", "git"]
+      }
+    ],
+    "conversations": [
+      {
+        "app": "antigravity",
+        "sources": [
+          { "id": "desktop", "kind": "desktop", "continue": { "send": true, "desktop": true } }
+        ]
       }
     ]
   }

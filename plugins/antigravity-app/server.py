@@ -1,0 +1,849 @@
+#!/usr/bin/env python3
+"""Antigravity conversations, for the phone.
+
+Answers the conversations role's tools for one Antigravity home at a time
+(the real home, or an account's when several are kept). What it reads,
+under the home, never writing to it:
+
+  ~/.gemini/antigravity/conversation_summaries.db
+        Antigravity's own list of conversations: title, project folders
+        (file:// addresses), when each last changed and whether it runs.
+  ~/.gemini/antigravity/conversations/<id>.db
+        one database per conversation; each row of its steps table is one
+        step (a message, an answer, a tool call...) as a protocol buffer
+        without a schema. The numbered fields read below were matched
+        against the message definitions Antigravity 2.35.2 carries, and
+        only the versions in VERIFIED_VERSIONS are read: for any other, or
+        for a step that does not decode as expected, the conversation is
+        listed but its content is replaced by a note to update the plugin,
+        so that nothing undecodable reaches the phone. Thinking, command
+        output and file contents are never passed on.
+  ~/.gemini/antigravity/daemon/hub_<port>.json
+        written by a running Antigravity: its version and process.
+  ~/.gemini/antigravity/bin/agentapi
+        Antigravity's own command line, which talks to the running app:
+        send-message continues a conversation, new-conversation starts
+        one. Only while the app runs; this program never starts it.
+
+Called by the workbench only, one JSON-RPC message per line on stdin and
+stdout.
+"""
+
+import calendar
+import glob
+import hashlib
+import json
+import os
+import re
+import sqlite3
+import subprocess
+import sys
+import time
+import urllib.parse
+from collections import OrderedDict
+from pathlib import Path
+
+SOURCE = "desktop"
+# Antigravity versions whose conversation records this reader was checked
+# against, by major.minor. Add one only after reading its records.
+VERIFIED_VERSIONS = ("2.35",)
+# Changes when the reading below changes, so that tokens of an older
+# reading are not taken as current.
+PARSER = "1"
+UNSUPPORTED_TEXT = "当前 Antigravity 版本暂不支持查看内容，请更新插件"
+NOT_RUNNING = "Antigravity 没有在运行，请先在电脑上打开它"
+NO_STOP = "Antigravity 不支持从手机停止回答，请在电脑上的 Antigravity 窗口中停止"
+NO_RESPOND = "Antigravity 不支持从手机批准操作，请在电脑上的 Antigravity 窗口中处理"
+WAITING_NOTE = "Antigravity 正在等待批准，请在电脑上的 Antigravity 窗口中处理"
+
+DATA = ".gemini/antigravity"
+SUMMARIES = DATA + "/conversation_summaries.db"
+CONVERSATIONS = DATA + "/conversations"
+HUBS = DATA + "/daemon/hub_*.json"
+AGENTAPI = DATA + "/bin/agentapi"
+RELEASE = re.compile(r"/releases/(\d+\.\d+\.\d+)/")
+VERSION = re.compile(r"^\d+\.\d+(\.\d+)?$")
+CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
+UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+RUNNING_STATUSES = {"CASCADE_RUN_STATUS_RUNNING", "CASCADE_RUN_STATUS_CANCELING", "CASCADE_RUN_STATUS_BUSY"}
+
+# Limits of one answer, as the workbench bounds them again.
+PROMPT_BYTES = 32 << 10
+REPLY_BYTES = 128 << 10
+DETAIL_CHARS = 2000
+TOOLS_PER_TURN = 200
+HISTORY_BYTES = 448 << 10
+# One call of the workbench waits thirty seconds.
+SEND_SECONDS = 25
+NEW_CONVERSATION_WAIT = 5
+
+# exa.cortex_pb.CortexStep, as Antigravity 2.35 defines it.
+STEP_TYPE, STEP_STATUS, STEP_METADATA = 1, 4, 5
+STEP_USER_INPUT, STEP_PLANNER_RESPONSE, STEP_ERROR_MESSAGE, STEP_SYSTEM_MESSAGE = 19, 20, 24, 114
+# CortexStepType.
+TYPE_USER_INPUT, TYPE_PLANNER_RESPONSE, TYPE_ERROR_MESSAGE, TYPE_SYSTEM_MESSAGE, TYPE_GENERIC = 14, 15, 17, 101, 132
+# CortexStepStatus.
+STATUS_PENDING, STATUS_RUNNING, STATUS_DONE, STATUS_INVALID, STATUS_CLEARED = 1, 2, 3, 4, 5
+STATUS_CANCELED, STATUS_ERROR, STATUS_GENERATING, STATUS_WAITING, STATUS_QUEUED, STATUS_INTERRUPTED = 6, 7, 8, 9, 11, 12
+TOOL_STATUS = {STATUS_PENDING: "pending", STATUS_RUNNING: "running", STATUS_DONE: "completed", STATUS_CLEARED: "completed",
+               STATUS_CANCELED: "stopped", STATUS_ERROR: "failed", STATUS_GENERATING: "running", STATUS_WAITING: "pending",
+               STATUS_QUEUED: "pending", STATUS_INTERRUPTED: "stopped"}
+# CortexStepMetadata.tool_call, a ChatToolCall: id, name, arguments_json.
+META_TOOL_CALL = 4
+CALL_ID, CALL_NAME, CALL_ARGUMENTS = 1, 2, 3
+# CortexStepUserInput: query, user_response, items (TextOrScopeItem.text),
+# images and media.
+INPUT_QUERY, INPUT_RESPONSE, INPUT_ITEMS, INPUT_IMAGES, INPUT_MEDIA, ITEM_TEXT = 1, 2, 3, 5, 9, 1
+# CortexStepPlannerResponse: response, modified_response, tool_calls. Its
+# thinking (3, 16) is never read.
+ANSWER_RESPONSE, ANSWER_MODIFIED, ANSWER_TOOL_CALLS = 1, 8, 7
+# CortexStepErrorMessage.error, a CortexErrorDetails.
+ERROR_DETAILS, ERROR_USER_MESSAGE, ERROR_SHORT = 3, 1, 2
+# CortexStepSystemMessage.agent_message, an AgentMessage: what send-message
+# delivers.
+SYSTEM_EVENT_TYPE, SYSTEM_AGENT_MESSAGE, MESSAGE_SENDER, MESSAGE_CONTENT, MESSAGE_HIDDEN = 3, 4, 3, 4, 11
+SYSTEM_SENDER = "system"
+TASK_PREFIX = "（后台任务）"
+# What a tool's arguments say of it, in this order; contents of files and
+# replacements are never passed on.
+DETAIL_KEYS = ("CommandLine", "Command", "command", "Path", "AbsolutePath", "TargetFile", "File", "DirectoryPath",
+               "Directory", "SearchPath", "Url", "URL", "url", "Query", "query", "Pattern", "Prompt", "focus")
+
+ACCOUNT_PROPERTY = {
+    "type": "object",
+    "properties": {"id": {"type": "string"}, "home": {"type": "string"}, "default": {"type": "boolean"}},
+}
+
+
+def tool(name, description, properties, required=()):
+    props = {"account": ACCOUNT_PROPERTY}
+    props.update(properties)
+    return {"name": name, "description": description,
+            "inputSchema": {"type": "object", "required": ["account"] + list(required), "properties": props}}
+
+
+TOOLS = [
+    tool("conversations_list", "Lists the Antigravity conversations of the project folders given, newest first.",
+         {"workspaces": {"type": "array", "items": {"type": "string"}}}, ["workspaces"]),
+    tool("conversation_read", "Reads one Antigravity conversation as turns of messages, answers and tool calls.",
+         {"id": {"type": "string"}, "known": {"type": "string"}}, ["id"]),
+    tool("conversation_send", "Gives a message to an Antigravity conversation, or starts one, through the running app.",
+         {"id": {"type": "string"}, "workspace": {"type": "string"}, "source": {"type": "string"},
+          "text": {"type": "string"}, "request_id": {"type": "string"}}, ["id", "text"]),
+    tool("conversation_stop", "Stops the answer in progress; Antigravity offers no way to, so it says so.",
+         {"id": {"type": "string"}, "request_id": {"type": "string"}}, ["id"]),
+    tool("conversation_respond", "Answers an approval; Antigravity offers no way to, so it says so.",
+         {"id": {"type": "string"}, "approval": {"type": "string"}, "allow": {"type": "boolean"}}, ["id"]),
+]
+
+
+class Refused(Exception):
+    """A call that cannot be answered, with the reason for the user."""
+
+
+class Unsupported(Exception):
+    """Records this reader does not know how to read."""
+
+
+# ---------------------------------------------------------------- protocol buffers
+
+
+def varint(data, at):
+    value = shift = 0
+    while True:
+        byte = data[at]
+        at += 1
+        value |= (byte & 0x7F) << shift
+        shift += 7
+        if byte < 0x80:
+            return value, at
+        if shift > 63:
+            raise ValueError("varint")
+
+
+def decode(data):
+    """The fields of one record as {number: [values]}: whole numbers, or the
+    bytes of a text or an inner record. Raises ValueError for anything that
+    is not a whole record."""
+    if not isinstance(data, (bytes, bytearray, memoryview)):
+        raise ValueError("not bytes")
+    data = bytes(data)
+    found, at, end = {}, 0, len(data)
+    try:
+        while at < end:
+            key, at = varint(data, at)
+            number, kind = key >> 3, key & 7
+            if number == 0:
+                raise ValueError("field 0")
+            if kind == 0:
+                value, at = varint(data, at)
+            elif kind == 2:
+                length, at = varint(data, at)
+                if at + length > end:
+                    raise ValueError("length")
+                value = data[at:at + length]
+                at += length
+            elif kind == 1:
+                value, at = data[at:at + 8], at + 8
+            elif kind == 5:
+                value, at = data[at:at + 4], at + 4
+            else:
+                raise ValueError("wire type")
+            found.setdefault(number, []).append(value)
+    except IndexError:
+        raise ValueError("truncated")
+    if at != end:
+        raise ValueError("truncated")
+    return found
+
+
+def first(record, number):
+    values = record.get(number)
+    return values[0] if values else None
+
+
+def inner(record, number):
+    """An inner record, {} when there is none. Raises Unsupported when the
+    field is there but is not a record."""
+    value = first(record, number)
+    if value is None:
+        return {}
+    if not isinstance(value, bytes):
+        raise Unsupported("field %d is not a record" % number)
+    try:
+        return decode(value)
+    except ValueError:
+        raise Unsupported("field %d is not a record" % number)
+
+
+def number(record, field):
+    value = first(record, field)
+    if value is None:
+        return 0
+    if not isinstance(value, int):
+        raise Unsupported("field %d is not a number" % field)
+    return value
+
+
+def text(record, field):
+    """A text field, "" when it is not there. Raises Unsupported for bytes
+    that are not text, so that nothing undecodable is passed on."""
+    value = first(record, field)
+    if value is None:
+        return ""
+    if not isinstance(value, bytes):
+        raise Unsupported("field %d is not text" % field)
+    try:
+        decoded = value.decode("utf-8")
+    except UnicodeDecodeError:
+        raise Unsupported("field %d is not text" % field)
+    # Control characters (as of a terminal's colours) carry nothing to read.
+    return CONTROL.sub("", decoded)
+
+
+# ---------------------------------------------------------------- the app
+
+
+def read_json(path):
+    try:
+        with open(path, encoding="utf-8") as stream:
+            data = json.load(stream)
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+def hubs(home):
+    """What running and past Antigravity processes of the home wrote, newest
+    first, as (hub, alive)."""
+    paths = glob.glob(str(home / HUBS))
+    paths.sort(key=lambda p: os.path.getmtime(p) if os.path.exists(p) else 0, reverse=True)
+    found = []
+    for path in paths:
+        hub = read_json(path)
+        if not hub:
+            continue
+        pid = hub.get("pid")
+        running = isinstance(pid, int) and not isinstance(pid, bool) and pid > 0 and alive(pid)
+        found.append((hub, running))
+    return found
+
+
+def app_running(home):
+    return any(running for _, running in hubs(home))
+
+
+def agentapi_paths(home):
+    paths = [home / AGENTAPI]
+    own = Path(os.path.expanduser("~")) / AGENTAPI
+    if own not in paths:
+        paths.append(own)
+    return paths
+
+
+def app_version(home):
+    """The version of Antigravity that keeps this home, "" when nothing
+    says: what its running (or last) process wrote, else the release its
+    command line starts."""
+    for hub, _ in hubs(home):
+        version = hub.get("lsVersion")
+        if isinstance(version, str) and VERSION.match(version.strip()):
+            return version.strip()
+    for path in agentapi_paths(home):
+        try:
+            with open(path, encoding="utf-8", errors="replace") as stream:
+                found = RELEASE.search(stream.read(4096))
+        except OSError:
+            continue
+        if found:
+            return found.group(1)
+    return ""
+
+
+def verified(version):
+    """A version this reader was checked against. When no version can be
+    found the records are still read, held to the checks of each step."""
+    if not version:
+        return True
+    return ".".join(version.split(".")[:2]) in VERIFIED_VERSIONS
+
+
+# ---------------------------------------------------------------- the list
+
+
+def file_state(path):
+    try:
+        status = os.stat(path)
+    except OSError:
+        return (0, 0)
+    return (status.st_size, status.st_mtime_ns)
+
+
+def database_state(path):
+    """What changes when a database (with its write-ahead log) changes. An
+    empty log, as opening the database for reading leaves, changes nothing."""
+    log = file_state(str(path) + "-wal")
+    return file_state(path) + (log if log[0] else (0, 0))
+
+
+def open_database(path):
+    return sqlite3.connect("file:%s?mode=ro" % urllib.parse.quote(str(path)), uri=True, timeout=1)
+
+
+def unix_time(value):
+    """Seconds since 1970 of Antigravity's time text, such as
+    2026-12-11 09:54:17.5451119+00:00; 0 when it is not one."""
+    if not isinstance(value, str):
+        return 0.0
+    found = re.match(r"^(\d{4})-(\d\d)-(\d\d)[ T](\d\d):(\d\d):(\d\d)(?:\.(\d+))?(Z|[+-]\d\d:?\d\d)?$", value.strip())
+    if not found:
+        return 0.0
+    year, month, day, hour, minute, second = (int(found.group(i)) for i in range(1, 7))
+    try:
+        seconds = calendar.timegm((year, month, day, hour, minute, second, 0, 0, 0))
+    except (ValueError, OverflowError):
+        return 0.0
+    fraction = float("0." + found.group(7)) if found.group(7) else 0.0
+    zone = found.group(8)
+    if zone and zone != "Z":
+        sign = -1 if zone[0] == "-" else 1
+        digits = zone[1:].replace(":", "")
+        seconds -= sign * (int(digits[:2]) * 3600 + int(digits[2:]) * 60)
+    return seconds + fraction
+
+
+def folder_of(uri):
+    """The folder of a file:// address, "" for anything else."""
+    if not isinstance(uri, str):
+        return ""
+    parsed = urllib.parse.urlparse(uri)
+    if parsed.scheme != "file" or parsed.netloc not in ("", "localhost"):
+        return ""
+    path = urllib.parse.unquote(parsed.path)
+    return os.path.normpath(path) if path.startswith("/") else ""
+
+
+def inside(path, folder):
+    folder = os.path.normpath(folder)
+    return path == folder or path.startswith(folder.rstrip("/") + "/")
+
+
+# The summaries read last, per home: (state, rows).
+SUMMARY_CACHE = {}
+
+
+def summaries(home):
+    """Every conversation of the home's list, as dicts; [] when there is no
+    list. Read again only when the list changed."""
+    path = home / SUMMARIES
+    state = database_state(path)
+    cached = SUMMARY_CACHE.get(str(home))
+    if cached and cached[0] == state:
+        return cached[1]
+    if state[0] == 0:
+        return []
+    try:
+        database = open_database(path)
+    except sqlite3.Error:
+        return []
+    rows = []
+    try:
+        database.row_factory = sqlite3.Row
+        columns = {row[1] for row in database.execute("pragma table_info(conversation_summaries)")}
+        if "conversation_id" not in columns:
+            return []
+        for row in database.execute("select * from conversation_summaries"):
+            item = dict(row)
+            conversation = item.get("conversation_id")
+            if not isinstance(conversation, str) or not ID.match(conversation):
+                continue
+            if item.get("parent_conversation_id") or (item.get("nesting_depth") or 0) > 0:
+                continue  # A subagent's conversation belongs to the one that started it.
+            try:
+                uris = json.loads(item.get("workspace_uris") or "[]")
+            except ValueError:
+                uris = []
+            folders = [f for f in (folder_of(u) for u in (uris if isinstance(uris, list) else [])) if f]
+            title = item.get("title") if isinstance(item.get("title"), str) else ""
+            preview = item.get("preview") if isinstance(item.get("preview"), str) else ""
+            rows.append({
+                "id": conversation,
+                "title": " ".join((title.strip() or preview.strip()).split())[:200],
+                "folders": folders,
+                "updated_at": max(unix_time(item.get("last_modified_time")), unix_time(item.get("last_user_input_time"))),
+                "status": item.get("status") or "",
+                "steps": item.get("step_count") or 0,
+            })
+    except sqlite3.Error:
+        return cached[1] if cached else []
+    finally:
+        database.close()
+    SUMMARY_CACHE[str(home)] = (state, rows)
+    return rows
+
+
+def summary_of(home, conversation):
+    for row in summaries(home):
+        if row["id"] == conversation:
+            return row
+    return None
+
+
+def list_conversations(home, workspaces):
+    folders = [os.path.normpath(w) for w in (workspaces or []) if isinstance(w, str) and w.startswith("/")]
+    running = app_running(home)
+    found = []
+    for row in summaries(home):
+        workspace = next((f for f in row["folders"] if any(inside(f, w) for w in folders)), "")
+        if not workspace:
+            continue
+        found.append({"id": row["id"], "source": SOURCE, "also": "", "title": row["title"], "workspace": workspace,
+                      "updated_at": row["updated_at"], "running": running and row["status"] in RUNNING_STATUSES,
+                      "archived": False})
+    found.sort(key=lambda item: item["updated_at"], reverse=True)
+    return {"conversations": found}
+
+
+# ---------------------------------------------------------------- one conversation
+
+
+def trim_bytes(value, limit):
+    """value cut to at most limit bytes of UTF-8, and whether it was cut."""
+    data = value.encode("utf-8")
+    if len(data) <= limit:
+        return value, False
+    return data[:limit].decode("utf-8", errors="ignore"), True
+
+
+def tool_detail(name, arguments):
+    """A line that says what a tool call did, from its arguments; never the
+    contents of a file."""
+    try:
+        values = json.loads(arguments) if arguments else {}
+    except ValueError:
+        return ""
+    if not isinstance(values, dict):
+        return ""
+    if isinstance(values.get("ServerName"), str) and isinstance(values.get("ToolName"), str):
+        detail = values["ServerName"] + " / " + values["ToolName"]
+    else:
+        detail = next((values[k] for k in DETAIL_KEYS if isinstance(values.get(k), str) and values[k].strip()), "")
+    return detail.strip()[:DETAIL_CHARS]
+
+
+def tool_call(record):
+    """(id, name, arguments) of a ChatToolCall record."""
+    return text(record, CALL_ID), text(record, CALL_NAME), text(record, CALL_ARGUMENTS)
+
+
+def new_turn(identifier, prompt):
+    prompt, cut = trim_bytes(prompt, PROMPT_BYTES)
+    return {"id": identifier, "prompt": prompt, "text": "", "tools": [], "status": "completed", "error": "",
+            "truncated": cut, "_parts": [], "_calls": {}, "_last": STATUS_DONE, "_failed": False, "_waiting": False}
+
+
+def add_tool(turn, call, name, arguments, status):
+    if call and call in turn["_calls"]:
+        entry = turn["_calls"][call]
+        if status:
+            entry["status"] = status
+        return
+    if len(turn["tools"]) >= TOOLS_PER_TURN:
+        turn["truncated"] = True
+        return
+    entry = {"id": call or "tool-%d" % len(turn["tools"]), "name": (name or "tool")[:120],
+             "detail": tool_detail(name, arguments), "status": status or "pending"}
+    turn["tools"].append(entry)
+    if call:
+        turn["_calls"][call] = entry
+
+
+def user_prompt(record):
+    prompt = text(record, INPUT_RESPONSE) or text(record, INPUT_QUERY)
+    if not prompt:
+        items = []
+        for value in record.get(INPUT_ITEMS, []):
+            try:
+                item = decode(value)
+            except ValueError:
+                raise Unsupported("item is not a record")
+            items.append(text(item, ITEM_TEXT))
+        prompt = "".join(items)
+    if not prompt.strip() and (record.get(INPUT_IMAGES) or record.get(INPUT_MEDIA)):
+        prompt = "（图片）"
+    return prompt
+
+
+def read_steps(path):
+    """The rows of a conversation's steps table, in order."""
+    try:
+        database = open_database(path)
+    except sqlite3.Error:
+        raise Unsupported("cannot open")
+    try:
+        if not database.execute("select count(*) from sqlite_master").fetchone()[0]:
+            return []  # Just created; Antigravity has not written to it yet.
+        columns = {row[1] for row in database.execute("pragma table_info(steps)")}
+        if not {"idx", "step_type", "status", "step_payload"} <= columns:
+            raise Unsupported("steps table changed")
+        form = "step_format" if "step_format" in columns else "0"
+        return database.execute("select idx, step_type, status, step_payload, %s from steps order by idx" % form).fetchall()
+    except sqlite3.Error:
+        raise Unsupported("cannot read")
+    finally:
+        database.close()
+
+
+def parse_conversation(path, running):
+    """The turns of one conversation database. Raises Unsupported for any
+    step that is not as Antigravity 2.35 writes it."""
+    turns, turn = [], None
+    for index, kind, status, payload, form in read_steps(path):
+        if payload is None:
+            continue  # Still being written.
+        if form not in (0, None):
+            raise Unsupported("step format %r" % form)
+        try:
+            step = decode(payload)
+        except ValueError:
+            raise Unsupported("step %s is not a record" % index)
+        if number(step, STEP_TYPE) != kind:
+            raise Unsupported("step %s: type differs" % index)
+        state = number(step, STEP_STATUS) or status
+        metadata = inner(step, STEP_METADATA)
+        identifier = "step-%s" % index
+        if kind == TYPE_USER_INPUT:
+            if STEP_USER_INPUT not in step:
+                raise Unsupported("step %s: no input" % index)
+            turn = new_turn(identifier, user_prompt(inner(step, STEP_USER_INPUT)))
+            turns.append(turn)
+            continue
+        if kind == TYPE_SYSTEM_MESSAGE:
+            system = inner(step, STEP_SYSTEM_MESSAGE)
+            message = inner(system, SYSTEM_AGENT_MESSAGE)
+            sender, content = text(message, MESSAGE_SENDER), text(message, MESSAGE_CONTENT)
+            if message and not number(message, MESSAGE_HIDDEN) and sender != SYSTEM_SENDER and content.strip():
+                # A message given to the conversation from outside: by agentapi
+                # send-message (the phone's own messages come this way), or by
+                # one of its background tasks, which says what event it is.
+                if text(system, SYSTEM_EVENT_TYPE):
+                    content = TASK_PREFIX + content
+                turn = new_turn(identifier, content)
+                turns.append(turn)
+            continue
+        if turn is None:
+            if kind not in (TYPE_PLANNER_RESPONSE, TYPE_ERROR_MESSAGE) and META_TOOL_CALL not in metadata:
+                continue
+            turn = new_turn(identifier, "")
+            turns.append(turn)
+        if kind == TYPE_PLANNER_RESPONSE:
+            if STEP_PLANNER_RESPONSE not in step:
+                raise Unsupported("step %s: no answer" % index)
+            answer = inner(step, STEP_PLANNER_RESPONSE)
+            words = text(answer, ANSWER_MODIFIED) or text(answer, ANSWER_RESPONSE)
+            if words.strip():
+                turn["_parts"].append(words.strip())
+                turn["_failed"] = False
+            for value in answer.get(ANSWER_TOOL_CALLS, []):
+                try:
+                    call = decode(value)
+                except ValueError:
+                    raise Unsupported("step %s: tool call is not a record" % index)
+                call_id, name, arguments = tool_call(call)
+                add_tool(turn, call_id, name, arguments, "")
+        elif kind == TYPE_ERROR_MESSAGE:
+            details = inner(inner(step, STEP_ERROR_MESSAGE), ERROR_DETAILS)
+            message = text(details, ERROR_USER_MESSAGE) or text(details, ERROR_SHORT)
+            if message.strip():
+                turn["error"] = message.strip()[:2000]
+                turn["_failed"] = True
+        if META_TOOL_CALL in metadata:
+            call_id, name, arguments = tool_call(inner(metadata, META_TOOL_CALL))
+            add_tool(turn, call_id, name, arguments, TOOL_STATUS.get(state, ""))
+        turn["_last"] = state
+        if state == STATUS_WAITING:
+            turn["_waiting"] = True
+    for position, turn in enumerate(turns):
+        reply, cut = trim_bytes("\n\n".join(turn.pop("_parts")), REPLY_BYTES)
+        turn["text"] = reply
+        turn["truncated"] = turn["truncated"] or cut
+        last, failed, waiting = turn.pop("_last"), turn.pop("_failed"), turn.pop("_waiting")
+        turn.pop("_calls")
+        if running and position == len(turns) - 1:
+            turn["status"] = "running"
+            if waiting and last == STATUS_WAITING:
+                turn["error"] = turn["error"] or WAITING_NOTE
+        elif last in (STATUS_CANCELED, STATUS_INTERRUPTED):
+            turn["status"] = "stopped"
+        elif failed:
+            turn["status"] = "failed"
+    return turns
+
+
+def bound_history(turns):
+    """Drops the oldest turns until the history fits one answer."""
+    truncated = False
+    while len(turns) > 1 and len(json.dumps(turns, ensure_ascii=False).encode("utf-8")) > HISTORY_BYTES:
+        turns = turns[1:]
+        truncated = True
+    return turns, truncated
+
+
+# Conversations parsed last: path -> (token, turns, truncated).
+PARSED = OrderedDict()
+PARSED_KEEP = 8
+
+
+def read_conversation(home, conversation, known=None):
+    if not isinstance(conversation, str) or not ID.match(conversation) or "/" in conversation or conversation.startswith("."):
+        raise Refused("没有这个会话")
+    summary = summary_of(home, conversation)
+    path = home / CONVERSATIONS / (conversation + ".db")
+    if summary is None and not path.exists():
+        raise Refused("没有这个会话")
+    summary = summary or {"title": "", "folders": [], "updated_at": 0.0, "status": ""}
+    running = app_running(home) and summary["status"] in RUNNING_STATUSES
+    version = app_version(home)
+    seed = json.dumps([PARSER, version, running, database_state(path), summary["title"], summary["updated_at"]])
+    token = "p%s-%s" % (PARSER, hashlib.sha256(seed.encode()).hexdigest()[:32])
+    answer = {"id": conversation, "token": token, "title": summary["title"] or "Antigravity",
+              "source": SOURCE, "workspace": summary["folders"][0] if summary["folders"] else "",
+              "updated_at": summary["updated_at"], "running": running, "truncated": False}
+    if isinstance(known, str) and known == token:
+        answer["unchanged"] = True
+        return answer
+    cached = PARSED.get(str(path))
+    if cached and cached[0] == token:
+        turns, truncated = cached[1], cached[2]
+    else:
+        try:
+            if not verified(version):
+                raise Unsupported("version %s" % version)
+            turns = parse_conversation(path, running) if path.exists() else []
+        except Unsupported:
+            turns = [{"id": "unsupported", "prompt": "", "text": UNSUPPORTED_TEXT, "tools": [], "status": "completed",
+                      "error": "", "truncated": False}]
+        turns, truncated = bound_history(turns)
+        PARSED[str(path)] = (token, turns, truncated)
+        PARSED.move_to_end(str(path))
+        while len(PARSED) > PARSED_KEEP:
+            PARSED.popitem(last=False)
+    answer["turns"] = turns
+    answer["truncated"] = truncated
+    return answer
+
+
+# ---------------------------------------------------------------- continuing
+
+
+def agentapi(home):
+    for path in agentapi_paths(home):
+        if os.path.isfile(path) and os.access(path, os.X_OK):
+            return str(path)
+    raise Refused("找不到 Antigravity 的命令行程序 agentapi，请先在电脑上打开一次 Antigravity")
+
+
+def run_agentapi(home, arguments, folder=None):
+    environment = dict(os.environ)
+    environment["HOME"] = str(home)
+    try:
+        done = subprocess.run([agentapi(home)] + arguments, cwd=folder if folder and os.path.isdir(folder) else None,
+                              env=environment, stdin=subprocess.DEVNULL, capture_output=True, timeout=SEND_SECONDS)
+    except subprocess.TimeoutExpired:
+        raise Refused("Antigravity 没有及时回应，请在电脑上的 Antigravity 窗口中查看")
+    except OSError:
+        raise Refused("无法运行 Antigravity 的命令行程序 agentapi")
+    output = done.stdout.decode("utf-8", errors="replace")
+    if done.returncode != 0:
+        lines = [line.strip() for line in (done.stderr.decode("utf-8", errors="replace") + "\n" + output).splitlines() if line.strip()]
+        reason = lines[-1][:300] if lines else "exit %d" % done.returncode
+        raise Refused("Antigravity 没有接受这条消息：" + reason)
+    return output
+
+
+def message_text(value):
+    if not isinstance(value, str) or not value.strip():
+        raise Refused("消息是空的")
+    if len(value.encode("utf-8")) > PROMPT_BYTES:
+        raise Refused("消息超过 32 KiB")
+    # Antigravity's command line would take a leading dash for an option.
+    return " " + value if value.startswith("-") else value
+
+
+def known_conversations(home):
+    return {Path(p).stem for p in glob.glob(str(home / CONVERSATIONS / "*.db"))} | {row["id"] for row in summaries(home)}
+
+
+def send(home, arguments):
+    content = message_text(arguments.get("text"))
+    source = arguments.get("source")
+    if source not in (None, "", SOURCE):
+        raise Refused("Antigravity 只有桌面版的对话")
+    conversation = arguments.get("id") or ""
+    if not app_running(home):
+        raise Refused(NOT_RUNNING)
+    if conversation:
+        if not isinstance(conversation, str) or not ID.match(conversation):
+            raise Refused("没有这个会话")
+        if conversation not in known_conversations(home):
+            raise Refused("没有这个会话")
+        run_agentapi(home, ["send-message", conversation, content])
+        SUMMARY_CACHE.pop(str(home), None)
+        return read_conversation(home, conversation)
+    workspace = arguments.get("workspace") if isinstance(arguments.get("workspace"), str) else ""
+    before = known_conversations(home)
+    output = run_agentapi(home, ["new-conversation", content], workspace)
+    found = [match for match in UUID.findall(output) if match not in before]
+    deadline = time.monotonic() + NEW_CONVERSATION_WAIT
+    while not found:
+        SUMMARY_CACHE.pop(str(home), None)
+        found = sorted(known_conversations(home) - before)
+        if found or time.monotonic() > deadline:
+            break
+        time.sleep(0.3)
+    if not found or not ID.match(found[0]):
+        raise Refused("Antigravity 没有说明新对话的编号，请在电脑上的 Antigravity 窗口中查看")
+    conversation = found[0]
+    while conversation not in known_conversations(home) and time.monotonic() < deadline:
+        time.sleep(0.3)
+        SUMMARY_CACHE.pop(str(home), None)
+    if conversation not in known_conversations(home):
+        # Started, but not written down yet: the next read shows it.
+        return {"id": conversation, "token": "new-" + conversation, "title": "Antigravity", "source": SOURCE,
+                "workspace": workspace, "updated_at": time.time(), "running": True, "truncated": False,
+                "turns": [{"id": "new", "prompt": trim_bytes(content.lstrip(), PROMPT_BYTES)[0], "text": "", "tools": [],
+                           "status": "queued", "error": "", "truncated": False}]}
+    SUMMARY_CACHE.pop(str(home), None)
+    return read_conversation(home, conversation)
+
+
+# ---------------------------------------------------------------- JSON-RPC
+
+
+def account_home(arguments):
+    account = arguments.get("account") if isinstance(arguments, dict) else None
+    home = account.get("home") if isinstance(account, dict) else None
+    if not isinstance(home, str) or not home.startswith("/"):
+        return None
+    return Path(home)
+
+
+def handle_call(params):
+    name = params.get("name")
+    arguments = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
+    if name not in [item["name"] for item in TOOLS]:
+        return {"isError": True, "content": [{"type": "text", "text": "unknown tool: %s" % name}]}
+    home = account_home(arguments)
+    if home is None:
+        return {"isError": True, "content": [{"type": "text", "text": "account.home must be an absolute path"}]}
+    try:
+        if name == "conversations_list":
+            payload = list_conversations(home, arguments.get("workspaces"))
+        elif name == "conversation_read":
+            payload = read_conversation(home, arguments.get("id"), arguments.get("known"))
+        elif name == "conversation_send":
+            payload = send(home, arguments)
+        elif name == "conversation_stop":
+            raise Refused(NO_STOP)
+        else:
+            raise Refused(NO_RESPOND)
+    except Refused as refusal:
+        return {"isError": True, "content": [{"type": "text", "text": str(refusal)}]}
+    return {"content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}], "structuredContent": payload}
+
+
+def answer(message):
+    method = message.get("method")
+    params = message.get("params") if isinstance(message.get("params"), dict) else {}
+    if method == "initialize":
+        return {"protocolVersion": params.get("protocolVersion") or "2024-11-05", "capabilities": {"tools": {}},
+                "serverInfo": {"name": "antigravity-app", "version": "0.2.0"}}
+    if method == "tools/list":
+        return {"tools": TOOLS}
+    if method == "tools/call":
+        return handle_call(params)
+    if method == "ping":
+        return {}
+    return None
+
+
+def main():
+    for raw in sys.stdin:
+        raw = raw.strip()
+        if not raw:
+            continue
+        try:
+            message = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(message, dict) or "id" not in message:
+            continue  # A notification needs no answer.
+        try:
+            result = answer(message)
+        except Exception as failure:  # One bad call must not stop the program.
+            result = {"isError": True, "content": [{"type": "text", "text": "adapter error: %s" % type(failure).__name__}]}
+        reply = {"jsonrpc": "2.0", "id": message["id"]}
+        if result is None:
+            reply["error"] = {"code": -32601, "message": "method not found"}
+        else:
+            reply["result"] = result
+        sys.stdout.write(json.dumps(reply, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+
+
+if __name__ == "__main__":
+    main()

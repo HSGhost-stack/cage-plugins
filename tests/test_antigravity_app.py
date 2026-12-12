@@ -1,0 +1,548 @@
+"""Antigravity conversations: list, read and send, over fake homes whose
+databases hold steps encoded the way Antigravity 2.35 writes them."""
+
+import importlib.util
+import json
+import os
+from pathlib import Path
+import sqlite3
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timezone
+
+
+SERVER = Path(__file__).resolve().parents[1] / "plugins" / "antigravity-app" / "server.py"
+spec = importlib.util.spec_from_file_location("antigravity_app", SERVER)
+server = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(server)
+
+PROJECT = "/e/Project/demo"
+CONVERSATION = "11111111-2222-4333-8444-555555555555"
+
+
+# ---------------------------------------------------------------- encoding
+
+
+def varint(value):
+    out = bytearray()
+    while True:
+        byte = value & 0x7F
+        value >>= 7
+        if value:
+            out.append(byte | 0x80)
+        else:
+            out.append(byte)
+            return bytes(out)
+
+
+def record(*fields):
+    """A protocol buffer record of (number, value): an int, text, bytes, or
+    a list of fields for an inner record."""
+    out = bytearray()
+    for number, value in fields:
+        if isinstance(value, bool) or isinstance(value, int):
+            out += varint(number << 3) + varint(int(value))
+            continue
+        if isinstance(value, list):
+            value = record(*value)
+        elif isinstance(value, str):
+            value = value.encode("utf-8")
+        out += varint(number << 3 | 2) + varint(len(value)) + value
+    return bytes(out)
+
+
+def call(call_id, name, arguments):
+    return [(1, call_id), (2, name), (3, json.dumps(arguments))]
+
+
+def step(kind, status=3, metadata=(), **body):
+    fields = [(1, kind), (4, status), (5, [(1, [(1, 1796120277)])] + list(metadata))]
+    for number, value in body.items():
+        fields.append((int(number[1:]), value))
+    return kind, status, record(*fields)
+
+
+def user(words, status=3):
+    return step(14, status, f19=[(2, words), (3, [(1, words)])])
+
+
+def answer(words="", tools=(), thinking="private thoughts", modified=None):
+    body = [(3, thinking)]
+    if words:
+        body.append((1, words))
+    if modified:
+        body.append((8, modified))
+    for item in tools:
+        body.append((7, item))
+    return step(15, f20=body)
+
+
+def generic(call_id, name, arguments, status=3):
+    return step(132, status, metadata=[(4, call(call_id, name, arguments))], f140=[(1, [(1, "k"), (2, "v")])])
+
+
+def error(message):
+    return step(17, f24=[(3, [(1, message), (2, "short")])])
+
+
+def system(sender, content, hidden=False, event=""):
+    message = [(1, "m-1"), (2, CONVERSATION), (3, sender), (4, content)]
+    if hidden:
+        message.append((11, 1))
+    body = [(1, "[Message] " + content), (4, message)]
+    if event:
+        body.append((3, event))
+    return step(101, f114=body)
+
+
+# ---------------------------------------------------------------- fake homes
+
+
+def make_summaries(home, rows):
+    path = home / server.SUMMARIES
+    path.parent.mkdir(parents=True, exist_ok=True)
+    database = sqlite3.connect(path)
+    database.execute("""CREATE TABLE `conversation_summaries` (`conversation_id` text,`title` text NOT NULL DEFAULT "",
+        `preview` text NOT NULL DEFAULT "",`step_count` integer NOT NULL DEFAULT 0,`last_modified_time` datetime NOT NULL,
+        `workspace_uris` text NOT NULL,`status` text NOT NULL DEFAULT "",`parent_conversation_id` text NOT NULL DEFAULT "",
+        `nesting_depth` integer NOT NULL DEFAULT 0,`last_user_input_time` datetime NOT NULL,PRIMARY KEY (`conversation_id`))""")
+    for row in rows:
+        values = {"title": "", "preview": "", "status": "CASCADE_RUN_STATUS_IDLE", "parent": "", "depth": 0,
+                  "time": "2026-12-11 09:54:17.5451119+00:00", "uris": json.dumps(["file://" + PROJECT])}
+        values.update(row)
+        database.execute("insert into conversation_summaries values (?,?,?,?,?,?,?,?,?,?)",
+                         (values["id"], values["title"], values["preview"], 1, values["time"], values["uris"],
+                          values["status"], values["parent"], values["depth"], values["time"]))
+    database.commit()
+    database.close()
+
+
+def make_conversation(home, conversation, steps, step_format=0):
+    path = home / server.CONVERSATIONS / (conversation + ".db")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        path.unlink()
+    database = sqlite3.connect(path)
+    database.execute("""CREATE TABLE `steps` (`idx` integer,`step_type` integer NOT NULL DEFAULT 0,`status` integer NOT NULL DEFAULT 0,
+        `has_subtrajectory` numeric NOT NULL DEFAULT false,`metadata` blob,`error_details` blob,`permissions` blob,
+        `task_details` blob,`render_info` blob,`step_payload` blob,`step_format` integer NOT NULL DEFAULT 0,PRIMARY KEY (`idx`))""")
+    for index, (kind, status, payload) in enumerate(steps):
+        database.execute("insert into steps (idx, step_type, status, step_payload, step_format) values (?,?,?,?,?)",
+                         (index, kind, status, payload, step_format))
+    database.commit()
+    database.close()
+    # Tokens follow the file's time; make every write a new one.
+    os.utime(path, ns=(os.stat(path).st_atime_ns, os.stat(path).st_mtime_ns + 1000 * len(steps) + 7))
+
+
+def write_hub(home, version="2.35.2", pid=None):
+    folder = home / server.DATA / "daemon"
+    folder.mkdir(parents=True, exist_ok=True)
+    data = {"pid": pid if pid is not None else os.getpid(), "httpPort": 1, "httpsPort": 2, "csrfToken": "x", "lsVersion": version}
+    (folder / "hub_1.json").write_text(json.dumps(data))
+
+
+AGENTAPI = """#!/bin/sh
+printf '%s\\n' "$HOME" "$PWD" "$@" > "$HOME/agentapi-call.txt"
+if [ "$1" = "new-conversation" ]; then
+  if [ -n "$FAKE_SILENT" ]; then
+    : > "$HOME/.gemini/antigravity/conversations/99999999-8888-4777-8666-555555555555.db"
+  else
+    echo "Started conversation 99999999-8888-4777-8666-555555555555"
+  fi
+fi
+if [ -n "$FAKE_FAIL" ]; then echo "hub refused" >&2; exit 3; fi
+"""
+
+
+def write_agentapi(home):
+    path = home / server.AGENTAPI
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(AGENTAPI)
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.home = Path(self.folder.name) / "home"
+        self.home.mkdir()
+        # The program's own home, which it also looks in for agentapi.
+        self.saved_home = os.environ.get("HOME")
+        os.environ["HOME"] = str(Path(self.folder.name) / "self")
+        server.SUMMARY_CACHE.clear()
+        server.PARSED.clear()
+
+    def tearDown(self):
+        if self.saved_home is None:
+            os.environ.pop("HOME", None)
+        else:
+            os.environ["HOME"] = self.saved_home
+        os.environ.pop("FAKE_SILENT", None)
+        os.environ.pop("FAKE_FAIL", None)
+        self.folder.cleanup()
+
+    def read(self, conversation=CONVERSATION, known=None):
+        return server.read_conversation(self.home, conversation, known)
+
+
+# ---------------------------------------------------------------- list
+
+
+class ListTest(Base):
+    def test_lists_project_conversations_newest_first(self):
+        make_summaries(self.home, [
+            {"id": "a-old", "title": "Old one", "time": "2026-12-01 08:00:00+00:00", "uris": json.dumps(["file://" + PROJECT + "/sub"])},
+            {"id": "b-new", "title": "", "preview": "  from   preview ", "time": "2026-12-11 09:54:17.5451119+00:00"},
+            {"id": "c-other", "title": "Elsewhere", "uris": json.dumps(["file:///e/Project/demo2"])},
+            {"id": "d-none", "title": "No project", "uris": ""},
+            {"id": "e-child", "title": "Subagent", "parent": "b-new", "depth": 1},
+            {"id": "f-escaped", "title": "Spaces", "uris": json.dumps(["file:///e/Project/demo/with%20space"])},
+        ])
+        found = server.list_conversations(self.home, [PROJECT])["conversations"]
+        self.assertEqual([c["id"] for c in found], ["b-new", "f-escaped", "a-old"])
+        self.assertEqual(found[0]["title"], "from preview")
+        self.assertEqual(found[0]["source"], "desktop")
+        self.assertEqual(found[1]["workspace"], PROJECT + "/with space")
+        stamp = datetime(2026, 12, 11, 9, 54, 17, tzinfo=timezone.utc).timestamp() + 0.5451119
+        self.assertAlmostEqual(found[0]["updated_at"], stamp, places=4)
+        self.assertEqual(found[2]["workspace"], PROJECT + "/sub")
+        self.assertFalse(any(c["running"] or c["archived"] for c in found))
+        self.assertEqual(server.list_conversations(self.home, ["/e/Project/dem"])["conversations"], [])
+
+    def test_running_only_while_the_app_runs(self):
+        make_summaries(self.home, [{"id": "r", "status": "CASCADE_RUN_STATUS_RUNNING"}])
+        self.assertFalse(server.list_conversations(self.home, [PROJECT])["conversations"][0]["running"])
+        write_hub(self.home, pid=2 ** 22 + 12345)  # A process that is gone.
+        self.assertFalse(server.list_conversations(self.home, [PROJECT])["conversations"][0]["running"])
+        write_hub(self.home)
+        self.assertTrue(server.list_conversations(self.home, [PROJECT])["conversations"][0]["running"])
+
+    def test_no_list_no_conversations(self):
+        self.assertEqual(server.list_conversations(self.home, [PROJECT]), {"conversations": []})
+
+    def test_list_follows_changes(self):
+        make_summaries(self.home, [{"id": "one"}])
+        self.assertEqual(len(server.list_conversations(self.home, [PROJECT])["conversations"]), 1)
+        (self.home / server.SUMMARIES).unlink()
+        make_summaries(self.home, [{"id": "one"}, {"id": "two"}])
+        path = self.home / server.SUMMARIES
+        os.utime(path, ns=(0, os.stat(path).st_mtime_ns + 10 ** 9))
+        self.assertEqual(len(server.list_conversations(self.home, [PROJECT])["conversations"]), 2)
+
+
+# ---------------------------------------------------------------- read
+
+
+class ReadTest(Base):
+    def setUp(self):
+        super().setUp()
+        make_summaries(self.home, [{"id": CONVERSATION, "title": "Demo"}])
+        write_hub(self.home, pid=2 ** 22 + 12345)  # 2.35.2, not running.
+
+    def test_turns(self):
+        make_conversation(self.home, CONVERSATION, [
+            user("first question"),
+            answer(tools=[call("c1", "run_command", {"CommandLine": "ls -la", "toolSummary": "list"}),
+                          call("c2", "write_file", {"Path": "/e/a.txt", "Content": "SECRET CONTENT"})]),
+            generic("c1", "run_command", {"CommandLine": "ls -la"}),
+            generic("c2", "write_file", {"Path": "/e/a.txt", "Content": "SECRET CONTENT"}, status=7),
+            generic("c3", "call_mcp_tool", {"ServerName": "unity", "ToolName": "compile", "Arguments": "{}"}),
+            answer("raw answer", modified="the answer"),
+            system("system", "[Notice] hidden", hidden=True),
+            system("cli", "sent from the phone"),
+            answer("second answer"),
+            system(CONVERSATION + "/task-4", "check build", event="task_notification"),
+            error("quota exhausted"),
+        ])
+        view = self.read()
+        self.assertEqual(view["title"], "Demo")
+        self.assertEqual(view["workspace"], PROJECT)
+        self.assertFalse(view["running"])
+        turns = view["turns"]
+        self.assertEqual([t["prompt"] for t in turns], ["first question", "sent from the phone", "（后台任务）check build"])
+        self.assertEqual(turns[0]["text"], "the answer")
+        self.assertEqual([(t["id"], t["name"], t["detail"], t["status"]) for t in turns[0]["tools"]], [
+            ("c1", "run_command", "ls -la", "completed"),
+            ("c2", "write_file", "/e/a.txt", "failed"),
+            ("c3", "call_mcp_tool", "unity / compile", "completed"),
+        ])
+        self.assertEqual(turns[1]["text"], "second answer")
+        self.assertEqual(turns[2]["status"], "failed")
+        self.assertEqual(turns[2]["error"], "quota exhausted")
+        whole = json.dumps(view, ensure_ascii=False)
+        self.assertNotIn("SECRET CONTENT", whole)
+        self.assertNotIn("private thoughts", whole)
+        self.assertNotIn("[Notice]", whole)
+
+    def test_items_and_images(self):
+        make_conversation(self.home, CONVERSATION, [
+            step(14, f19=[(3, [(1, "from ")]), (3, [(1, "items")])]),
+            step(14, f19=[(9, [(1, "image/png"), (6, b"\x89PNG")])]),
+        ])
+        self.assertEqual([t["prompt"] for t in self.read()["turns"]], ["from items", "（图片）"])
+
+    def test_answer_before_any_message(self):
+        make_conversation(self.home, CONVERSATION, [answer("hello")])
+        turns = self.read()["turns"]
+        self.assertEqual((turns[0]["prompt"], turns[0]["text"]), ("", "hello"))
+
+    def test_stopped_turn(self):
+        make_conversation(self.home, CONVERSATION, [user("go"), generic("c1", "read_file", {"Path": "/x"}, status=6)])
+        turn = self.read()["turns"][0]
+        self.assertEqual(turn["status"], "stopped")
+        self.assertEqual(turn["tools"][0]["status"], "stopped")
+
+    def test_running_and_waiting(self):
+        (self.home / server.SUMMARIES).unlink()
+        make_summaries(self.home, [{"id": CONVERSATION, "status": "CASCADE_RUN_STATUS_RUNNING"}])
+        write_hub(self.home)
+        make_conversation(self.home, CONVERSATION, [user("go"), answer("done"), user("again"),
+                                                     generic("c1", "run_command", {"CommandLine": "rm -rf x"}, status=9)])
+        view = self.read()
+        self.assertTrue(view["running"])
+        self.assertEqual(view["turns"][0]["status"], "completed")
+        self.assertEqual(view["turns"][1]["status"], "running")
+        self.assertEqual(view["turns"][1]["error"], server.WAITING_NOTE)
+        self.assertEqual(view["turns"][1]["tools"][0]["status"], "pending")
+        self.assertNotIn("approval", view["turns"][1])
+
+    def test_token(self):
+        make_conversation(self.home, CONVERSATION, [user("hi"), answer("there")])
+        first = self.read()
+        self.assertRegex(first["token"], r"^[A-Za-z0-9_.:-]{1,256}$")
+        same = self.read(known=first["token"])
+        self.assertTrue(same["unchanged"])
+        self.assertEqual(same["token"], first["token"])
+        self.assertNotIn("turns", same)
+        self.assertNotIn("unchanged", self.read(known="other"))
+        make_conversation(self.home, CONVERSATION, [user("hi"), answer("there"), user("more")])
+        changed = self.read(known=first["token"])
+        self.assertNotEqual(changed["token"], first["token"])
+        self.assertEqual(len(changed["turns"]), 2)
+
+    def test_limits(self):
+        big = "字" * 50000  # 150000 bytes, over a reply's 128 KiB.
+        make_conversation(self.home, CONVERSATION, [user("q" * 40000), answer(big)] + [user("x"), answer("y" * 100000)] * 6)
+        view = self.read()
+        self.assertTrue(view["truncated"])
+        self.assertLessEqual(len(json.dumps(view["turns"], ensure_ascii=False).encode()), server.HISTORY_BYTES)
+        self.assertEqual(view["turns"][-1]["text"], "y" * 100000)
+        many = [user("go"), answer(tools=[call("c%d" % i, "read_file", {"Path": "/p%d" % i}) for i in range(260)])]
+        make_conversation(self.home, CONVERSATION, many)
+        turn = self.read()["turns"][0]
+        self.assertEqual(len(turn["tools"]), server.TOOLS_PER_TURN)
+        self.assertTrue(turn["truncated"])
+        make_conversation(self.home, CONVERSATION, [user("q" * 40000), answer(big)])
+        turn = self.read()["turns"][0]
+        self.assertLessEqual(len(turn["prompt"].encode()), server.PROMPT_BYTES)
+        self.assertLessEqual(len(turn["text"].encode()), server.REPLY_BYTES)
+        self.assertTrue(turn["truncated"])
+
+    def test_unknown_conversation(self):
+        with self.assertRaises(server.Refused):
+            self.read("nope")
+        with self.assertRaises(server.Refused):
+            self.read("../etc")
+
+    def test_listed_without_database(self):
+        view = self.read()
+        self.assertEqual(view["turns"], [])
+
+
+class VersionGuardTest(Base):
+    """Records this reader does not know give a note, never their bytes."""
+
+    def setUp(self):
+        super().setUp()
+        make_summaries(self.home, [{"id": CONVERSATION, "title": "Demo"}])
+
+    def assertUnsupported(self, view):
+        self.assertEqual(len(view["turns"]), 1)
+        self.assertEqual(view["turns"][0]["text"], server.UNSUPPORTED_TEXT)
+        self.assertEqual(view["turns"][0]["prompt"], "")
+        self.assertEqual(view["title"], "Demo")
+
+    def test_other_version(self):
+        write_hub(self.home, version="2.36.0", pid=2 ** 22 + 12345)
+        make_conversation(self.home, CONVERSATION, [user("hi"), answer("there")])
+        self.assertUnsupported(self.read())
+
+    def test_version_from_agentapi(self):
+        path = self.home / server.AGENTAPI
+        path.parent.mkdir(parents=True)
+        path.write_text('#!/bin/sh\nexec "/opt/x/releases/3.0.1/resources/bin/language_server" agentapi "$@"\n')
+        self.assertEqual(server.app_version(self.home), "3.0.1")
+        make_conversation(self.home, CONVERSATION, [user("hi")])
+        self.assertUnsupported(self.read())
+
+    def test_verified_version_reads(self):
+        write_hub(self.home, version="2.35.9", pid=2 ** 22 + 12345)
+        make_conversation(self.home, CONVERSATION, [user("hi"), answer("there")])
+        self.assertEqual(self.read()["turns"][0]["text"], "there")
+
+    def test_unknown_version_reads_checked_steps(self):
+        make_conversation(self.home, CONVERSATION, [user("hi"), answer("there")])
+        self.assertEqual(server.app_version(self.home), "")
+        self.assertEqual(self.read()["turns"][0]["text"], "there")
+
+    def test_garbage_payload(self):
+        make_conversation(self.home, CONVERSATION, [user("hi"), (15, 3, b"\xff\xfe\x00garbage\x9c")])
+        self.assertUnsupported(self.read())
+
+    def test_type_differs(self):
+        kind, status, payload = answer("there")
+        make_conversation(self.home, CONVERSATION, [user("hi"), (14, status, payload)])
+        self.assertUnsupported(self.read())
+
+    def test_text_that_is_not_text(self):
+        make_conversation(self.home, CONVERSATION, [user("hi"), step(15, f20=[(1, b"\xc3\x28 broken")])])
+        self.assertUnsupported(self.read())
+
+    def test_moved_field(self):
+        make_conversation(self.home, CONVERSATION, [user("hi"), step(15, f21=[(1, "moved")])])
+        self.assertUnsupported(self.read())
+
+    def test_new_step_format(self):
+        make_conversation(self.home, CONVERSATION, [user("hi")], step_format=2)
+        self.assertUnsupported(self.read())
+
+    def test_changed_table(self):
+        path = self.home / server.CONVERSATIONS / (CONVERSATION + ".db")
+        path.parent.mkdir(parents=True)
+        database = sqlite3.connect(path)
+        database.execute("create table steps (idx integer, kind integer)")
+        database.commit()
+        database.close()
+        self.assertUnsupported(self.read())
+
+    def test_control_characters_dropped(self):
+        make_conversation(self.home, CONVERSATION, [user("hi"), answer("\x1b[31mred\x1b[0m")])
+        self.assertEqual(self.read()["turns"][0]["text"], "[31mred[0m")
+
+
+# ---------------------------------------------------------------- send
+
+
+class SendTest(Base):
+    def setUp(self):
+        super().setUp()
+        make_summaries(self.home, [{"id": CONVERSATION, "title": "Demo"}])
+        make_conversation(self.home, CONVERSATION, [user("hi"), answer("there")])
+        write_agentapi(self.home)
+        write_hub(self.home)
+        self.saved_wait, server.NEW_CONVERSATION_WAIT = server.NEW_CONVERSATION_WAIT, 0.5
+
+    def tearDown(self):
+        server.NEW_CONVERSATION_WAIT = self.saved_wait
+        super().tearDown()
+
+    def called(self):
+        return (self.home / "agentapi-call.txt").read_text().split("\n")[:-1]
+
+    def test_send_message(self):
+        view = server.send(self.home, {"id": CONVERSATION, "text": "keep going", "source": "desktop", "request_id": "r1"})
+        self.assertEqual(self.called(), [str(self.home), os.getcwd(), "send-message", CONVERSATION, "keep going"])
+        self.assertEqual(view["id"], CONVERSATION)
+        self.assertEqual(view["turns"][0]["text"], "there")
+
+    def test_leading_dash_is_not_an_option(self):
+        server.send(self.home, {"id": CONVERSATION, "text": "--help me"})
+        self.assertEqual(self.called()[2:], ["send-message", CONVERSATION, " --help me"])
+
+    def test_new_conversation_named_in_output(self):
+        project = Path(self.folder.name) / "project"
+        project.mkdir()
+        view = server.send(self.home, {"id": "", "workspace": str(project), "source": "desktop", "text": "start"})
+        self.assertEqual(self.called(), [str(self.home), str(project), "new-conversation", "start"])
+        self.assertEqual(view["id"], "99999999-8888-4777-8666-555555555555")
+        self.assertEqual((view["turns"][0]["prompt"], view["turns"][0]["status"]), ("start", "queued"))
+
+    def test_new_conversation_found_on_disk(self):
+        os.environ["FAKE_SILENT"] = "1"
+        view = server.send(self.home, {"id": "", "workspace": "/no/such/folder", "text": "start"})
+        self.assertEqual(self.called()[1], os.getcwd())
+        self.assertEqual(view["id"], "99999999-8888-4777-8666-555555555555")
+        self.assertEqual(view["turns"], [])  # Created, not written to yet: no note to update.
+
+    def test_not_running(self):
+        write_hub(self.home, pid=2 ** 22 + 12345)
+        with self.assertRaises(server.Refused) as caught:
+            server.send(self.home, {"id": CONVERSATION, "text": "hi"})
+        self.assertEqual(str(caught.exception), server.NOT_RUNNING)
+        self.assertFalse((self.home / "agentapi-call.txt").exists())
+
+    def test_refusals(self):
+        for arguments in ({"id": CONVERSATION, "text": "  "}, {"id": CONVERSATION, "text": "x" * ((32 << 10) + 1)},
+                          {"id": "unknown-id", "text": "hi"}, {"id": CONVERSATION, "text": "hi", "source": "cli"}):
+            with self.assertRaises(server.Refused):
+                server.send(self.home, arguments)
+
+    def test_agentapi_fails(self):
+        os.environ["FAKE_FAIL"] = "1"
+        with self.assertRaises(server.Refused) as caught:
+            server.send(self.home, {"id": CONVERSATION, "text": "hi"})
+        self.assertIn("hub refused", str(caught.exception))
+
+    def test_agentapi_of_own_home(self):
+        (self.home / server.AGENTAPI).unlink()
+        own = Path(os.environ["HOME"])
+        write_agentapi(own)
+        server.send(self.home, {"id": CONVERSATION, "text": "hi"})
+        self.assertEqual(self.called()[0], str(self.home))
+
+    def test_stop_and_respond(self):
+        for name, text in (("conversation_stop", server.NO_STOP), ("conversation_respond", server.NO_RESPOND)):
+            result = server.handle_call({"name": name, "arguments": {"account": {"home": str(self.home)}, "id": CONVERSATION}})
+            self.assertTrue(result["isError"])
+            self.assertEqual(result["content"][0]["text"], text)
+
+
+# ---------------------------------------------------------------- the program
+
+
+class ProgramTest(Base):
+    def test_json_rpc(self):
+        make_summaries(self.home, [{"id": CONVERSATION, "title": "Demo"}])
+        make_conversation(self.home, CONVERSATION, [user("hi"), answer("there")])
+        account = {"id": "default", "home": str(self.home), "default": True}
+        messages = [
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+            {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "conversations_list",
+                                                                            "arguments": {"account": account, "workspaces": [PROJECT]}}},
+            {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "conversation_read",
+                                                                            "arguments": {"account": account, "id": CONVERSATION}}},
+            {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "conversation_send",
+                                                                            "arguments": {"account": account, "id": CONVERSATION, "text": "hi"}}},
+            {"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "conversations_list", "arguments": {}}},
+        ]
+        done = subprocess.run([sys.executable, str(SERVER)], input="\n".join(json.dumps(m) for m in messages) + "\n",
+                              capture_output=True, text=True, timeout=30, env=dict(os.environ))
+        replies = [json.loads(line) for line in done.stdout.splitlines()]
+        self.assertEqual([r["id"] for r in replies], [1, 2, 3, 4, 5, 6])
+        self.assertEqual({t["name"] for t in replies[1]["result"]["tools"]},
+                         {"conversations_list", "conversation_read", "conversation_send", "conversation_stop", "conversation_respond"})
+        self.assertEqual(replies[2]["result"]["structuredContent"]["conversations"][0]["id"], CONVERSATION)
+        self.assertEqual(replies[3]["result"]["structuredContent"]["turns"][0]["text"], "there")
+        self.assertEqual(replies[4]["result"]["content"][0]["text"], server.NOT_RUNNING)
+        self.assertTrue(replies[5]["result"]["isError"])
+
+    def test_manifest(self):
+        manifest = json.loads((SERVER.parent / "plugin.json").read_text())
+        self.assertEqual(manifest["engines"]["cage"], ">=0.2.13")
+        self.assertIn("conversations", manifest["roles"])
+        self.assertEqual(manifest["contributes"]["mcpServers"], [{"id": "adapter", "command": ["python3", "server.py"]}])
+        source = manifest["contributes"]["conversations"][0]["sources"][0]
+        self.assertEqual((manifest["contributes"]["conversations"][0]["app"], source["id"], source["kind"]),
+                         ("antigravity", server.SOURCE, "desktop"))
+        self.assertEqual(source["continue"], {"send": True, "desktop": True})
+        self.assertIn('"version": "%s"' % manifest["version"], SERVER.read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()

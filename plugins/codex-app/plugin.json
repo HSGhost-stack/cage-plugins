@@ -1,14 +1,18 @@
 {
   "name": "codex-app",
   "displayName": "Codex",
-  "version": "0.1.1",
-  "description": "Runs OpenAI's official Codex desktop app (the ChatGPT app for Linux) in the environment, installed from OpenAI's signed repository at its latest release.",
+  "version": "0.2.0",
+  "description": "Runs OpenAI's official Codex desktop app (the ChatGPT app for Linux) in the environment, installed from OpenAI's signed repository at its latest release. The phone lists and reads Codex conversations by project, and continues terminal conversations.",
   "icon": "icon.png",
-  "engines": { "cage": ">=0.2.1" },
+  "engines": { "cage": ">=0.2.13" },
   "kind": "guest",
   "permissions": [],
   "categories": ["developer"],
+  "roles": ["conversations"],
   "contributes": {
+    "mcpServers": [
+      { "id": "adapter", "command": ["python3", "server.py"] }
+    ],
     "desktopApps": [
       {
         "id": "codex",
@@ -26,6 +30,15 @@
         "command": ["/usr/bin/chatgpt"],
         "schemes": ["codex"],
         "packages": ["git"]
+      }
+    ],
+    "conversations": [
+      {
+        "app": "codex",
+        "sources": [
+          { "id": "cli", "kind": "cli", "title": "CLI", "continue": { "send": true, "terminal": ["resume", "{id}"] } },
+          { "id": "desktop", "kind": "desktop", "title": "桌面版", "continue": { "desktop": true } }
+        ]
       }
     ]
   }
