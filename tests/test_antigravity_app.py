@@ -27,6 +27,8 @@ CONVERSATION = "11111111-2222-4333-8444-555555555555"
 
 
 def varint(value):
+    if value < 0:
+        value += 1 << 64  # As protocol buffers write a negative int32.
     out = bytearray()
     while True:
         byte = value & 0x7F
@@ -88,14 +90,30 @@ def error(message):
     return step(17, f24=[(3, [(1, message), (2, "short")])])
 
 
-def system(sender, content, hidden=False, event=""):
+def system(sender, content, hidden=False, event="", render=None):
     message = [(1, "m-1"), (2, CONVERSATION), (3, sender), (4, content)]
     if hidden:
         message.append((11, 1))
     body = [(1, "[Message] " + content), (4, message)]
     if event:
         body.append((3, event))
+    if render is not None:
+        body.append((2, render))
     return step(101, f114=body)
+
+
+def finished_task(task, command=None, code=None, output="SECRET OUTPUT"):
+    """A background command's notice, as Antigravity gives it to the
+    conversation when the command ends."""
+    content = 'Task id "%s/%s" finished with result:\nCommand output: %s' % (CONVERSATION, task, output)
+    render = None
+    if command is not None:
+        terminal = [(1, command), (2, "/e")]
+        if code is not None:
+            terminal.append((3, code))
+        terminal.append((4, output))
+        render = [(1, "Run it finished"), (10, [(3, terminal)])]
+    return system(CONVERSATION + "/" + task, content, event="task_notification", render=render)
 
 
 # ---------------------------------------------------------------- fake homes
@@ -138,15 +156,29 @@ def make_conversation(home, conversation, steps, step_format=0):
     os.utime(path, ns=(os.stat(path).st_atime_ns, os.stat(path).st_mtime_ns + 1000 * len(steps) + 7))
 
 
-def write_hub(home, version="2.35.2", pid=None):
+TOKEN = "csrf-secret-token"
+
+
+def write_hub(home, version="2.35.2", pid=None, name="hub_1.json", http=41001, https=41002, token=TOKEN):
     folder = home / server.DATA / "daemon"
     folder.mkdir(parents=True, exist_ok=True)
-    data = {"pid": pid if pid is not None else os.getpid(), "httpPort": 1, "httpsPort": 2, "csrfToken": "x", "lsVersion": version}
-    (folder / "hub_1.json").write_text(json.dumps(data))
+    data = {"pid": pid if pid is not None else os.getpid(), "httpPort": http, "httpsPort": https, "csrfToken": token,
+            "lsVersion": version}
+    (folder / name).write_text(json.dumps(data))
 
 
 AGENTAPI = """#!/bin/sh
 printf '%s\\n' "$HOME" "$PWD" "$@" > "$HOME/agentapi-call.txt"
+printf '%s\\n' "$ANTIGRAVITY_LS_ADDRESS" "$ANTIGRAVITY_CSRF_TOKEN" >> "$HOME/agentapi-env.txt"
+if [ -z "$ANTIGRAVITY_LS_ADDRESS" ]; then
+  printf '{\\n  "error": "ANTIGRAVITY_LS_ADDRESS is not set"\\n}\\n'; exit 1
+fi
+if [ -n "$FAKE_HTTPS_ONLY" ] && [ "$ANTIGRAVITY_LS_ADDRESS" != "127.0.0.1:41002" ]; then
+  printf '{\\n  "error": "rpc failed: Post \\"http://%s\\": dial tcp: connect: connection refused (token %s)"\\n}\\n' "$ANTIGRAVITY_LS_ADDRESS" "$ANTIGRAVITY_CSRF_TOKEN"; exit 1
+fi
+if [ -n "$FAKE_JSON_FAIL" ]; then
+  printf '{\\n  "error": "conversation not found (token %s)"\\n}\\n' "$ANTIGRAVITY_CSRF_TOKEN"; exit 1
+fi
 if [ "$1" = "new-conversation" ]; then
   if [ -n "$FAKE_SILENT" ]; then
     : > "$HOME/.gemini/antigravity/conversations/99999999-8888-4777-8666-555555555555.db"
@@ -182,7 +214,8 @@ class Base(unittest.TestCase):
         else:
             os.environ["HOME"] = self.saved_home
         os.environ.pop("FAKE_SILENT", None)
-        os.environ.pop("FAKE_FAIL", None)
+        for name in ("FAKE_FAIL", "FAKE_HTTPS_ONLY", "FAKE_JSON_FAIL"):
+            os.environ.pop(name, None)
         self.folder.cleanup()
 
     def read(self, conversation=CONVERSATION, known=None):
@@ -263,7 +296,7 @@ class ReadTest(Base):
         self.assertEqual(view["workspace"], PROJECT)
         self.assertFalse(view["running"])
         turns = view["turns"]
-        self.assertEqual([t["prompt"] for t in turns], ["first question", "sent from the phone", "（后台任务）check build"])
+        self.assertEqual([t["prompt"] for t in turns], ["first question", "sent from the phone"])
         self.assertEqual(turns[0]["text"], "the answer")
         self.assertEqual([(t["id"], t["name"], t["detail"], t["status"]) for t in turns[0]["tools"]], [
             ("c1", "run_command", "ls -la", "completed"),
@@ -271,8 +304,10 @@ class ReadTest(Base):
             ("c3", "call_mcp_tool", "unity / compile", "completed"),
         ])
         self.assertEqual(turns[1]["text"], "second answer")
-        self.assertEqual(turns[2]["status"], "failed")
-        self.assertEqual(turns[2]["error"], "quota exhausted")
+        self.assertEqual([(t["name"], t["detail"], t["status"]) for t in turns[1]["tools"]],
+                         [(server.TASK_NAME, "task-4 触发", "completed")])
+        self.assertEqual(turns[1]["status"], "failed")
+        self.assertEqual(turns[1]["error"], "quota exhausted")
         whole = json.dumps(view, ensure_ascii=False)
         self.assertNotIn("SECRET CONTENT", whole)
         self.assertNotIn("private thoughts", whole)
@@ -353,6 +388,63 @@ class ReadTest(Base):
         self.assertEqual(view["turns"], [])
 
 
+class TaskNoticeTest(Base):
+    """A background task's notice is an activity of the turn, never a
+    message, and never carries what the command printed."""
+
+    def setUp(self):
+        super().setUp()
+        make_summaries(self.home, [{"id": CONVERSATION, "title": "Demo"}])
+
+    def tasks(self, steps):
+        make_conversation(self.home, CONVERSATION, steps)
+        turns = self.read()["turns"]
+        self.assertNotIn("SECRET OUTPUT", json.dumps(turns, ensure_ascii=False))
+        return turns
+
+    def test_exit_zero(self):
+        turns = self.tasks([user("go"), answer("started"), finished_task("task-817", "ls -la  /e", 0), answer("all good")])
+        self.assertEqual(len(turns), 1)
+        self.assertEqual(turns[0]["prompt"], "go")
+        self.assertEqual(turns[0]["text"], "started\n\nall good")
+        self.assertEqual([(t["name"], t["detail"], t["status"]) for t in turns[0]["tools"]],
+                         [(server.TASK_NAME, "task-817 完成 · 退出码 0 · ls -la /e", "completed")])
+
+    def test_exit_not_zero(self):
+        long = "make " + "x" * 200
+        turns = self.tasks([user("go"), finished_task("task-5", long, 2), finished_task("task-6", "false", -1)])
+        self.assertEqual([(t["detail"], t["status"]) for t in turns[0]["tools"]], [
+            ("task-5 完成 · 退出码 2 · " + long[:80] + "…", "failed"),
+            ("task-6 完成 · 退出码 -1 · false", "failed"),
+        ])
+
+    def test_exit_code_from_the_text(self):
+        notice = system(CONVERSATION + "/task-7", 'Task id "%s/task-7" finished with result: Command exited with code 3. '
+                        "Command output: SECRET OUTPUT" % CONVERSATION, event="task_notification")
+        turns = self.tasks([user("go"), notice])
+        self.assertEqual([(t["detail"], t["status"]) for t in turns[0]["tools"]], [("task-7 完成 · 退出码 3", "failed")])
+
+    def test_nothing_to_tell_the_outcome(self):
+        notice = system("", 'Task id "%s/task-9" finished with result: SECRET OUTPUT' % CONVERSATION, event="task_notification")
+        turns = self.tasks([user("go"), notice, finished_task("task-10")])
+        self.assertEqual([(t["detail"], t["status"]) for t in turns[0]["tools"]],
+                         [("task-9 完成", "completed"), ("task-10 完成", "completed")])
+
+    def test_timer(self):
+        timer = system(CONVERSATION + "/task-84", "check the build", event="task_notification",
+                       render=[(1, "15s timer: Timer has expired"), (10, [(1, "> check the build")])])
+        turns = self.tasks([user("go"), timer])
+        self.assertEqual([(t["detail"], t["status"]) for t in turns[0]["tools"]],
+                         [("task-84 触发 · 15s timer: Timer has expired", "completed")])
+
+    def test_before_the_first_turn(self):
+        turns = self.tasks([finished_task("task-1", "make", 0), user("go"), answer("ok")])
+        self.assertEqual([t["prompt"] for t in turns], ["", "go"])
+        self.assertEqual(turns[0]["text"], "")
+        self.assertEqual([(t["name"], t["detail"]) for t in turns[0]["tools"]], [(server.TASK_NAME, "task-1 完成 · 退出码 0 · make")])
+        self.assertEqual(turns[1]["tools"], [])
+
+
 class VersionGuardTest(Base):
     """Any version is read, each step checked; records this reader does not
     know give a note, never their bytes."""
@@ -361,9 +453,11 @@ class VersionGuardTest(Base):
         super().setUp()
         make_summaries(self.home, [{"id": CONVERSATION, "title": "Demo"}])
 
-    def assertUnsupported(self, view):
+    def assertUnsupported(self, view, reason=""):
         self.assertEqual(len(view["turns"]), 1)
-        self.assertEqual(view["turns"][0]["text"], server.UNSUPPORTED_TEXT)
+        note = view["turns"][0]["text"]
+        self.assertTrue(note.startswith(server.UNSUPPORTED_TEXT + "（") and note.endswith("）"), note)
+        self.assertIn(reason, note)
         self.assertEqual(view["turns"][0]["prompt"], "")
         self.assertEqual(view["title"], "Demo")
 
@@ -378,7 +472,7 @@ class VersionGuardTest(Base):
     def test_newer_version_with_changed_records_falls_back(self):
         write_hub(self.home, version="3.0.0", pid=2 ** 22 + 12345)
         make_conversation(self.home, CONVERSATION, [user("hi"), step(15, f21=[(1, "moved")])])
-        self.assertUnsupported(self.read())
+        self.assertUnsupported(self.read(), "Antigravity 3.0.0，1/2 步无法解析，第 1 步：回复缺少字段 20")
 
     def test_version_from_agentapi(self):
         path = self.home / server.AGENTAPI
@@ -421,7 +515,9 @@ class VersionGuardTest(Base):
 
     def test_garbage_payload(self):
         make_conversation(self.home, CONVERSATION, [user("hi"), (15, 3, b"\xff\xfe\x00garbage\x9c")])
-        self.assertUnsupported(self.read())
+        view = self.read()
+        self.assertUnsupported(view, "（1/2 步无法解析，第 1 步：无法解码）")
+        self.assertNotIn("garbage", json.dumps(view))
 
     def test_type_differs(self):
         kind, status, payload = answer("there")
@@ -523,6 +619,65 @@ class SendTest(Base):
         write_agentapi(own)
         server.send(self.home, {"id": CONVERSATION, "text": "hi"})
         self.assertEqual(self.called()[0], str(self.home))
+
+    def addresses(self):
+        lines = (self.home / "agentapi-env.txt").read_text().split("\n")[:-1]
+        return [tuple(lines[i:i + 2]) for i in range(0, len(lines), 2)]
+
+    def test_address_and_token_of_the_running_app(self):
+        server.send(self.home, {"id": CONVERSATION, "text": "hi"})
+        self.assertEqual(self.addresses(), [("127.0.0.1:41001", TOKEN)])
+
+    def test_newest_running_hub(self):
+        dead = 2 ** 22 + 12345
+        write_hub(self.home, name="hub_9.json", pid=dead, http=49001)
+        older = self.home / server.DATA / "daemon" / "hub_1.json"
+        os.utime(older, (1, 1))
+        write_hub(self.home, name="hub_2.json", http=42001, token="newer-token")
+        server.send(self.home, {"id": CONVERSATION, "text": "hi"})
+        self.assertEqual(self.addresses(), [("127.0.0.1:42001", "newer-token")])
+
+    def test_only_dead_hubs(self):
+        write_hub(self.home, pid=2 ** 22 + 12345)
+        write_hub(self.home, name="hub_3.json", pid=2 ** 22 + 12346)
+        with self.assertRaises(server.Refused) as caught:
+            server.run_agentapi(self.home, ["send-message", CONVERSATION, "hi"])
+        self.assertEqual(str(caught.exception), server.NOT_RUNNING)
+
+    def test_hub_without_token(self):
+        write_hub(self.home, token="")
+        with self.assertRaises(server.Refused) as caught:
+            server.send(self.home, {"id": CONVERSATION, "text": "hi"})
+        self.assertEqual(str(caught.exception), server.NOT_RUNNING)
+
+    def test_tls_port_after_a_failed_connection(self):
+        os.environ["FAKE_HTTPS_ONLY"] = "1"
+        server.send(self.home, {"id": CONVERSATION, "text": "hi"})
+        self.assertEqual(self.addresses(), [("127.0.0.1:41001", TOKEN), ("127.0.0.1:41002", TOKEN)])
+
+    def test_both_ports_fail(self):
+        os.environ["FAKE_HTTPS_ONLY"] = "1"
+        write_hub(self.home, https=41003)
+        with self.assertRaises(server.Refused) as caught:
+            server.send(self.home, {"id": CONVERSATION, "text": "hi"})
+        self.assertIn("connection refused", str(caught.exception))
+        self.assertNotIn(TOKEN, str(caught.exception))
+        self.assertEqual(len(self.addresses()), 2)
+
+    def test_error_of_printed_json(self):
+        os.environ["FAKE_JSON_FAIL"] = "1"
+        with self.assertRaises(server.Refused) as caught:
+            server.send(self.home, {"id": CONVERSATION, "text": "hi"})
+        self.assertEqual(str(caught.exception), "Antigravity 没有接受这条消息：conversation not found (token ***)")
+        self.assertEqual(len(self.addresses()), 1)  # Not a failure to connect: no second try.
+
+    def test_failure_reasons(self):
+        self.assertEqual(server.failure_reason('{\n  "error": "ANTIGRAVITY_LS_ADDRESS is not set"\n}\n', "", TOKEN),
+                         "ANTIGRAVITY_LS_ADDRESS is not set")
+        self.assertEqual(server.failure_reason("", '{"message": "bad %s"' % TOKEN + '}', TOKEN), "bad ***")
+        self.assertEqual(server.failure_reason("{\n  \"partial\": 1,\n}\n", "", TOKEN), "\"partial\": 1,")
+        self.assertEqual(server.failure_reason("{\n}\n", "boom\n}\n", TOKEN), "boom")
+        self.assertEqual(server.failure_reason("", "", TOKEN), "")
 
     def test_stop_and_respond(self):
         for name, text in (("conversation_stop", server.NO_STOP), ("conversation_respond", server.NO_RESPOND)):

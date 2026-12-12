@@ -23,9 +23,11 @@ under the home, never writing to it:
   ~/.gemini/antigravity/daemon/hub_<port>.json
         written by a running Antigravity: its version and process.
   ~/.gemini/antigravity/bin/agentapi
-        Antigravity's own command line, which talks to the running app:
-        send-message continues a conversation, new-conversation starts
-        one. Only while the app runs; this program never starts it.
+        Antigravity's own command line, which talks to the running app at
+        the address and with the token its hub file names (given to it in
+        its environment, never passed on): send-message continues a
+        conversation, new-conversation starts one. Only while the app
+        runs; this program never starts it.
 
 Called by the workbench only, one JSON-RPC message per line on stdin and
 stdout.
@@ -52,7 +54,7 @@ SOURCE = "desktop"
 VERIFIED_VERSIONS = ("2.35", "2.36")
 # Changes when the reading below changes, so that tokens of an older
 # reading are not taken as current.
-PARSER = "2"
+PARSER = "3"
 UNSUPPORTED_TEXT = "当前 Antigravity 版本暂不支持查看内容，请更新插件"
 STEP_NOTE = "（这里有内容暂不支持查看，请更新插件）"
 # More than this share of the steps that cannot be read, and the whole
@@ -74,6 +76,10 @@ CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+# What agentapi says when it cannot reach the app, or reached it with the
+# wrong protocol.
+CONNECTION_WORDS = ("connection refused", "connection reset", "dial tcp", "connect:", "eof", "tls", "x509", "certificate",
+                    "http response", "http2", "protocol", "malformed", "unavailable", "no such host", "timeout")
 RUNNING_STATUSES = {"CASCADE_RUN_STATUS_RUNNING", "CASCADE_RUN_STATUS_CANCELING", "CASCADE_RUN_STATUS_BUSY"}
 
 # Limits of one answer, as the workbench bounds them again.
@@ -112,7 +118,14 @@ ERROR_DETAILS, ERROR_USER_MESSAGE, ERROR_SHORT = 3, 1, 2
 # delivers.
 SYSTEM_EVENT_TYPE, SYSTEM_AGENT_MESSAGE, MESSAGE_SENDER, MESSAGE_CONTENT, MESSAGE_HIDDEN = 3, 4, 3, 4, 11
 SYSTEM_SENDER = "system"
-TASK_PREFIX = "（后台任务）"
+# A background task's notice (a command that finished, a timer that went
+# off): its StepRenderInfo (2) holds a title (1) and content_blocks (10), whose terminal
+# block (3) names the command (1) and its exit_code (3).
+SYSTEM_RENDER, RENDER_TITLE, RENDER_BLOCKS, BLOCK_TERMINAL, TERMINAL_COMMAND, TERMINAL_EXIT = 2, 1, 10, 3, 1, 3
+TASK_NAME = "后台任务"
+TASK_ID = re.compile(r'^Task id "([^"]{1,200})"')
+EXIT_CODE = re.compile(r"\bexited with code (-?\d{1,10})\b")
+LABEL = re.compile(r"^[A-Za-z0-9_.-]{1,40}$")
 # What a tool's arguments say of it, in this order; contents of files and
 # replacements are never passed on.
 DETAIL_KEYS = ("CommandLine", "Command", "command", "Path", "AbsolutePath", "TargetFile", "File", "DirectoryPath",
@@ -218,11 +231,11 @@ def inner(record, number):
     if value is None:
         return {}
     if not isinstance(value, bytes):
-        raise Unsupported("field %d is not a record" % number)
+        raise Unsupported("字段 %d 不是子记录" % number)
     try:
         return decode(value)
     except ValueError:
-        raise Unsupported("field %d is not a record" % number)
+        raise Unsupported("字段 %d 不是子记录" % number)
 
 
 def number(record, field):
@@ -230,7 +243,7 @@ def number(record, field):
     if value is None:
         return 0
     if not isinstance(value, int):
-        raise Unsupported("field %d is not a number" % field)
+        raise Unsupported("字段 %d 不是数字" % field)
     return value
 
 
@@ -241,11 +254,11 @@ def text(record, field):
     if value is None:
         return ""
     if not isinstance(value, bytes):
-        raise Unsupported("field %d is not text" % field)
+        raise Unsupported("字段 %d 不是文本" % field)
     try:
         decoded = value.decode("utf-8")
     except UnicodeDecodeError:
-        raise Unsupported("field %d is not text" % field)
+        raise Unsupported("字段 %d 不是文本" % field)
     # Control characters (as of a terminal's colours) carry nothing to read.
     return CONTROL.sub("", decoded)
 
@@ -519,7 +532,7 @@ def user_prompt(record):
             try:
                 item = decode(value)
             except ValueError:
-                raise Unsupported("item is not a record")
+                raise Unsupported("消息片段无法解码")
             items.append(text(item, ITEM_TEXT))
         prompt = "".join(items)
     if not prompt.strip() and (record.get(INPUT_IMAGES) or record.get(INPUT_MEDIA)):
@@ -532,17 +545,17 @@ def read_steps(path):
     try:
         database = open_database(path)
     except sqlite3.Error:
-        raise Unsupported("cannot open")
+        raise Unsupported("无法打开对话记录")
     try:
         if not database.execute("select count(*) from sqlite_master").fetchone()[0]:
             return []  # Just created; Antigravity has not written to it yet.
         columns = {row[1] for row in database.execute("pragma table_info(steps)")}
         if not {"idx", "step_type", "status", "step_payload"} <= columns:
-            raise Unsupported("steps table changed")
+            raise Unsupported("步骤表结构已变化")
         form = "step_format" if "step_format" in columns else "0"
         return database.execute("select idx, step_type, status, step_payload, %s from steps order by idx" % form).fetchall()
     except sqlite3.Error:
-        raise Unsupported("cannot read")
+        raise Unsupported("无法读取步骤表")
     finally:
         database.close()
 
@@ -554,19 +567,19 @@ def read_step(kind, status, payload, form):
     entries; None for a step with nothing to show. Raises Unsupported for a
     step that is not as Antigravity 2.35 writes it."""
     if form not in (0, None):
-        raise Unsupported("step format %r" % form)
+        raise Unsupported("记录格式 %s" % form)
     try:
         step = decode(payload)
     except ValueError:
-        raise Unsupported("not a record")
+        raise Unsupported("无法解码")
     if number(step, STEP_TYPE) != kind:
-        raise Unsupported("type differs")
+        raise Unsupported("类型与记录不一致")
     state = number(step, STEP_STATUS) or status
     metadata = inner(step, STEP_METADATA)
     own = tool_call(inner(metadata, META_TOOL_CALL)) if META_TOOL_CALL in metadata else None
     if kind == TYPE_USER_INPUT:
         if STEP_USER_INPUT not in step:
-            raise Unsupported("no input")
+            raise Unsupported("用户消息缺少字段 %d" % STEP_USER_INPUT)
         return ("prompt", user_prompt(inner(step, STEP_USER_INPUT)), state, None)
     if kind == TYPE_SYSTEM_MESSAGE:
         system = inner(step, STEP_SYSTEM_MESSAGE)
@@ -574,15 +587,16 @@ def read_step(kind, status, payload, form):
         sender, content = text(message, MESSAGE_SENDER), text(message, MESSAGE_CONTENT)
         if not message or number(message, MESSAGE_HIDDEN) or sender == SYSTEM_SENDER or not content.strip():
             return None
-        # A message given to the conversation from outside: by agentapi
-        # send-message (the phone's own messages come this way), or by one
-        # of its background tasks, which says what event it is.
         if text(system, SYSTEM_EVENT_TYPE):
-            content = TASK_PREFIX + content
+            # One of its background tasks says what became of it: an
+            # activity of the turn, not a message.
+            return ("task",) + task_notice(system, sender, content) + (state, None)
+        # A message given to the conversation from outside, by agentapi
+        # send-message: the phone's own messages come this way.
         return ("prompt", content, state, None)
     if kind == TYPE_PLANNER_RESPONSE:
         if STEP_PLANNER_RESPONSE not in step:
-            raise Unsupported("no answer")
+            raise Unsupported("回复缺少字段 %d" % STEP_PLANNER_RESPONSE)
         answer = inner(step, STEP_PLANNER_RESPONSE)
         words = text(answer, ANSWER_MODIFIED) or text(answer, ANSWER_RESPONSE)
         calls = []
@@ -590,7 +604,7 @@ def read_step(kind, status, payload, form):
             try:
                 calls.append(tool_call(decode(value)))
             except ValueError:
-                raise Unsupported("tool call is not a record")
+                raise Unsupported("工具调用无法解码")
         return ("answer", words.strip(), calls, state, own)
     if kind == TYPE_ERROR_MESSAGE:
         details = inner(inner(step, STEP_ERROR_MESSAGE), ERROR_DETAILS)
@@ -599,11 +613,60 @@ def read_step(kind, status, payload, form):
     return ("step", None, state, own)
 
 
+def signed(value):
+    """An int32 or int64 field as written: a negative number comes as its
+    64-bit two's complement."""
+    return value - (1 << 64) if value >= 1 << 63 else value
+
+
+def task_notice(system, sender, content):
+    """(id, detail, status) of a background task's notice: which task, that
+    it finished or fired, its exit code and the start of its command. What
+    the command printed is never passed on."""
+    found = TASK_ID.match(content)
+    label = (sender or (found.group(1) if found else "")).rsplit("/", 1)[-1]
+    label = label if LABEL.match(label) else ""
+    command, code = "", None
+    render = inner(system, SYSTEM_RENDER)
+    for value in render.get(RENDER_BLOCKS, []):
+        try:
+            block = decode(value)
+        except ValueError:
+            raise Unsupported("后台任务通知无法解码")
+        if BLOCK_TERMINAL in block:
+            terminal = inner(block, BLOCK_TERMINAL)
+            command = command or text(terminal, TERMINAL_COMMAND)
+            if code is None and TERMINAL_EXIT in terminal:
+                code = signed(number(terminal, TERMINAL_EXIT))
+    if code is None:
+        exited = EXIT_CODE.search(content)
+        code = int(exited.group(1)) if exited else None
+    finished = code is not None or bool(found) or " finished" in content
+    parts = [" ".join(p for p in (label, "完成" if finished else "触发") if p)]
+    if code is not None:
+        parts.append("退出码 %d" % code)
+    head = " ".join(command.split())
+    if not head and code is None:
+        head = " ".join(text(render, RENDER_TITLE).split())  # As "15s timer: Timer has expired".
+    if head:
+        parts.append(head[:80] + ("…" if len(head) > 80 else ""))
+    status = "failed" if code not in (None, 0) else "completed"
+    return (label or TASK_NAME, " · ".join(parts), status)
+
+
+def add_activity(turn, identifier, name, detail, status):
+    """An activity of the turn that is not one of the model's tool calls."""
+    if len(turn["tools"]) >= TOOLS_PER_TURN:
+        turn["truncated"] = True
+        return
+    turn["tools"].append({"id": identifier, "name": name, "detail": detail[:DETAIL_CHARS], "status": status})
+
+
 def parse_conversation(path, running):
     """The turns of one conversation database. A step that cannot be read
     leaves a note where it was; raises Unsupported when the table cannot be
     read or too many steps cannot."""
-    turns, turn, read, bad, noted = [], None, 0, 0, False
+    turns, turn, read, bad, noted, reason = [], None, 0, 0, False, ""
     for index, kind, status, payload, form in read_steps(path):
         if payload is None:
             continue  # Still being written.
@@ -611,8 +674,9 @@ def parse_conversation(path, running):
         identifier = "step-%s" % index
         try:
             event = read_step(kind, status, payload, form)
-        except Unsupported:
+        except Unsupported as problem:
             bad += 1
+            reason = reason or "第 %s 步：%s" % (index, problem)
             if kind in (TYPE_USER_INPUT, TYPE_SYSTEM_MESSAGE):
                 turn = new_turn(identifier, STEP_NOTE)
                 turns.append(turn)
@@ -636,6 +700,11 @@ def parse_conversation(path, running):
                 continue
             turn = new_turn(identifier, "")
             turns.append(turn)
+        if what == "task":
+            # Before the first turn it gets a turn of its own, with no
+            # message, which the phone draws without a bubble.
+            add_activity(turn, "task-" + identifier, TASK_NAME, event[2], event[3])
+            continue
         if what == "answer":
             if event[1]:
                 turn["_parts"].append(event[1])
@@ -651,7 +720,7 @@ def parse_conversation(path, running):
         if state == STATUS_WAITING:
             turn["_waiting"] = True
     if bad and bad > read * BAD_STEP_SHARE:
-        raise Unsupported("%d of %d steps" % (bad, read))
+        raise Unsupported("%d/%d 步无法解析，%s" % (bad, read, reason))
     for position, turn in enumerate(turns):
         reply, cut = trim_bytes("\n\n".join(turn.pop("_parts")), REPLY_BYTES)
         turn["text"] = reply
@@ -707,8 +776,11 @@ def read_conversation(home, conversation, known=None):
     else:
         try:
             turns = parse_conversation(path, running) if path.exists() else []
-        except Unsupported:
-            turns = [{"id": "unsupported", "prompt": "", "text": UNSUPPORTED_TEXT, "tools": [], "status": "completed",
+        except Unsupported as problem:
+            # Why, for the user to show: where and which field, never what
+            # the conversation says.
+            why = "，".join(p for p in ("Antigravity " + version if version else "", str(problem)) if p)
+            turns = [{"id": "unsupported", "prompt": "", "text": "%s（%s）" % (UNSUPPORTED_TEXT, why), "tools": [], "status": "completed",
                       "error": "", "truncated": False}]
         turns, truncated = bound_history(turns)
         PARSED[str(path)] = (token, turns, truncated)
@@ -730,22 +802,85 @@ def agentapi(home):
     raise Refused("找不到 Antigravity 的命令行程序 agentapi，请先在电脑上打开一次 Antigravity")
 
 
+def live_hub(home):
+    """The newest hub of a running Antigravity of the home that names a
+    port and a token, None when it does not run."""
+    for hub, running in hubs(home):
+        token = hub.get("csrfToken")
+        ports = [p for p in (hub.get("httpPort"), hub.get("httpsPort"))
+                 if isinstance(p, int) and not isinstance(p, bool) and 0 < p < 65536]
+        if running and ports and isinstance(token, str) and token:
+            return hub
+    return None
+
+
+def failure_reason(output, errors, secret):
+    """Why agentapi failed, in one line: the error of the JSON it printed,
+    else its last line that is more than a bracket. The token is never
+    repeated."""
+    reason = ""
+    for whole in (output, errors, output + "\n" + errors):
+        try:
+            data = json.loads(whole)
+        except ValueError:
+            continue
+        if isinstance(data, dict):
+            found = data.get("error") or data.get("message")
+            if isinstance(found, dict):
+                found = found.get("message") or found.get("error")
+            if isinstance(found, str) and found.strip():
+                reason = found.strip()
+                break
+    if not reason:
+        lines = [line.strip() for line in (errors + "\n" + output).splitlines() if line.strip().strip("{}[](),")]
+        reason = lines[-1] if lines else ""
+    if secret:
+        reason = reason.replace(secret, "***")
+    return " ".join(reason.split())[:300]
+
+
+def connection_failure(reason):
+    """Whether agentapi could not reach the app at the address, or spoke
+    the wrong protocol to it: worth trying the other port."""
+    reason = reason.lower()
+    return any(word in reason for word in CONNECTION_WORDS)
+
+
 def run_agentapi(home, arguments, folder=None):
-    environment = dict(os.environ)
-    environment["HOME"] = str(home)
-    try:
-        done = subprocess.run([agentapi(home)] + arguments, cwd=folder if folder and os.path.isdir(folder) else None,
-                              env=environment, stdin=subprocess.DEVNULL, capture_output=True, timeout=SEND_SECONDS)
-    except subprocess.TimeoutExpired:
-        raise Refused("Antigravity 没有及时回应，请在电脑上的 Antigravity 窗口中查看")
-    except OSError:
-        raise Refused("无法运行 Antigravity 的命令行程序 agentapi")
-    output = done.stdout.decode("utf-8", errors="replace")
-    if done.returncode != 0:
-        lines = [line.strip() for line in (done.stderr.decode("utf-8", errors="replace") + "\n" + output).splitlines() if line.strip()]
-        reason = lines[-1][:300] if lines else "exit %d" % done.returncode
-        raise Refused("Antigravity 没有接受这条消息：" + reason)
-    return output
+    """agentapi run for the home's running Antigravity. It does not look
+    for the app itself: it takes the language server's address (host:port,
+    no scheme) and its CSRF token from the environment. Which of the hub's
+    two ports it wants is not known; the plain one is tried first and the
+    TLS one after a failure to connect."""
+    hub = live_hub(home)
+    if hub is None:
+        raise Refused(NOT_RUNNING)
+    token = hub["csrfToken"]
+    ports = []
+    for port in (hub.get("httpPort"), hub.get("httpsPort")):
+        if isinstance(port, int) and not isinstance(port, bool) and 0 < port < 65536 and port not in ports:
+            ports.append(port)
+    program = agentapi(home)
+    reason = ""
+    for attempt, port in enumerate(ports):
+        environment = dict(os.environ)
+        environment.update({"HOME": str(home), "ANTIGRAVITY_LS_ADDRESS": "127.0.0.1:%d" % port,
+                            "ANTIGRAVITY_CSRF_TOKEN": token})
+        try:
+            done = subprocess.run([program] + arguments, cwd=folder if folder and os.path.isdir(folder) else None,
+                                  env=environment, stdin=subprocess.DEVNULL, capture_output=True, timeout=SEND_SECONDS)
+        except subprocess.TimeoutExpired:
+            raise Refused("Antigravity 没有及时回应，请在电脑上的 Antigravity 窗口中查看")
+        except OSError:
+            raise Refused("无法运行 Antigravity 的命令行程序 agentapi")
+        output = done.stdout.decode("utf-8", errors="replace")
+        if done.returncode == 0:
+            return output
+        reason = failure_reason(output, done.stderr.decode("utf-8", errors="replace"), token) or "exit %d" % done.returncode
+        if attempt + 1 < len(ports) and connection_failure(reason):
+            continue
+        break
+    raise Refused("Antigravity 没有接受这条消息：" + reason)
 
 
 def message_text(value):
@@ -767,7 +902,7 @@ def send(home, arguments):
     if source not in (None, "", SOURCE):
         raise Refused("Antigravity 只有桌面版的对话")
     conversation = arguments.get("id") or ""
-    if not app_running(home):
+    if live_hub(home) is None:
         raise Refused(NOT_RUNNING)
     if conversation:
         if not isinstance(conversation, str) or not ID.match(conversation):
@@ -844,7 +979,7 @@ def answer(message):
     params = message.get("params") if isinstance(message.get("params"), dict) else {}
     if method == "initialize":
         return {"protocolVersion": params.get("protocolVersion") or "2024-11-05", "capabilities": {"tools": {}},
-                "serverInfo": {"name": "antigravity-app", "version": "0.2.1"}}
+                "serverInfo": {"name": "antigravity-app", "version": "0.2.2"}}
     if method == "tools/list":
         return {"tools": TOOLS}
     if method == "tools/call":
