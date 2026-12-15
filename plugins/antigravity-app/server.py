@@ -190,7 +190,8 @@ TOOLS = [
          {"id": {"type": "string"}, "known": {"type": "string"}}, ["id"]),
     tool("conversation_send", "Gives a message to an Antigravity conversation, or starts one, through the running app.",
          {"id": {"type": "string"}, "workspace": {"type": "string"}, "source": {"type": "string"},
-          "text": {"type": "string"}, "request_id": {"type": "string"}}, ["id", "text"]),
+          "text": {"type": "string"}, "request_id": {"type": "string"},
+          "model": {"type": "string", "minLength": 1, "maxLength": 128}}, ["id", "text"]),
     tool("conversation_stop", "Stops the answer in progress; Antigravity offers no way to, so it says so.",
          {"id": {"type": "string"}, "request_id": {"type": "string"}}, ["id"]),
     tool("conversation_respond", "Answers an approval; Antigravity offers no way to, so it says so.",
@@ -1225,14 +1226,28 @@ def project_of(home, workspace):
     return ""
 
 
-def start_conversation(hub, home, workspace, content, request):
+MODEL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}$")
+
+
+def model_of(value):
+    if value in (None, ""):
+        return ""
+    if not isinstance(value, str) or not MODEL_ID.match(value.strip()):
+        raise Refused("无效的模型名称")
+    return value.strip()
+
+
+def start_conversation(hub, home, workspace, content, request, model=""):
     """A new conversation started by the running app, with its first
     message; its id. Raises Unreachable or NoAnswer."""
     project = project_of(home, workspace)
     if project:
+        body = {"projectId": project, "prompt": [{"text": content}]}
+        if model:
+            body["model"] = model
         for service in CONVERSATION_SERVICES:
             try:
-                answer = rpc(hub, service + "CreateConversation", {"projectId": project, "prompt": [{"text": content}]},
+                answer = rpc(hub, service + "CreateConversation", body,
                              timeout=SEND_SECONDS)
             except Unreachable as failure:
                 if str(failure).startswith("HTTP 404"):
@@ -1244,6 +1259,8 @@ def start_conversation(hub, home, workspace, content, request):
                 raise Unreachable("no id")
             return conversation
         raise Unreachable("no conversation service")
+    if model:
+        raise Unreachable("model requires project or agentapi")
     body = {}
     if workspace.startswith("/"):
         body["workspaceUris"] = ["file://" + urllib.parse.quote(os.path.normpath(workspace))]
@@ -1260,6 +1277,7 @@ def send(home, arguments):
     through the running app's language server, as a message typed in its
     window; through its command line when the server will not take it."""
     content = message_text(arguments.get("text"))
+    model = model_of(arguments.get("model"))
     source = arguments.get("source")
     if source not in (None, "", SOURCE):
         raise Refused("Antigravity 只有桌面版的对话")
@@ -1269,6 +1287,8 @@ def send(home, arguments):
     if hub is None:
         raise Refused(NOT_RUNNING)
     if conversation:
+        if model:
+            raise Refused("Antigravity 仅支持在新建对话时指定模型")
         if not isinstance(conversation, str) or not ID.match(conversation):
             raise Refused("没有这个会话")
         if conversation not in known_conversations(home):
@@ -1286,11 +1306,15 @@ def send(home, arguments):
     before = known_conversations(home)
     found = []
     try:
-        found = [start_conversation(hub, home, workspace, content, request)]
+        found = [start_conversation(hub, home, workspace, content, request, model=model)]
     except NoAnswer:
         raise Refused("Antigravity 没有及时回应，请在电脑上的 Antigravity 窗口中查看")
     except Unreachable:
-        output = run_agentapi(home, ["new-conversation", for_command_line(content)], workspace)
+        cmd = ["new-conversation"]
+        if model:
+            cmd.append("--model=" + model)
+        cmd.append(for_command_line(content))
+        output = run_agentapi(home, cmd, workspace)
         found = [match for match in UUID.findall(output) if match not in before]
     deadline = time.monotonic() + NEW_CONVERSATION_WAIT
     while not found:
@@ -1359,7 +1383,7 @@ def answer(message):
     params = message.get("params") if isinstance(message.get("params"), dict) else {}
     if method == "initialize":
         return {"protocolVersion": params.get("protocolVersion") or "2024-11-05", "capabilities": {"tools": {}},
-                "serverInfo": {"name": "antigravity-app", "version": "0.2.4"}}
+                "serverInfo": {"name": "antigravity-app", "version": "0.2.5"}}
     if method == "tools/list":
         return {"tools": TOOLS}
     if method == "tools/call":

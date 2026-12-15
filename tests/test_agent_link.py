@@ -373,6 +373,170 @@ class LinkTest(unittest.TestCase):
             saved = json.loads((cfg_home / "routes.json").read_text(encoding="utf8"))
             self.assertEqual(saved[0]["workspaces"], [str(dir_a), str(dir_b)])
 
+    def test_generic_passthrough_precedence_and_security_ceiling(self):
+        rich_adapter = r"""
+import sys, json
+supported = sys.argv[1].split(",") if len(sys.argv) > 1 and sys.argv[1] else []
+log_path = sys.argv[2]
+turns = []
+for line in sys.stdin:
+    req = json.loads(line)
+    if "id" not in req:
+        continue
+    m = req["method"]
+    result = {}
+    if m == "initialize":
+        result = {"protocolVersion": "2024-11-05", "capabilities": {"tools": {}}}
+    elif m == "tools/list":
+        props = {"account": {"type": "object"}, "id": {"type": "string"}, "workspace": {"type": "string"},
+                 "source": {"type": "string"}, "text": {"type": "string"}, "request_id": {"type": "string"}}
+        for k in supported:
+            props[k] = {"type": "string"}
+        result = {"tools": [{"name": "conversation_send", "inputSchema": {"type": "object", "properties": props}}]}
+    elif m == "tools/call":
+        p = req["params"]
+        a = p["arguments"]
+        if p["name"] == "conversations_list":
+            data = {"conversations": [{"id": "existing-1", "source": "desktop", "workspace": a["workspaces"][0], "updated_at": 100}]}
+        elif p["name"] == "conversation_send":
+            with open(log_path, "a", encoding="utf8") as out:
+                out.write(json.dumps({k: v for k, v in a.items() if k in ("id", "model", "effort", "approval_policy", "sandbox")}) + "\n")
+            cid = a["id"] or "new-1"
+            turns.append({"prompt": a["text"], "text": "ok", "status": "completed"})
+            data = {"id": cid, "source": a["source"], "workspace": a["workspace"]}
+        else:
+            data = {"turns": turns}
+        result = {"structuredContent": data}
+    print(json.dumps({"jsonrpc": "2.0", "id": req["id"], "result": result}), flush=True)
+"""
+        sys.path.insert(0, str(PLUGINS / "agent-link"))
+        import server as link_server
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir).resolve()
+            proj = tmp / "proj"
+            acc_home = tmp / "acc"
+            proj.mkdir()
+            acc_home.mkdir()
+            log_full = tmp / "full.jsonl"
+            log_partial = tmp / "partial.jsonl"
+            routes_path = tmp / "routes.json"
+            routes_path.write_text(json.dumps([
+                {
+                    "client": "codex",
+                    "account": {"id": "default", "home": str(acc_home)},
+                    "workspaces": [str(proj)],
+                    "command": [sys.executable, "-c", rich_adapter, "model,effort,approval_policy,sandbox", str(log_full)],
+                },
+                {
+                    "client": "custom-agent",
+                    "account": {"id": "only-model", "home": str(acc_home)},
+                    "workspaces": [str(proj)],
+                    "command": [sys.executable, "-c", rich_adapter, "model", str(log_partial)],
+                },
+            ]), encoding="utf8")
+
+            # Panel off hides link_defaults.
+            relay_non_panel = link_server.Relay(routes_path, str(proj), panel=False)
+            self.addCleanup(relay_non_panel.close)
+            self.assertNotIn("link_defaults", {t["name"] for t in relay_non_panel.tools})
+
+            relay = link_server.Relay(routes_path, str(proj), panel=True)
+            self.addCleanup(relay.close)
+            self.assertIn("link_defaults", {t["name"] for t in relay.tools})
+
+            # Tier 3: no defaults and no explicit args -> empty applied_options (follow agent defaults).
+            r0 = relay.call("link_send", {"client": "codex", "account": "default", "new_session": True, "text": "t0"})
+            self.assertEqual(r0["applied_options"], {})
+
+            # Security ceiling: without panel default allowing never/danger-full-access, AI cannot escalate.
+            with self.assertRaisesRegex(ValueError, "Cannot loosen approval_policy"):
+                relay.call("link_send", {"client": "codex", "account": "default", "new_session": True,
+                                         "approval_policy": "never", "text": "escalate"})
+            with self.assertRaisesRegex(ValueError, "Cannot loosen sandbox"):
+                relay.call("link_send", {"client": "codex", "account": "default", "new_session": True,
+                                         "sandbox": "danger-full-access", "text": "escalate"})
+
+            # Tightening (explicit approval / read-only) is allowed even when Agent Link defaults are unset.
+            r1 = relay.call("link_send", {"client": "codex", "account": "default", "new_session": True,
+                                          "effort": "high", "approval_policy": "on-request", "sandbox": "read-only", "text": "t1"})
+            self.assertEqual(r1["applied_options"], {"effort": "high", "approval_policy": "on-request", "sandbox": "read-only"})
+
+            # Tier 2: set global defaults in panel -> saved atomically as object wrapper and hot-reloaded.
+            relay.call("link_defaults", {
+                "scope": "global",
+                "defaults": {"model": "base-model", "effort": "medium", "approval_policy": "never", "sandbox": "danger-full-access"},
+            })
+            # Set route-specific model override for codex/default.
+            relay.call("link_defaults", {
+                "scope": "route", "client": "codex", "account": "default",
+                "defaults": {"model": "gpt-6.3-astra"},
+            })
+            r2 = relay.call("link_send", {"client": "codex", "account": "default", "new_session": True, "text": "t2"})
+            self.assertEqual(r2["applied_options"], {
+                "model": "gpt-6.3-astra", "effort": "medium", "approval_policy": "never", "sandbox": "danger-full-access",
+            })
+
+            # Tier 1: explicit override beats defaults, and tightening below configured default is allowed.
+            r3 = relay.call("link_send", {"client": "codex", "account": "default", "new_session": True,
+                                          "model": "gpt-6.2-sol", "effort": "high", "approval_policy": "on-request", "text": "t3"})
+            self.assertEqual(r3["applied_options"], {
+                "model": "gpt-6.2-sol", "effort": "high", "approval_policy": "on-request", "sandbox": "danger-full-access",
+            })
+
+            # Continuing existing conversation does NOT clobber model with default, but keeps effort/policy defaults.
+            r4 = relay.call("link_send", {"client": "codex", "account": "default", "text": "t4-follow"})
+            self.assertEqual(r4["applied_options"], {
+                "effort": "medium", "approval_policy": "never", "sandbox": "danger-full-access",
+            })
+
+            # Partial/future generic adapter: unsupported global defaults are gracefully skipped; supported model applied.
+            r5 = relay.call("link_send", {"client": "custom-agent", "account": "only-model", "new_session": True, "text": "t5"})
+            self.assertEqual(r5["applied_options"], {"model": "base-model"})
+            self.assertEqual(r5["skipped_options"], {"effort": "medium", "approval_policy": "never", "sandbox": "danger-full-access"})
+
+            # Fail closed when caller EXPLICITLY asks partial adapter for an unsupported policy/effort.
+            with self.assertRaisesRegex(ValueError, "does not support overriding approval_policy"):
+                relay.call("link_send", {"client": "custom-agent", "account": "only-model", "new_session": True,
+                                         "approval_policy": "on-request", "text": "must-fail"})
+            with self.assertRaisesRegex(ValueError, "does not support overriding effort"):
+                relay.call("link_send", {"client": "custom-agent", "account": "only-model", "new_session": True,
+                                         "effort": "high", "text": "must-fail"})
+
+            # Clear global defaults back to follow target agent defaults.
+            relay.call("link_defaults", {
+                "scope": "global",
+                "defaults": {"model": "", "effort": "", "approval_policy": "", "sandbox": ""},
+            })
+            relay.call("link_defaults", {
+                "scope": "route", "client": "codex", "account": "default",
+                "defaults": {"model": ""},
+            })
+            r6 = relay.call("link_send", {"client": "codex", "account": "default", "new_session": True, "text": "t6"})
+            self.assertEqual(r6["applied_options"], {})
+
+            # Verify logged adapter arguments match.
+            full_calls = [json.loads(x) for x in log_full.read_text(encoding="utf8").splitlines()]
+            self.assertEqual(full_calls[0], {"id": ""})
+            self.assertEqual(full_calls[2], {"id": "", "model": "gpt-6.3-astra", "effort": "medium",
+                                             "approval_policy": "never", "sandbox": "danger-full-access"})
+            self.assertEqual(full_calls[4], {"id": "existing-1", "effort": "medium",
+                                             "approval_policy": "never", "sandbox": "danger-full-access"})
+            partial_calls = [json.loads(x) for x in log_partial.read_text(encoding="utf8").splitlines()]
+            self.assertEqual(partial_calls[0], {"id": "", "model": "base-model"})
+
+            # configure.py preserves object wrapper {"defaults": ..., "routes": [...]}.
+            proj2 = tmp / "proj2"
+            proj2.mkdir()
+            relay.call("link_defaults", {"scope": "global", "defaults": {"effort": "high"}})
+            cfg_script = PLUGINS / "agent-link" / "configure.py"
+            subprocess.run([sys.executable, str(cfg_script), "codex", "default", str(proj2),
+                            "--add-workspace", "--home", str(tmp)],
+                           check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            doc_after = json.loads(routes_path.read_text(encoding="utf8"))
+            self.assertEqual(doc_after["defaults"], {"effort": "high"})
+            self.assertIn(str(proj2), doc_after["routes"][0]["workspaces"])
+
     def test_panel_ui_script_behavior(self):
         app_js = PLUGINS / "agent-link" / "view" / "app.js"
         harness = r"""
@@ -443,14 +607,21 @@ class FakeElement {
 
 const ids = [
   'refresh','error','project','custom-project-row','custom-project','apply-custom','project-meta',
-  'account','scope','auth-helper','auth-helper-text','jump-wrap','jump-authorized','quick-auth-wrap',
-  'quick-all','quick-targets','quick-authorize','text','powers','send','auth-details','auth-summary',
+  'account','scope','account-defaults','send-override-details','send-model','send-effort','send-approval','send-sandbox',
+  'auth-helper','auth-helper-text','jump-wrap','jump-authorized','quick-auth-wrap',
+  'quick-all','quick-targets','quick-authorize','text','powers','send',
+  'defaults-details','defaults-summary','defaults-hint','defaults-scope','defaults-support',
+  'def-model','def-effort','def-approval','def-sandbox','defaults-clear','defaults-save',
+  'auth-details','auth-summary',
   'config-source','no-routes','routes-list','status','empty','tickets','detail','where','prompt',
   'progress','answer','request','tool','warning','input','deny','allow','stop'
 ];
-const elements = new Map(ids.map(id => [id, new FakeElement(id, id === 'project' || id === 'account' || id === 'tickets' ? 'select' : 'div')]));
+const selectIds = new Set(['project','account','tickets','defaults-scope','def-effort','def-approval','def-sandbox','send-effort','send-approval','send-sandbox']);
+const elements = new Map(ids.map(id => [id, new FakeElement(id, selectIds.has(id) ? 'select' : 'div')]));
 let messageHandler = null;
 let routesAuth = { '/p/cage': true, '/p/graph': false };
+let globalDefaults = {};
+let routeDefaults = {};
 const rpcCalls = [];
 
 const parentWin = {
@@ -466,6 +637,7 @@ const parentWin = {
       if (name === 'link_state') {
         const cur = args.project || '/p/graph';
         const cnt = p => (routesAuth[p] ? 1 : 0);
+        const eff = Object.assign({}, globalDefaults, routeDefaults);
         result = { content: [{ type: 'text', text: JSON.stringify({
           default_project: '/p/graph',
           selected_project: cur,
@@ -473,22 +645,38 @@ const parentWin = {
           primary_config: '/tmp/routes.json',
           using_fallback: false,
           config_error: '',
+          defaults: globalDefaults,
           shared_projects: ['/p/graph', '/p/cage'],
           projects: [
             { path: '/p/graph', active: true, shared: true, exists: true, authorized_count: cnt('/p/graph'), desktop_authorized_count: cnt('/p/graph') },
             { path: '/p/cage', active: false, shared: true, exists: true, authorized_count: cnt('/p/cage'), desktop_authorized_count: cnt('/p/cage') },
           ],
-          routes: [{ client: 'codex', account: 'default', surfaces: ['desktop'], actions: ['create','send','reply'], workspaces: Object.keys(routesAuth).filter(k => routesAuth[k]), can_create_desktop: true }],
+          routes: [{
+            client: 'codex', account: 'default', surfaces: ['desktop'], actions: ['create','send','reply'],
+            workspaces: Object.keys(routesAuth).filter(k => routesAuth[k]), can_create_desktop: true,
+            defaults: routeDefaults, effective_defaults: eff,
+            supported_options: ['model','effort','approval_policy','sandbox'],
+          }],
         }) }] };
       } else if (name === 'link_accounts') {
         const proj = args.project || '/p/graph';
+        const eff = Object.assign({}, globalDefaults, routeDefaults);
         result = { content: [{ type: 'text', text: JSON.stringify([
-          { client: 'codex', account: 'default', surfaces: ['desktop'], actions: ['create','send','reply'], project: proj, project_allowed: !!routesAuth[proj], workspaces: Object.keys(routesAuth).filter(k => routesAuth[k]) }
+          { client: 'codex', account: 'default', surfaces: ['desktop'], actions: ['create','send','reply'], project: proj,
+            project_allowed: !!routesAuth[proj], workspaces: Object.keys(routesAuth).filter(k => routesAuth[k]),
+            defaults: eff, supported_options: ['model','effort','approval_policy','sandbox'] }
         ]) }] };
       } else if (name === 'link_activity') {
         result = { content: [{ type: 'text', text: '[]' }] };
       } else if (name === 'link_authorize') {
         routesAuth[args.workspace] = (args.action === 'add');
+        result = { content: [{ type: 'text', text: JSON.stringify({ updated: true }) }] };
+      } else if (name === 'link_defaults') {
+        const target = args.scope === 'global' ? globalDefaults : routeDefaults;
+        for (const [k, v] of Object.entries(args.defaults || {})) {
+          if (v === '') delete target[k];
+          else target[k] = v;
+        }
         result = { content: [{ type: 'text', text: JSON.stringify({ updated: true }) }] };
       } else if (name === 'link_send') {
         result = { content: [{ type: 'text', text: JSON.stringify({ sent: true, created: true, ticket: 't-1', peer: { client: 'codex', account: 'default', id: 'id-1', workspace: args.project } }) }] };
@@ -550,12 +738,25 @@ const flush = () => new Promise(r => setTimeout(r, 30));
   assert.ok(rpcCalls.some(c => c.method === 'tools/call' && c.params.name === 'link_authorize' && c.params.arguments.workspace === '/p/graph'));
   assert.strictEqual(elements.get('account').disabled, false);
 
-  // Send message and verify project argument is forwarded.
+  // Save global defaults via panel UI (requires ui/confirm -> link_defaults).
+  elements.get('def-effort').value = 'medium';
+  elements.get('def-approval').value = 'never';
+  elements.get('def-sandbox').value = 'danger-full-access';
+  elements.get('defaults-save').onclick();
+  await flush();
+  const defCall = rpcCalls.find(c => c.method === 'tools/call' && c.params.name === 'link_defaults');
+  assert.ok(defCall && defCall.params.arguments.scope === 'global' && defCall.params.arguments.defaults.effort === 'medium', 'link_defaults saved');
+
+  // Send message with per-send override and verify forwarded in link_send.
+  elements.get('send-effort').value = 'high';
+  elements.get('send-approval').value = 'on-request';
   elements.get('text').value = 'hello world';
   elements.get('send').onclick();
   await flush();
   const sendCall = rpcCalls.find(c => c.method === 'tools/call' && c.params.name === 'link_send');
   assert.ok(sendCall && sendCall.params.arguments.project === '/p/graph', 'link_send includes selected project');
+  assert.strictEqual(sendCall.params.arguments.effort, 'high', 'link_send forwards explicit effort override');
+  assert.strictEqual(sendCall.params.arguments.approval_policy, 'on-request', 'link_send forwards explicit approval override');
   console.log('ui-ok');
 })().catch(err => { console.error(err); process.exit(1); });
 """

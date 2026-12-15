@@ -13,6 +13,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 
 SERVER = Path(__file__).resolve().parents[1] / "plugins" / "codex-app" / "server.py"
@@ -129,6 +130,55 @@ def wait_for(check, seconds=10):
             return value
         time.sleep(0.05)
     raise AssertionError("timed out")
+
+
+@unittest.skipUnless(sys.platform.startswith("linux"), "Linux desktop launcher")
+class DesktopSocketTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name).resolve()
+        self.directory = self.home / ".codex"
+        self.directory.mkdir()
+        self.directory.chmod(0o775)
+        spec = importlib.util.spec_from_file_location("desktop_cli", SERVER.with_name("desktop-cli.py"))
+        self.cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.cli)
+        env = mock.patch.dict(os.environ, HOME=str(self.home))
+        env.start()
+        self.addCleanup(env.stop)
+
+    def test_only_remove_external_writes_on_the_socket_parent(self):
+        child = self.directory / "sessions"
+        child.mkdir()
+        child.chmod(0o775)
+        for before, after in [(0o775, 0o755), (0o770, 0o750), (0o707, 0o705),
+                              (0o755, 0o755), (0o700, 0o700)]:
+            with self.subTest(mode=oct(before)):
+                self.directory.chmod(before)
+                self.cli.prepare_socket_dir(self.directory)
+                self.assertEqual(self.directory.stat().st_mode & 0o777, after)
+                with mock.patch.object(os, "fchmod") as change:
+                    self.cli.prepare_socket_dir(self.directory)
+                    change.assert_not_called()
+                self.assertEqual(child.stat().st_mode & 0o777, 0o775)
+
+    def test_no_changes_to_shared_custom_symlink_or_foreign_directory(self):
+        with mock.patch.object(os, "geteuid", return_value=os.geteuid() + 1):
+            with self.assertRaises(PermissionError):
+                self.cli.prepare_socket_dir(self.directory)
+        other = self.home / "shared"
+        self.directory.rename(other)
+        self.directory.symlink_to(other, target_is_directory=True)
+        for path in (other, self.directory):
+            with self.assertRaises(OSError):
+                self.cli.prepare_socket_dir(path)
+            self.assertEqual(other.stat().st_mode & 0o777, 0o775)
+
+    def test_probes_and_explicit_transports_leave_permissions_alone(self):
+        for args in (["--version"], ["app-server", "--help"], ["app-server", "--listen", "off"]):
+            self.cli.desktop(args, self.directory / "mobile.sock")
+        self.assertEqual(self.directory.stat().st_mode & 0o777, 0o775)
 
 
 class CodexAppTests(unittest.TestCase):
@@ -419,6 +469,17 @@ class CodexAppTests(unittest.TestCase):
         self.assertNotIn(str(self.home), server.SERVERS)
         wait_for(lambda: any(m.get("exited") for m in self.fake_messages()))
 
+    def test_desktop_permission_diagnostic_does_not_change_files(self):
+        directory = self.home / ".codex"
+        self.write_log(ONE, [meta(ONE, str(self.work), source="vscode", originator="Codex Desktop")])
+        for mode, notice in ((0o775, server.SOCKET_PERMISSIONS), (0o755, server.OFFLINE)):
+            directory.chmod(mode)
+            self.assertEqual(server.read_conversation(self.home, ONE)["notice"], notice)
+            with self.assertRaises(server.Refused) as refused:
+                server.send(self.home, {"id": ONE, "text": "more"})
+            self.assertEqual(str(refused.exception), notice)
+            self.assertEqual(directory.stat().st_mode & 0o777, mode)
+
     def test_offline_desktop_and_busy_conversations_are_not_sent_to(self):
         self.use_fake()
         work = str(self.work)
@@ -563,6 +624,32 @@ class CodexAppTests(unittest.TestCase):
         with self.assertRaisesRegex(server.Refused, "会话来源"):
             server.send(self.home, {"workspace": str(self.work), "text": "go"})
         self.assertEqual(self.fake_messages(), [])
+
+    def test_send_passthrough_model_effort_and_policies(self):
+        desktop = self.desktop()
+        answer = server.send(self.home, {
+            "id": "", "source": "desktop", "workspace": str(self.work), "text": "check",
+            "model": "gpt-6.3-astra", "effort": "high",
+            "approval_policy": "on-request", "sandbox": "read-only",
+        })
+        self.assertEqual(answer["id"], NEW)
+        msgs = self.fake_messages()
+        th = next(m["params"] for m in msgs if m.get("method") == "thread/start")
+        tn = next(m["params"] for m in msgs if m.get("method") == "turn/start")
+        self.assertEqual(th["model"], "gpt-6.3-astra")
+        self.assertEqual(th["approvalPolicy"], "on-request")
+        self.assertEqual(th["sandbox"], "read-only")
+        self.assertEqual(tn["model"], "gpt-6.3-astra")
+        self.assertEqual(tn["effort"], "high")
+        self.assertEqual(tn["approvalPolicy"], "on-request")
+        self.assertEqual(tn["sandboxPolicy"], {"type": "readOnly"})
+        with self.assertRaises(server.Refused):
+            server.send(self.home, {"id": "", "source": "desktop", "workspace": str(self.work), "text": "x", "sandbox": "bad"})
+        with self.assertRaises(server.Refused):
+            server.send(self.home, {"id": "", "source": "desktop", "workspace": str(self.work), "text": "x", "approval_policy": "bad"})
+        with self.assertRaises(server.Refused):
+            server.send(self.home, {"id": "", "source": "desktop", "workspace": str(self.work), "text": "x", "model": "-flag"})
+        desktop.stop()
 
     def test_history_byte_limit_keeps_latest_and_counts_multibyte_text(self):
         turns = [{"text": "中文" * 100}, {"text": "reply"}, {"text": "检查进度"}]

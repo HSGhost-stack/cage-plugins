@@ -1,7 +1,7 @@
 {
   "name": "codex-app",
   "displayName": "Codex",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "Runs OpenAI's official Codex desktop app from its signed repository. Browse conversations by project and account on your computer or phone. Start or continue desktop and terminal chats, follow progress separately from replies, and approve or stop work.",
   "engines": {
     "cage": "\u003e=0.2.14"

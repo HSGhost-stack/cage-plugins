@@ -1,9 +1,11 @@
-"""Driver contract: sessions() -> rows, send(row, text, ticket), read(row) -> turns."""
+"""Driver contract: sessions() -> rows, send(row, text, ticket, options=None), read(row) -> turns."""
 import json
 import os
 import select
 import subprocess
 import time
+
+PASSTHROUGH_KEYS = ("model", "effort", "approval_policy", "sandbox")
 
 
 class Conversations:
@@ -13,6 +15,7 @@ class Conversations:
         self.proc = None
         self.seq = 0
         self.buffer = b""
+        self.send_options = None
 
     def close(self):
         p, self.proc = self.proc, None
@@ -56,14 +59,40 @@ class Conversations:
                     raise ValueError(reply["error"]["message"])
                 return reply["result"]
 
+    def _ensure_started(self):
+        if self.proc is not None:
+            return
+        self.proc = subprocess.Popen(self.config["command"], stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE, cwd=self.config.get("cwd"))
+        self.rpc("initialize", {"protocolVersion": "2024-11-05", "capabilities": {},
+                                "clientInfo": {"name": "agent-link", "version": "0.2.2"}})
+        self.rpc("notifications/initialized", {})
+        if self.send_options is None:
+            opts = set()
+            try:
+                listed = self.rpc("tools/list", {})
+                tools = listed.get("tools") if isinstance(listed, dict) else None
+                for item in tools if isinstance(tools, list) else []:
+                    if isinstance(item, dict) and item.get("name") == "conversation_send":
+                        props = (item.get("inputSchema") or {}).get("properties") or {}
+                        opts = {k for k in PASSTHROUGH_KEYS if k in props}
+                        break
+            except (ValueError, KeyError, TypeError):
+                opts = set()
+            self.send_options = opts
+
+    def supported_options(self):
+        if self.send_options is None:
+            try:
+                self._ensure_started()
+            except Exception:
+                self.close()
+                raise
+        return [k for k in PASSTHROUGH_KEYS if k in (self.send_options or ())]
+
     def call(self, name, **fields):
         try:
-            if self.proc is None:
-                self.proc = subprocess.Popen(self.config["command"], stdin=subprocess.PIPE,
-                                             stdout=subprocess.PIPE, cwd=self.config.get("cwd"))
-                self.rpc("initialize", {"protocolVersion": "2024-11-05", "capabilities": {},
-                                        "clientInfo": {"name": "agent-link", "version": "0.2.1"}})
-                self.rpc("notifications/initialized", {})
+            self._ensure_started()
             args = dict(fields, account=self.config["account"])
             result = self.rpc("tools/call", {"name": name, "arguments": args})
         except Exception:
@@ -78,9 +107,14 @@ class Conversations:
     def sessions(self):
         return self.call("conversations_list", workspaces=self.config["workspaces"])["conversations"]
 
-    def send(self, row, text, ticket):
-        return self.call("conversation_send", id=row["id"], workspace=row["workspace"],
-                         source=row["source"], text=text, request_id=ticket)
+    def send(self, row, text, ticket, options=None):
+        fields = dict(id=row["id"], workspace=row["workspace"],
+                      source=row["source"], text=text, request_id=ticket)
+        if options:
+            for key, value in options.items():
+                if value not in (None, ""):
+                    fields[key] = value
+        return self.call("conversation_send", **fields)
 
     def stop(self, row):
         self.call("conversation_stop", id=row["id"])

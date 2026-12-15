@@ -7,6 +7,7 @@ import fcntl
 import os
 from pathlib import Path
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -47,6 +48,27 @@ def connect(path):
                         compression=None, max_size=128 << 20, ping_interval=None)
 
 
+def prepare_socket_dir(directory):
+    """Codex requires the socket parent to disallow group and other writes."""
+    directory.mkdir(mode=0o700, exist_ok=True)
+    if not directory.stat().st_mode & 0o022:
+        return
+    # Only tighten the account's standard directory. A custom CODEX_HOME
+    # or a symlink may refer to a shared folder managed by somebody else.
+    if directory != Path.home() / ".codex":
+        raise PermissionError("Shared CODEX_HOME cannot host the desktop socket")
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(fd)
+        if info.st_uid != os.geteuid():
+            raise PermissionError("Codex directory is not owned by this account")
+        os.fchmod(fd, stat.S_IMODE(info.st_mode) & ~0o022)
+        if os.fstat(fd).st_mode & 0o022:
+            raise PermissionError("Codex directory remains writable by others")
+    finally:
+        os.close(fd)
+
+
 def desktop(args, path):
     # Never replace an existing listener. Pass other CLI operations,
     # including sign-in and version probes, straight through.
@@ -68,7 +90,7 @@ def desktop(args, path):
     try:
         from websockets.exceptions import WebSocketException
         import websockets.sync.client
-        path.parent.mkdir(mode=0o700, exist_ok=True)
+        prepare_socket_dir(path.parent)
         lock = path.with_suffix(".lock").open("a")
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except (OSError, ImportError):

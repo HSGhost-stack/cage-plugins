@@ -2,9 +2,15 @@
 const el = id => document.getElementById(id);
 const pending = new Map();
 const CUSTOM_PROJECT = "__custom__";
+const GLOBAL_SCOPE = "__global__";
 let serial = 0, active = false, accounts = [], messages = [], approval = null;
 let panelState = null, selectedProject = "", savedViewState = null, autoExpandedAuth = false;
+let selectedDefaultsScope = GLOBAL_SCOPE;
 const labels = {send:"发送", create:"新建", reply:"查看回复", stop:"停止", review:"审批"};
+const optionLabels = {model:"模型", effort:"推理强度", approval_policy:"审批策略", sandbox:"沙箱权限"};
+const effortLabels = {low:"轻度 (low)", medium:"中 (medium)", high:"高 (high)", xhigh:"超高 (xhigh)", max:"最高 (max)"};
+const approvalLabels = {never:"不审批 (never)", "on-request":"按需审批 (on-request)", untrusted:"非信任审批 (untrusted)"};
+const sandboxLabels = {"danger-full-access":"完全访问 (danger-full-access)", "workspace-write":"工作区写入 (workspace-write)", "read-only":"只读 (read-only)"};
 const states = {running:"处理中", completed:"已完成", pending:"等待同步", queued:"已排队",
                 failed:"失败", stopped:"已停止", interrupted:"已中断", cancelled:"已取消"};
 
@@ -285,15 +291,138 @@ function renderRoutesManager() {
   }
 }
 
+function formatDefaults(defs) {
+  const parts = [];
+  if (defs?.model) parts.push("模型 " + defs.model);
+  if (defs?.effort) parts.push("强度 " + (effortLabels[defs.effort] || defs.effort));
+  if (defs?.approval_policy) parts.push("审批 " + (approvalLabels[defs.approval_policy] || defs.approval_policy));
+  if (defs?.sandbox) parts.push("沙箱 " + (sandboxLabels[defs.sandbox] || defs.sandbox));
+  return parts.length ? parts.join(" · ") : "全部跟随目标应用默认";
+}
+
+function selectedDefaultsRoute() {
+  if (!panelState || selectedDefaultsScope === GLOBAL_SCOPE) return null;
+  return (panelState.routes || []).find(r => routeKey(r) === selectedDefaultsScope) || null;
+}
+
+function syncDefaultsControls() {
+  const scopeEl = el("defaults-scope");
+  if (!scopeEl) return;
+  const routes = panelState?.routes || [];
+  const hasRoutes = routes.length > 0 && !panelState?.config_error;
+  const route = selectedDefaultsRoute();
+  const defs = route ? (route.defaults || {}) : (panelState?.defaults || {});
+  const supported = route ? (route.supported_options || []) : ["model", "effort", "approval_policy", "sandbox"];
+
+  el("def-model").value = defs.model || "";
+  el("def-effort").value = defs.effort || "";
+  el("def-approval").value = defs.approval_policy || "";
+  el("def-sandbox").value = defs.sandbox || "";
+
+  el("def-model").disabled = active || !hasRoutes || !supported.includes("model");
+  el("def-effort").disabled = active || !hasRoutes || !supported.includes("effort");
+  el("def-approval").disabled = active || !hasRoutes || !supported.includes("approval_policy");
+  el("def-sandbox").disabled = active || !hasRoutes || !supported.includes("sandbox");
+  el("defaults-save").disabled = active || !hasRoutes;
+  el("defaults-clear").disabled = active || !hasRoutes;
+
+  if (!hasRoutes) {
+    el("defaults-support").textContent = "配置路由后即可保存默认参数。";
+  } else if (route) {
+    const names = supported.length ? supported.map(k => optionLabels[k] || k).join("、") : "暂无可透传项";
+    const eff = formatDefaults(route.effective_defaults || {});
+    el("defaults-support").textContent = `${title(route)} 支持透传：${names} · 当前生效：${eff}`;
+  } else {
+    el("defaults-support").textContent = "全局默认会对所有账号生效（目标客户端不支持的字段会自动跳过）。";
+  }
+}
+
+function renderDefaultsManager() {
+  const scopeEl = el("defaults-scope");
+  if (!scopeEl) return;
+  const routes = panelState?.routes || [];
+  const options = [new Option("全局默认（所有账号）", GLOBAL_SCOPE)];
+  for (const r of routes) {
+    const tag = Object.keys(r.defaults || {}).length ? " · 已自定义" : "";
+    options.push(new Option(`${title(r)}${tag}`, routeKey(r)));
+  }
+  scopeEl.replaceChildren(...options);
+  if (selectedDefaultsScope !== GLOBAL_SCOPE && !routes.some(r => routeKey(r) === selectedDefaultsScope)) {
+    selectedDefaultsScope = GLOBAL_SCOPE;
+  }
+  scopeEl.value = selectedDefaultsScope;
+
+  const globalCount = Object.keys(panelState?.defaults || {}).length;
+  const routeCount = routes.filter(r => Object.keys(r.defaults || {}).length > 0).length;
+  const summaryTags = [];
+  if (globalCount) summaryTags.push(`全局 ${globalCount} 项`);
+  if (routeCount) summaryTags.push(`${routeCount} 个账号自定义`);
+  el("defaults-summary").textContent = summaryTags.length
+    ? `默认模型与策略设置（${summaryTags.join(" · ")}）`
+    : "默认模型与策略设置（当前跟随目标应用默认）";
+
+  syncDefaultsControls();
+}
+
+async function saveDefaults(clearAll) {
+  const route = selectedDefaultsRoute();
+  const scope = route ? "route" : "global";
+  const supported = route ? (route.supported_options || []) : ["model", "effort", "approval_policy", "sandbox"];
+  const defaults = {};
+  const map = {
+    model: clearAll ? "" : el("def-model").value.trim(),
+    effort: clearAll ? "" : el("def-effort").value,
+    approval_policy: clearAll ? "" : el("def-approval").value,
+    sandbox: clearAll ? "" : el("def-sandbox").value,
+  };
+  for (const key of supported) defaults[key] = map[key];
+
+  const targetName = route ? title(route) : "全局默认（所有账号）";
+  const summary = clearAll ? "清空该范围全部默认覆盖，改回跟随上级或应用默认" : formatDefaults(defaults);
+  const danger = !clearAll && (defaults.approval_policy === "never" || defaults.sandbox === "danger-full-access");
+  const titleText = clearAll ? "清空默认设置" : "保存默认设置";
+  const result = await rpc("ui/confirm", {
+    title: titleText,
+    message: `作用范围：${targetName}\n生效内容：${summary}\n\n确认后将写入 routes.json 并立即生效。`,
+    confirmLabel: titleText,
+    danger,
+  });
+  if (!result.confirmed) return;
+  const args = {scope, defaults};
+  if (route) {
+    args.client = route.client;
+    args.account = route.account;
+  }
+  await call("defaults", args);
+  await refresh();
+  try {
+    await rpc("ui/notify", {message: clearAll ? `已清空 ${targetName} 的默认设置` : `已保存 ${targetName} 的默认设置`, tone: "info"});
+  } catch { /* Notifications are optional. */ }
+}
+
 function updateAccount() {
   const a = accounts[el("account").selectedIndex];
   const proj = currentProject();
+  const supported = a?.supported_options || [];
   if (a) {
     el("scope").textContent = `将在 ${a.project} 新建桌面会话`;
     el("powers").textContent = a.actions.map(x => labels[x] || x).join(" · ");
+    if (el("account-defaults")) {
+      const supText = supported.length ? supported.map(k => optionLabels[k] || k).join(" / ") : "无额外透传项";
+      el("account-defaults").textContent = `默认生效：${formatDefaults(a.defaults || {})}（可透传：${supText}）`;
+    }
   } else {
     el("scope").textContent = proj ? `目录 ${proj} 暂无已授权的可新建桌面会话账号` : "当前目录没有可新建桌面会话的账号";
     el("powers").textContent = "";
+    if (el("account-defaults")) el("account-defaults").textContent = "";
+  }
+  const sendFields = [["send-model", "model"], ["send-effort", "effort"], ["send-approval", "approval_policy"], ["send-sandbox", "sandbox"]];
+  for (const [id, key] of sendFields) {
+    const field = el(id);
+    if (!field) continue;
+    const ok = !!a && supported.includes(key);
+    field.disabled = active || !ok;
+    if (!ok) field.value = "";
   }
   el("send").disabled = active || !a || !el("text").value.trim();
   if (el("quick-targets").childElementCount > 0) syncQuickAllState();
@@ -312,6 +441,7 @@ async function run(action) {
     controls.forEach(c => c.disabled = false);
     if (!accounts.length) el("account").disabled = true;
     updateAccount();
+    syncDefaultsControls();
   }
 }
 
@@ -373,6 +503,7 @@ async function refresh(selected = el("tickets").value) {
   }
 
   renderAuthHelper();
+  renderDefaultsManager();
   renderRoutesManager();
 
   messages = await call("activity");
@@ -427,14 +558,37 @@ el("quick-authorize").onclick = () => run(async () => {
 });
 
 el("send").onclick = () => run(async () => {
-  const {client, account} = accounts[el("account").selectedIndex];
+  const selectedAcc = accounts[el("account").selectedIndex];
+  const {client, account} = selectedAcc;
+  const supported = selectedAcc.supported_options || [];
   const args = {client, account, new_session:true, surface:"desktop", text:el("text").value};
   const proj = currentProject();
   if (proj) args.project = proj;
+  const overrides = [
+    ["send-model", "model", true],
+    ["send-effort", "effort", false],
+    ["send-approval", "approval_policy", false],
+    ["send-sandbox", "sandbox", false],
+  ];
+  for (const [id, key, trim] of overrides) {
+    const field = el(id);
+    if (!field || !supported.includes(key)) continue;
+    const val = trim ? field.value.trim() : field.value;
+    if (val) args[key] = val;
+  }
   const sent = await call("send", args);
   el("text").value = "";
   await refresh(sent.ticket);
 });
+
+if (el("defaults-scope")) {
+  el("defaults-scope").onchange = () => {
+    selectedDefaultsScope = el("defaults-scope").value;
+    syncDefaultsControls();
+  };
+}
+if (el("defaults-save")) el("defaults-save").onclick = () => run(() => saveDefaults(false));
+if (el("defaults-clear")) el("defaults-clear").onclick = () => run(() => saveDefaults(true));
 
 function decide(action, label, danger) {
   return () => run(async () => {

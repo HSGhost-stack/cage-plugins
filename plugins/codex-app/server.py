@@ -42,9 +42,11 @@ import time
 from collections import OrderedDict
 from pathlib import Path
 
-VERSION = "0.2.2"
+VERSION = "0.2.3"
 DESKTOP_NAME = "cage_mobile_desktop"
-OFFLINE = "请在电脑上打开这个账号的 Codex 桌面版。升级插件后需更新或修复一次桌面应用并重新打开窗口。"
+OFFLINE = "未连接到这个账号的 Codex 桌面版。请打开该账号的窗口，若已打开请完全退出后重新启动。"
+SOCKET_PERMISSIONS = ("Codex 桌面通信未启动：.codex 目录允许同组或其他用户写入。请完全退出并重新启动桌面版。"
+                      "若仍未恢复，请检查该账号的目录所有权和写权限。")
 # Codex's program: the one the Codex app installs, else one on the PATH.
 CODEX_PROGRAMS = ("/usr/lib/chatgpt/resources/codex",)
 # How this adapter introduces itself to the app-server; Codex records it as
@@ -96,7 +98,11 @@ TOOLS = [
      "description": "Gives a message to a Codex desktop or terminal conversation, or starts one in a project folder, and answers the conversation as it is now.",
      "inputSchema": {"type": "object", "required": ["account", "id", "text"],
                      "properties": {"account": ACCOUNT_PROPERTY, "id": {"type": "string"}, "workspace": {"type": "string"},
-                                    "source": {"type": "string"}, "text": {"type": "string"}, "request_id": {"type": "string"}}}},
+                                    "source": {"type": "string"}, "text": {"type": "string"}, "request_id": {"type": "string"},
+                                    "model": {"type": "string", "minLength": 1, "maxLength": 128},
+                                    "effort": {"type": "string", "minLength": 1, "maxLength": 64},
+                                    "approval_policy": {"type": "string", "enum": ["untrusted", "on-request", "never"]},
+                                    "sandbox": {"type": "string", "enum": ["read-only", "workspace-write", "danger-full-access"]}}}},
     {"name": "conversation_stop",
      "description": "Stops the current turn of a connected desktop or terminal conversation.",
      "inputSchema": {"type": "object", "required": ["account", "id"],
@@ -972,8 +978,8 @@ def read_conversation(home, conversation, known=None):
             server = server_for(home, source)
             if entry:
                 server.watch(conversation)
-        except Refused:
-            notice = OFFLINE
+        except Refused as failure:
+            notice = str(failure)
             server = None
     live = server.live(conversation) if server and server.alive() else None
     if entry is None and live is None:
@@ -1460,8 +1466,16 @@ class AppServer:
                     "stream": turns[-1] if turns else None,
                     "sent": self.sent.get(thread), "approval": approval, "workspace": self.workspaces.get(thread, "")}
 
-    def start_thread(self, workspace):
-        result = self.request("thread/start", {"cwd": workspace})
+    def start_thread(self, workspace, options=None):
+        params = {"cwd": workspace}
+        if options:
+            if options.get("model"):
+                params["model"] = options["model"]
+            if options.get("approval_policy"):
+                params["approvalPolicy"] = options["approval_policy"]
+            if options.get("sandbox"):
+                params["sandbox"] = options["sandbox"]
+        result = self.request("thread/start", params)
         thread = (result.get("thread") or {}).get("id")
         if not isinstance(thread, str) or not SAFE_ID.match(thread):
             raise Refused("Codex 没有给出新对话的编号")
@@ -1481,8 +1495,18 @@ class AppServer:
         with self.lock:
             self.loaded.add(thread)
 
-    def start_turn(self, thread, text):
-        result = self.request("turn/start", {"threadId": thread, "input": [{"type": "text", "text": text, "text_elements": []}]})
+    def start_turn(self, thread, text, options=None):
+        params = {"threadId": thread, "input": [{"type": "text", "text": text, "text_elements": []}]}
+        if options:
+            if options.get("model"):
+                params["model"] = options["model"]
+            if options.get("effort"):
+                params["effort"] = options["effort"]
+            if options.get("approval_policy"):
+                params["approvalPolicy"] = options["approval_policy"]
+            if options.get("sandbox"):
+                params["sandboxPolicy"] = dict(SANDBOX_POLICIES[options["sandbox"]])
+        result = self.request("turn/start", params)
         turn = (result.get("turn") or {}).get("id") or ""
         with self.lock:
             if turn and self.completed.get(thread) != turn and (result.get("turn") or {}).get("status") in (None, "inProgress"):
@@ -1532,6 +1556,12 @@ def server_for(home, source="cli"):
             # Codex creates a symlink to its private runtime socket. Verify
             # codexHome during initialize before any conversation operation.
             if not socket.is_socket():
+                try:
+                    writable = socket.parent.stat().st_mode & 0o022
+                except OSError:
+                    writable = False
+                if writable:
+                    raise Refused(SOCKET_PERMISSIONS)
                 raise Refused(OFFLINE)
         server = AppServer(home, desktop=source == "desktop")
         SERVERS[key] = server
@@ -1583,12 +1613,44 @@ def stop_all():
 # Continuing
 
 
+APPROVAL_POLICIES = ("untrusted", "on-request", "never")
+SANDBOX_POLICIES = {
+    "read-only": {"type": "readOnly"},
+    "workspace-write": {"type": "workspaceWrite"},
+    "danger-full-access": {"type": "dangerFullAccess"},
+}
+OPTION_TOKEN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}$")
+
+
+def send_options_of(arguments):
+    options = {}
+    for key, limit in (("model", 128), ("effort", 64)):
+        raw = arguments.get(key)
+        if raw is None or raw == "":
+            continue
+        if not isinstance(raw, str) or len(raw.strip()) > limit or not OPTION_TOKEN.match(raw.strip()):
+            raise Refused("无效的参数：" + key)
+        options[key] = raw.strip()
+    approval = arguments.get("approval_policy")
+    if approval not in (None, ""):
+        if approval not in APPROVAL_POLICIES:
+            raise Refused("无效的审批策略：" + str(approval))
+        options["approval_policy"] = approval
+    sandbox = arguments.get("sandbox")
+    if sandbox not in (None, ""):
+        if sandbox not in SANDBOX_POLICIES:
+            raise Refused("无效的沙箱策略：" + str(sandbox))
+        options["sandbox"] = sandbox
+    return options
+
+
 def send(home, arguments):
     text = arguments.get("text")
     if not isinstance(text, str) or not text.strip():
         raise Refused("消息不能为空")
     if len(text.encode()) > PROMPT_LIMIT:
         raise Refused("消息超过 32 KiB")
+    options = send_options_of(arguments)
     request = arguments.get("request_id") or ""
     if not isinstance(request, str) or len(request) > 128:
         raise Refused("发送编号无效")
@@ -1596,7 +1658,9 @@ def send(home, arguments):
     if request:
         key = (str(home), request)
         payload = [conversation, arguments.get("source"), arguments.get("workspace"), text]
-        fingerprint = hashlib.sha256(json.dumps(payload, ensure_ascii=False).encode()).digest()
+        if options:
+            payload.append(options)
+        fingerprint = hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode()).digest()
         done = SENT_REQUESTS.get(key)
         if done:
             if done[0] != fingerprint:
@@ -1631,7 +1695,7 @@ def send(home, arguments):
             raise Refused("项目文件夹不存在")
     server = server_for(home, source)
     if not conversation:
-        conversation = server.start_thread(workspace)
+        conversation = server.start_thread(workspace, options)
     else:
         if server.active_turn(conversation):
             raise Refused("上一条消息还在回答中")
@@ -1640,7 +1704,7 @@ def send(home, arguments):
         server.resume(conversation)
         if server.active_turn(conversation):
             raise Refused("上一条消息还在回答中")
-    server.start_turn(conversation, text)
+    server.start_turn(conversation, text, options)
     if request:
         SENT_REQUESTS[key] = (fingerprint, conversation)
         while len(SENT_REQUESTS) > 512:

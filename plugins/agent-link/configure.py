@@ -23,7 +23,17 @@ if args.account_home is not None and not args.account_home.is_dir():
 
 args.home.mkdir(mode=0o700, exist_ok=True, parents=True)
 path = args.home / "routes.json"
-routes = json.loads(path.read_text(encoding="utf8")) if path.exists() else []
+raw = json.loads(path.read_text(encoding="utf8")) if path.exists() else []
+if isinstance(raw, dict):
+    routes = raw.get("routes")
+    if not isinstance(routes, list):
+        parser.error("Invalid routes.json: expected 'routes' list")
+    doc_wrapper = raw
+elif isinstance(raw, list):
+    routes = raw
+    doc_wrapper = None
+else:
+    parser.error("Invalid routes.json: expected JSON list or object")
 new_workspaces = [str(p.resolve()) for p in args.workspace]
 existing = next((r for r in routes if r["client"] == args.client and r["account"]["id"] == args.alias), None)
 
@@ -52,11 +62,12 @@ else:
                        workspaces=new_workspaces,
                        command=[sys.executable, "-u", str(adapter.resolve())]))
 
+payload = doc_wrapper if doc_wrapper is not None else routes
 fd, tmp_name = tempfile.mkstemp(dir=args.home, prefix=".routes.", suffix=".tmp")
 tmp = Path(tmp_name)
 try:
     with os.fdopen(fd, "w", encoding="utf8") as out:
-        json.dump(routes, out, indent=2, ensure_ascii=False)
+        json.dump(payload, out, indent=2, ensure_ascii=False)
         out.write("\n")
     os.chmod(tmp, 0o600)
     tmp.replace(path)

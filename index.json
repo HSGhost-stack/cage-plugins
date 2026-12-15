@@ -3,7 +3,7 @@
   "plugins": [
     {
       "name": "agent-link",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "description": "Start and continue local agent conversations across accounts, track replies and review supported requests.",
       "permissions": [
         "files",
@@ -112,9 +112,9 @@
       },
       "runtime": "python3",
       "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/agent-link/icon.svg",
-      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/agent-link-0.2.1.tar.gz",
-      "sha256": "aabb6c3712a5e337f6880e48f8190da55886ff17132b09bb65826d32a460bfd2",
-      "bytes": 22565
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/agent-link-0.2.2.tar.gz",
+      "sha256": "041d5eda4f4494ee8e413ed1d3cfd9cb6a5b4fe8c1876048bc40bfd654b5a3f5",
+      "bytes": 27864
     },
     {
       "name": "agent-mesh",
@@ -496,7 +496,7 @@
     },
     {
       "name": "antigravity-app",
-      "version": "0.2.4",
+      "version": "0.2.5",
       "description": "Runs Google's official Antigravity desktop app in the environment. Each update fetches Google's latest Linux release, because the app cannot update itself there. The phone also lists the app's conversations by project, shows them as chats, and passes on messages while the app runs.",
       "permissions": [],
       "author": {
@@ -639,9 +639,9 @@
       },
       "runtime": "python3",
       "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/antigravity-app/icon.png",
-      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/antigravity-app-0.2.4.tar.gz",
-      "sha256": "a4c2ef17786765b2fc12707a8ac1722ddfa82db067f8df1f65bdc7fb093247f0",
-      "bytes": 43420
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/antigravity-app-0.2.5.tar.gz",
+      "sha256": "4d438b60e6d22e9a5234b72f51b3349f47d17307d61874ba50ec02fc700c57ff",
+      "bytes": 43700
     },
     {
       "name": "antigravity-langpack",
@@ -1507,7 +1507,7 @@
     },
     {
       "name": "codex-app",
-      "version": "0.2.2",
+      "version": "0.2.3",
       "description": "Runs OpenAI's official Codex desktop app from its signed repository. Browse conversations by project and account on your computer or phone. Start or continue desktop and terminal chats, follow progress separately from replies, and approve or stop work.",
       "permissions": [],
       "author": {
@@ -1654,9 +1654,9 @@
       },
       "runtime": "python3",
       "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/codex-app/icon.png",
-      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/codex-app-0.2.2.tar.gz",
-      "sha256": "1f970c529847ea32176adbf0e611a9886194e885948319d0e44a1edd718a580e",
-      "bytes": 54960
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/codex-app-0.2.3.tar.gz",
+      "sha256": "d53d6d92467db4ab7b1ba92ecf0e365cda052ffd36c195260e402a1a642bfb0c",
+      "bytes": 56260
     },
     {
       "name": "codex-dispatch",

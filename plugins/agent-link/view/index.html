@@ -15,6 +15,7 @@ h2{font-size:16px}
 header button,.end{margin-left:auto}
 section{border:1px solid var(--line,#d9e0e4);padding:18px;border-radius:15px;margin-bottom:16px}
 .stack{display:grid;gap:12px;min-width:0}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;min-width:0}
 .field{display:grid;gap:6px;min-width:0}
 label{font-size:13px;font-weight:550;color:var(--muted,#536b78)}
 button,textarea,select,input[type=text]{font:inherit;color:inherit;border:1px solid var(--line,#ccd8df);background:var(--input,#fff);border-radius:9px;padding:8px 12px;max-width:100%}
@@ -67,7 +68,46 @@ summary{cursor:pointer;font-weight:600}
 <label for="account">接收账号</label>
 <select aria-label="接收账号" id="account"></select>
 <small id="scope"></small>
+<small id="account-defaults"></small>
 </div>
+<details id="send-override-details">
+<summary>本次发送临时覆盖（可选）</summary>
+<div class="grid2" style="margin-top:10px">
+<div class="field">
+<label for="send-model">模型</label>
+<input id="send-model" class="mono" type="text" placeholder="留空走默认，如 gpt-6.3-astra / pro">
+</div>
+<div class="field">
+<label for="send-effort">推理强度</label>
+<select id="send-effort">
+<option value="">跟随默认</option>
+<option value="low">轻度 (low)</option>
+<option value="medium">中 (medium)</option>
+<option value="high">高 (high)</option>
+<option value="xhigh">超高 (xhigh)</option>
+<option value="max">最高 (max)</option>
+</select>
+</div>
+<div class="field">
+<label for="send-approval">审批策略</label>
+<select id="send-approval">
+<option value="">跟随默认</option>
+<option value="never">不审批 (never)</option>
+<option value="on-request">按需审批 (on-request)</option>
+<option value="untrusted">非信任审批 (untrusted)</option>
+</select>
+</div>
+<div class="field">
+<label for="send-sandbox">沙箱权限</label>
+<select id="send-sandbox">
+<option value="">跟随默认</option>
+<option value="danger-full-access">完全访问 (danger-full-access)</option>
+<option value="workspace-write">工作区写入 (workspace-write)</option>
+<option value="read-only">只读 (read-only)</option>
+</select>
+</div>
+</div>
+</details>
 <div id="auth-helper" class="notice warn stack" hidden>
 <p id="auth-helper-text"></p>
 <div id="jump-wrap" class="stack" hidden>
@@ -85,6 +125,58 @@ summary{cursor:pointer;font-weight:600}
 </div>
 <textarea id="text" aria-label="首条消息" maxlength="8000" rows="3" placeholder="输入第一条消息…"></textarea>
 <div class="row"><small id="powers"></small><button class="primary end" id="send" disabled>新建并发送</button></div>
+</section>
+<section class="stack">
+<details id="defaults-details">
+<summary id="defaults-summary">默认模型与策略设置</summary>
+<div class="stack" style="margin-top:12px">
+<small id="defaults-hint">优先级：调用方显式指定 &gt; 单账号默认 &gt; 全局默认 &gt; 目标应用自身默认。留空表示不覆盖，自动跟随目标应用默认。</small>
+<div class="field">
+<label for="defaults-scope">作用范围</label>
+<select id="defaults-scope" aria-label="默认设置作用范围"></select>
+<small id="defaults-support"></small>
+</div>
+<div class="grid2">
+<div class="field">
+<label for="def-model">默认模型</label>
+<input id="def-model" class="mono" type="text" placeholder="留空跟随应用默认，如 gpt-6.3-astra / pro">
+</div>
+<div class="field">
+<label for="def-effort">默认推理强度</label>
+<select id="def-effort" aria-label="默认推理强度">
+<option value="">跟随应用默认</option>
+<option value="low">轻度 (low)</option>
+<option value="medium">中 (medium)</option>
+<option value="high">高 (high)</option>
+<option value="xhigh">超高 (xhigh)</option>
+<option value="max">最高 (max)</option>
+</select>
+</div>
+<div class="field">
+<label for="def-approval">默认审批策略</label>
+<select id="def-approval" aria-label="默认审批策略">
+<option value="">跟随应用默认</option>
+<option value="never">不审批 (never)</option>
+<option value="on-request">按需审批 (on-request)</option>
+<option value="untrusted">非信任审批 (untrusted)</option>
+</select>
+</div>
+<div class="field">
+<label for="def-sandbox">默认沙箱权限</label>
+<select id="def-sandbox" aria-label="默认沙箱权限">
+<option value="">跟随应用默认</option>
+<option value="danger-full-access">完全访问 (danger-full-access)</option>
+<option value="workspace-write">工作区写入 (workspace-write)</option>
+<option value="read-only">只读 (read-only)</option>
+</select>
+</div>
+</div>
+<div class="row">
+<button id="defaults-clear" type="button">清空此范围设置</button>
+<button id="defaults-save" class="primary end" type="button">保存默认设置</button>
+</div>
+</div>
+</details>
 </section>
 <section class="stack">
 <details id="auth-details">

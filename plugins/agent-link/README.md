@@ -63,7 +63,8 @@ Antigravity 在 mcp_config.json 的 mcpServers 对象内合并 agent_link。
 遵循 Cage conversations 协议的服务只需新增一条 routes.json 记录，client 可以自定义。服务通过 stdio JSON-RPC 提供 conversations_list、conversation_send、conversation_read。不同协议可写独立转换进程，也可在 adapters.py 的 DRIVERS 注册一个类，在配置里填写 driver 名称。
 
 - 构造函数接收单条配置。sessions() 返回包含 id、workspace、source、updated_at、running、archived、title 的列表。时间使用 Unix 秒。
-- send(row, text, ticket) 接收路由后的会话、带编号的文本和请求 UUID。新建时 row.id 为空字符串，返回值必须包含新会话 id。失败抛出 ValueError 或 OSError。
+- send(row, text, ticket, options=None) 接收路由后的会话、带编号的文本、请求 UUID 及可选透传参数（`model`、`effort`、`approval_policy`、`sandbox`）。conversations 适配器在 `tools/list` 的 `conversation_send.inputSchema.properties` 中声明支持的透传字段后即可自动接入，无需改写 Agent Link。
+- 透传优先级为：`link_send` 显式声明 > 单账号路由 `defaults` > Agent Link 全局 `defaults` > 目标 Agent 自身默认配置。为防止越权提权，`link_send` 只能保持或收紧审批/沙箱策略，不能高于 Agent Link 面板已配置的默认上限（未配置时默认不允许通过 `link_send` 提权到 `never` / `danger-full-access`）。
 - read(row) 返回按时间排序的轮次，包含 prompt、text 和 status。保留原始消息开头的编号以匹配回复。可选 stop(row) 停止当前轮次，respond(row, approval, allow) 答复审批。close() 释放资源。
 
 在仓库根目录运行 `python3 tests/test_agent_link.py`。测试使用临时账号和模拟服务。

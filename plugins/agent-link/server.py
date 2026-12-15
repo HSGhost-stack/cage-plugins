@@ -5,15 +5,42 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 import time
 import uuid
 
-from adapters import DRIVERS
+from adapters import DRIVERS, PASSTHROUGH_KEYS
 
-VERSION = "0.2.1"
+VERSION = "0.2.2"
 STRING = {"type": "string", "minLength": 1, "maxLength": 512}
+APPROVAL_POLICIES = ("untrusted", "on-request", "never")
+SANDBOX_MODES = ("read-only", "workspace-write", "danger-full-access")
+APPROVAL_RANK = {"untrusted": 0, "on-request": 1, "never": 2}
+SANDBOX_RANK = {"read-only": 0, "workspace-write": 1, "danger-full-access": 2}
+OPTION_TOKEN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}$")
+DEFAULT_SUPPORTED_BY_CLIENT = {
+    "codex": ["model", "effort", "approval_policy", "sandbox"],
+    "antigravity": ["model"],
+}
+SEND_OPTIONS = {
+    "model": {"type": "string", "minLength": 1, "maxLength": 128},
+    "effort": {"type": "string", "minLength": 1, "maxLength": 64},
+    "approval_policy": {"type": "string", "enum": list(APPROVAL_POLICIES)},
+    "sandbox": {"type": "string", "enum": list(SANDBOX_MODES)},
+}
+DEFAULTS_OBJECT = {
+    "type": "object",
+    "properties": {
+        "model": {"type": "string", "minLength": 0, "maxLength": 128},
+        "effort": {"type": "string", "minLength": 0, "maxLength": 64},
+        "approval_policy": {"type": "string", "minLength": 0, "enum": ["", *APPROVAL_POLICIES]},
+        "sandbox": {"type": "string", "minLength": 0, "enum": ["", *SANDBOX_MODES]},
+    },
+    "required": [],
+    "additionalProperties": False,
+}
 TARGET_ITEM = {
     "type": "object",
     "properties": {"client": STRING, "account": STRING},
@@ -32,11 +59,11 @@ FILTERS = {"client": STRING, "account": STRING, "project": STRING,
            "exclude_id": STRING, "surface": STRING}
 BOOL = {"type": "boolean"}
 TOOLS = [
-    tool("accounts", "List configured account aliases, supported actions, surfaces and allowed workspaces for the project.",
+    tool("accounts", "List configured account aliases, supported actions, surfaces, allowed workspaces, default overrides and supported passthrough options for the project.",
          {"client": STRING, "project": STRING}),
     tool("peers", "List allowed conversations by same folder, desktop, then recency. Use exclude_id to skip your own thread.", FILTERS),
-    tool("send", "Send a message. For a fresh conversation set new_session=true with client and account. Defaults to desktop for new conversations. Use target for follow-ups.",
-         {**FILTERS, "target": STRING, "new_session": BOOL, "text": dict(STRING, maxLength=8000)}, ["text"]),
+    tool("send", "Send a message. For a fresh conversation set new_session=true with client and account. Defaults to desktop for new conversations. Use target for follow-ups. Optional model, effort, approval_policy and sandbox override Agent Link defaults only when explicitly requested; otherwise Agent Link defaults or the target agent's own defaults apply.",
+         {**FILTERS, "target": STRING, "new_session": BOOL, "text": dict(STRING, maxLength=8000), **SEND_OPTIONS}, ["text"]),
     tool("reply", "Check the linked turn's progress, reply and approval status by ticket.",
          {"ticket": STRING}, ["ticket"]),
     tool("stop", "Request cancellation of the active turn sent using this ticket.",
@@ -47,13 +74,19 @@ PANEL = [
     tool("review", "Show the selected turn and current approval request.", {"ticket": STRING}, ["ticket"]),
     tool("decide", "Submit a decision for the selected pending request.",
          {"ticket": STRING, "approval": STRING, "allow": BOOL}, ["ticket", "approval", "allow"]),
-    tool("state", "Inspect active project directory, shared folders, route authorizations and configuration state.",
+    tool("state", "Inspect active project directory, shared folders, route authorizations, defaults and configuration state.",
          {"project": STRING}),
     tool("authorize", "Add or remove an explicitly selected workspace directory for selected client/account routes.",
          {"action": {"type": "string", "enum": ["add", "remove"]},
           "workspace": STRING,
           "targets": {"type": "array", "minItems": 1, "maxItems": 64, "items": TARGET_ITEM}},
          ["action", "workspace", "targets"]),
+    tool("defaults", "Set or clear Agent Link default model, reasoning effort, approval policy and sandbox globally or per client/account route.",
+         {"scope": {"type": "string", "enum": ["global", "route"]},
+          "client": STRING,
+          "account": STRING,
+          "defaults": DEFAULTS_OBJECT},
+         ["scope", "defaults"]),
 ]
 for entry in PANEL:
     entry["_meta"] = {"ui": {"visibility": ["app"]}}
@@ -104,12 +137,81 @@ def _validate_value(spec, value, key="argument"):
             _validate_value(sub, v, k)
         return
     else:
+        min_len = spec.get("minLength", 1)
         max_len = spec.get("maxLength", 512)
-        valid = isinstance(value, str) and bool(value.strip()) and len(value) <= max_len
+        if not isinstance(value, str) or len(value) > max_len:
+            valid = False
+        elif min_len == 0 and value == "":
+            valid = True
+        else:
+            valid = len(value.strip()) >= min_len
         if valid and "enum" in spec:
             valid = value in spec["enum"]
     if not valid:
         raise ValueError("Invalid " + key)
+
+
+def sanitize_options(raw, *, allow_empty=False):
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ValueError("Defaults must be an object")
+    clean = {}
+    for key, value in raw.items():
+        if key not in PASSTHROUGH_KEYS:
+            raise ValueError("Unexpected option: " + str(key))
+        if value is None or value == "":
+            if allow_empty:
+                clean[key] = ""
+            continue
+        if not isinstance(value, str):
+            raise ValueError("Invalid " + key)
+        trimmed = value.strip()
+        if not trimmed:
+            if allow_empty:
+                clean[key] = ""
+            continue
+        if key == "approval_policy":
+            if trimmed not in APPROVAL_POLICIES:
+                raise ValueError("Invalid approval_policy")
+            clean[key] = trimmed
+        elif key == "sandbox":
+            if trimmed not in SANDBOX_MODES:
+                raise ValueError("Invalid sandbox")
+            clean[key] = trimmed
+        else:
+            limit = 128 if key == "model" else 64
+            if len(trimmed) > limit or not OPTION_TOKEN.match(trimmed):
+                raise ValueError("Invalid " + key)
+            clean[key] = trimmed
+    return clean
+
+
+def parse_config_document(raw):
+    if isinstance(raw, list):
+        return {}, raw, False
+    if isinstance(raw, dict):
+        routes = raw.get("routes")
+        if not isinstance(routes, list):
+            raise ValueError("Routes config object must contain a 'routes' list")
+        defaults = sanitize_options(raw.get("defaults"))
+        return defaults, routes, True
+    raise ValueError("Routes config must be a JSON list or object")
+
+
+def write_config_atomic(target, payload):
+    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=target.parent, prefix=".routes.", suffix=".tmp")
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf8") as out:
+            json.dump(payload, out, indent=2, ensure_ascii=False)
+            out.write("\n")
+        os.chmod(tmp, 0o600)
+        tmp.replace(target)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 class Route:
@@ -144,6 +246,22 @@ class Route:
             self.actions.discard("create")
         if "reply" not in self.actions:
             self.actions.difference_update(["review", "stop"])
+        self.defaults = sanitize_options(entry.get("defaults"))
+        declared = entry.get("supported_options")
+        if declared is not None:
+            if not isinstance(declared, list) or not all(v in PASSTHROUGH_KEYS for v in declared):
+                raise ValueError("Invalid supported_options")
+            self.declared_options = [k for k in PASSTHROUGH_KEYS if k in declared]
+        else:
+            self.declared_options = None
+
+    def known_send_options(self):
+        live = getattr(self.driver, "send_options", None)
+        if live is not None:
+            return [k for k in PASSTHROUGH_KEYS if k in live]
+        if self.declared_options is not None:
+            return list(self.declared_options)
+        return list(DEFAULT_SUPPORTED_BY_CLIENT.get(self.client, ()))
 
     def accepts(self, path):
         return any(os.path.commonpath([root, path]) == root for root in self.roots)
@@ -161,6 +279,7 @@ class Relay:
         self.writable_config = Path(writable) if writable else self.primary_config
         self.shared_roots_path = Path(shared_roots) if shared_roots else None
         self.routes = {}
+        self.global_defaults = {}
         self.tickets = {}
         self.tools = TOOLS + (PANEL if panel else [])
         self._active_config = None
@@ -202,17 +321,18 @@ class Relay:
             for route in old_routes.values():
                 route.driver.close()
             self.routes = {}
+            self.global_defaults = {}
             self._active_config = None
             self._config_error = ""
             self._config_sig = None
             return True
 
         new_routes = {}
+        new_defaults = {}
         reused = set()
         try:
-            entries = json.loads(target.read_text(encoding="utf8"))
-            if not isinstance(entries, list):
-                raise ValueError("Routes config must be a JSON list")
+            raw_doc = json.loads(target.read_text(encoding="utf8"))
+            new_defaults, entries, _ = parse_config_document(raw_doc)
             for entry in entries:
                 if not isinstance(entry, dict):
                     raise ValueError("Route entry must be an object")
@@ -240,6 +360,7 @@ class Relay:
             if key not in reused:
                 route.driver.close()
         self.routes = new_routes
+        self.global_defaults = new_defaults
         self._active_config = target
         self._config_error = ""
         self._config_sig = sig
@@ -319,6 +440,9 @@ class Relay:
                 "actions": sorted(r.actions),
                 "workspaces": list(r.roots),
                 "can_create_desktop": "desktop" in r.surfaces and {"create", "send"} <= r.actions,
+                "defaults": dict(r.defaults),
+                "effective_defaults": self.effective_defaults(r),
+                "supported_options": r.known_send_options(),
             }
             for r in self.routes.values()
         ]
@@ -329,10 +453,32 @@ class Relay:
             "primary_config": str(self.primary_config),
             "using_fallback": bool(self._active_config and self._active_config != self.primary_config),
             "config_error": self._config_error,
+            "defaults": dict(self.global_defaults),
             "shared_projects": shared,
             "projects": projects,
             "routes": routes,
         }
+
+    def effective_defaults(self, route):
+        merged = dict(self.global_defaults)
+        merged.update(route.defaults)
+        return merged
+
+    def _load_mutable_config(self):
+        source = self._resolve_config()
+        if source is None:
+            raise ValueError("Configure ~/.cage-agent-link/routes.json first")
+        raw_doc = json.loads(source.read_text(encoding="utf8"))
+        global_defaults, entries, is_obj = parse_config_document(raw_doc)
+        return copy.deepcopy(global_defaults), copy.deepcopy(entries), is_obj
+
+    def _save_config(self, global_defaults, entries, prefer_object):
+        if global_defaults or prefer_object:
+            payload = {"defaults": global_defaults, "routes": entries}
+        else:
+            payload = entries
+        write_config_atomic(self.writable_config, payload)
+        self.reload_if_changed(raise_on_error=True)
 
     def authorize(self, args):
         action = args["action"]
@@ -344,14 +490,7 @@ class Relay:
             if key not in self.routes:
                 raise ValueError(f"Unknown client/account route: {key[0]}/{key[1]}")
 
-        source = self._resolve_config()
-        if source is None:
-            raise ValueError("Configure ~/.cage-agent-link/routes.json first")
-        raw_entries = json.loads(source.read_text(encoding="utf8"))
-        if not isinstance(raw_entries, list):
-            raise ValueError("Routes config must be a JSON list")
-
-        updated_entries = copy.deepcopy(raw_entries)
+        global_defaults, updated_entries, is_obj = self._load_mutable_config()
         matched = set()
         for entry in updated_entries:
             key = (entry["client"], entry["account"]["id"])
@@ -372,26 +511,76 @@ class Relay:
             missing = sorted(f"{c}/{a}" for c, a in set(target_keys) - matched)
             raise ValueError("Route not found in config: " + ", ".join(missing))
 
-        self.writable_config.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        fd, tmp_name = tempfile.mkstemp(dir=self.writable_config.parent, prefix=".routes.", suffix=".tmp")
-        tmp = Path(tmp_name)
-        try:
-            with os.fdopen(fd, "w", encoding="utf8") as out:
-                json.dump(updated_entries, out, indent=2, ensure_ascii=False)
-                out.write("\n")
-            os.chmod(tmp, 0o600)
-            tmp.replace(self.writable_config)
-        except BaseException:
-            tmp.unlink(missing_ok=True)
-            raise
-
-        self.reload_if_changed(raise_on_error=True)
+        self._save_config(global_defaults, updated_entries, is_obj)
         return {
             "updated": True,
             "action": action,
             "workspace": target_dir,
             "config_path": str(self.writable_config),
             "state": self.state(target_dir),
+        }
+
+    def configure_defaults(self, args):
+        scope = args["scope"]
+        patch = sanitize_options(args["defaults"], allow_empty=True)
+        global_defaults, updated_entries, is_obj = self._load_mutable_config()
+
+        if scope == "global":
+            if "client" in args or "account" in args:
+                raise ValueError("client and account are not allowed for global scope")
+            for key, value in patch.items():
+                if value == "":
+                    global_defaults.pop(key, None)
+                else:
+                    global_defaults[key] = value
+            self._save_config(global_defaults, updated_entries, is_obj or bool(global_defaults))
+            return {
+                "updated": True,
+                "scope": "global",
+                "defaults": dict(self.global_defaults),
+                "config_path": str(self.writable_config),
+                "state": self.state(),
+            }
+
+        client = args.get("client")
+        account = args.get("account")
+        if not client or not account:
+            raise ValueError("client and account are required for route scope")
+        key = (client, account)
+        if key not in self.routes:
+            raise ValueError(f"Unknown client/account route: {client}/{account}")
+
+        matched = False
+        for entry in updated_entries:
+            if (entry["client"], entry["account"]["id"]) != key:
+                continue
+            matched = True
+            cur = sanitize_options(entry.get("defaults"))
+            for opt_key, value in patch.items():
+                if value == "":
+                    cur.pop(opt_key, None)
+                else:
+                    cur[opt_key] = value
+            if cur:
+                entry["defaults"] = cur
+            else:
+                entry.pop("defaults", None)
+            Route(entry).driver.close()
+            break
+        if not matched:
+            raise ValueError(f"Route not found in config: {client}/{account}")
+
+        self._save_config(global_defaults, updated_entries, is_obj)
+        route = self.routes[key]
+        return {
+            "updated": True,
+            "scope": "route",
+            "client": client,
+            "account": account,
+            "defaults": dict(route.defaults),
+            "effective_defaults": self.effective_defaults(route),
+            "config_path": str(self.writable_config),
+            "state": self.state(),
         }
 
     def matching(self, args):
@@ -439,12 +628,53 @@ class Relay:
         return dict(client=route.client, account=route.account, source=source,
                     id="", workspace=project, same_project=True)
 
-    def send(self, row, text):
+    def resolve_send_options(self, route, args, created):
+        explicit = sanitize_options({k: args[k] for k in PASSTHROUGH_KEYS if k in args})
+        effective_defaults = self.effective_defaults(route)
+
+        max_approval = (APPROVAL_RANK[effective_defaults["approval_policy"]]
+                        if "approval_policy" in effective_defaults else APPROVAL_RANK["on-request"])
+        max_sandbox = (SANDBOX_RANK[effective_defaults["sandbox"]]
+                       if "sandbox" in effective_defaults else SANDBOX_RANK["workspace-write"])
+        if "approval_policy" in explicit and APPROVAL_RANK[explicit["approval_policy"]] > max_approval:
+            raise ValueError("Cannot loosen approval_policy above configured Agent Link defaults; update defaults in the panel first.")
+        if "sandbox" in explicit and SANDBOX_RANK[explicit["sandbox"]] > max_sandbox:
+            raise ValueError("Cannot loosen sandbox above configured Agent Link defaults; update defaults in the panel first.")
+
+        candidate_keys = set(explicit)
+        for key in PASSTHROUGH_KEYS:
+            if key in effective_defaults and (key != "model" or created):
+                candidate_keys.add(key)
+        if not candidate_keys:
+            return {}, {}
+
+        supported_fn = getattr(route.driver, "supported_options", None)
+        supported = set(supported_fn()) if callable(supported_fn) else set()
+        applied, skipped = {}, {}
+        for key in PASSTHROUGH_KEYS:
+            if key in explicit:
+                if key not in supported:
+                    raise ValueError(f"{route.client}/{route.account} does not support overriding {key}")
+                applied[key] = explicit[key]
+            elif key in effective_defaults:
+                if key == "model" and not created:
+                    continue
+                if key in supported:
+                    applied[key] = effective_defaults[key]
+                else:
+                    skipped[key] = effective_defaults[key]
+        return applied, skipped
+
+    def send(self, row, text, args=None):
         route = self.routes[row["client"], row["account"]]
         route.require("send")
         ticket = str(uuid.uuid4())
         created = not row["id"]
-        result = route.driver.send(row, marker(ticket) + "\n" + text, ticket) or {}
+        applied, skipped = self.resolve_send_options(route, args or {}, created)
+        if applied:
+            result = route.driver.send(row, marker(ticket) + "\n" + text, ticket, options=applied) or {}
+        else:
+            result = route.driver.send(row, marker(ticket) + "\n" + text, ticket) or {}
         if created:
             ident = result.get("id")
             if not isinstance(ident, str) or not ident.strip():
@@ -459,7 +689,10 @@ class Relay:
         self.tickets[ticket] = (route, row, time.time())
         if len(self.tickets) > 500:
             del self.tickets[next(iter(self.tickets))]
-        return {"sent": True, "created": created, "peer": row, "ticket": ticket}
+        out = {"sent": True, "created": created, "peer": row, "ticket": ticket, "applied_options": applied}
+        if skipped:
+            out["skipped_options"] = skipped
+        return out
 
     def turn(self, name, args):
         ticket = args["ticket"]
@@ -513,6 +746,8 @@ class Relay:
         self.reload_if_changed(raise_on_error=True)
         if name == "link_authorize":
             return self.authorize(args)
+        if name == "link_defaults":
+            return self.configure_defaults(args)
         if name == "link_activity":
             return [{"ticket": ticket, "peer": row, "sent": sent}
                     for ticket, (_, row, sent) in reversed(self.tickets.items())][:50]
@@ -522,10 +757,12 @@ class Relay:
         if name == "link_accounts":
             return [{"client": r.client, "account": r.account, "surfaces": r.surfaces,
                      "actions": sorted(r.actions), "project": project,
-                     "project_allowed": r.accepts(project), "workspaces": list(r.roots)}
+                     "project_allowed": r.accepts(project), "workspaces": list(r.roots),
+                     "defaults": self.effective_defaults(r),
+                     "supported_options": r.known_send_options()}
                     for r in self.matching(args)]
         if args.get("new_session"):
-            return self.send(self.create(args, project), args["text"])
+            return self.send(self.create(args, project), args["text"], args)
         rows, errors = self.candidates(args, project)
         if name == "link_peers":
             return {"peers": rows, "errors": errors}
@@ -537,7 +774,7 @@ class Relay:
             raise ValueError("No matching conversation. " + str(errors))
         if rows[0]["running"]:
             raise ValueError("Selected conversation busy. Wait or select another target.")
-        return self.send(rows[0], args["text"])
+        return self.send(rows[0], args["text"], args)
 
 
 def main():
