@@ -1,5 +1,6 @@
 from contextlib import closing
 import json
+import os
 from pathlib import Path
 import socket
 import sqlite3
@@ -43,9 +44,10 @@ for line in sys.stdin:
 
 
 class LinkTest(unittest.TestCase):
-    def start(self, real=False, fixture=None, desktop=False, panel=False, actions=None):
+    def start(self, real=False, fixture=None, desktop=False, panel=False, actions=None, project_dir='/a', shared_roots=None):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
         routes = []
         for client, alias in [('codex', 'a'), ('codex', 'b'), ('antigravity', 'c')]:
             command = [sys.executable, '-u', str(PLUGINS / (client+'-app') / 'server.py')] if real else [sys.executable, '-c', FAKE]
@@ -75,9 +77,19 @@ class LinkTest(unittest.TestCase):
             for route in routes:
                 route["actions"] = actions
         Path(tmp.name, 'routes.json').write_text(json.dumps(routes))
-        self.p = subprocess.Popen([sys.executable, SERVER, '--project-dir', '/a', '--home', tmp.name] + (['--panel'] if panel else []),
-                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        cmd = [sys.executable, SERVER, '--project-dir', project_dir, '--home', tmp.name]
+        if panel:
+            cmd.append('--panel')
+        if shared_roots is not None:
+            cmd.extend(['--shared-roots', str(shared_roots)])
+        self.p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         self.addCleanup(self.finish)
+
+    def tools_list(self):
+        req = dict(jsonrpc='2.0', id=2, method='tools/list', params={})
+        self.p.stdin.write(json.dumps(req) + '\n')
+        self.p.stdin.flush()
+        return json.loads(self.p.stdout.readline())['result']['tools']
 
     def finish(self):
         self.p.stdin.close()
@@ -195,6 +207,360 @@ class LinkTest(unittest.TestCase):
     def test_real_adapters_empty_home(self):
         self.start(real=True)
         self.assertEqual(self.call('peers'), {'peers': [], 'errors': []})
+
+    def test_config_hot_reload_by_mtime(self):
+        self.start(panel=True)
+        routes_path = self.home / "routes.json"
+        routes = json.loads(routes_path.read_text(encoding="utf8"))
+        # Initially only /a is authorized.
+        accts_b = self.call("accounts", project="/b")
+        self.assertTrue(all(not a["project_allowed"] for a in accts_b))
+        self.assertEqual(accts_b[0]["workspaces"], ["/a"])
+
+        # Add /b only for codex/a; server must reload on mtime/size change without restart.
+        routes[0]["workspaces"].append("/b")
+        routes_path.write_text(json.dumps(routes), encoding="utf8")
+        st = routes_path.stat()
+        os.utime(routes_path, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+
+        accts_b = self.call("accounts", project="/b")
+        by_key = {(a["client"], a["account"]): a for a in accts_b}
+        self.assertTrue(by_key[("codex", "a")]["project_allowed"])
+        self.assertEqual(by_key[("codex", "a")]["workspaces"], ["/a", "/b"])
+        self.assertFalse(by_key[("codex", "b")]["project_allowed"])
+
+        # Send a message in /a, then revoke /a and confirm existing ticket respects revocation.
+        sent = self.call("send", client="codex", account="b", text="hello")
+        self.assertEqual(self.call("reply", ticket=sent["ticket"])["text"], "bb")
+
+        # Broken JSON raises an error while leaving prior routes intact and reporting config_error in panel state.
+        routes_path.write_text("{broken", encoding="utf8")
+        st = routes_path.stat()
+        os.utime(routes_path, ns=(st.st_atime_ns, st.st_mtime_ns + 2_000_000))
+        with self.assertRaises(ValueError):
+            self.call("accounts", project="/b")
+        state = self.call("state")
+        self.assertTrue(state["config_error"])
+
+        # Restore valid JSON with codex/b workspaces emptied; ticket for codex/b is now refused.
+        routes[1]["workspaces"] = []
+        routes_path.write_text(json.dumps(routes), encoding="utf8")
+        st = routes_path.stat()
+        os.utime(routes_path, ns=(st.st_atime_ns, st.st_mtime_ns + 3_000_000))
+        self.assertEqual(self.call("state")["config_error"], "")
+        with self.assertRaisesRegex(ValueError, "no longer active"):
+            self.call("reply", ticket=sent["ticket"])
+
+    def test_panel_state_and_authorize_explicit_boundary(self):
+        # Non-panel server must never expose link_state or link_authorize.
+        self.start(panel=False)
+        names = {t["name"] for t in self.tools_list()}
+        self.assertNotIn("link_state", names)
+        self.assertNotIn("link_authorize", names)
+        with self.assertRaisesRegex(ValueError, "Unknown tool"):
+            self.call("state")
+        with self.assertRaisesRegex(ValueError, "Unknown tool"):
+            self.call("authorize", action="add", workspace="/a", targets=[{"client": "codex", "account": "a"}])
+        self.finish()
+
+        # Panel mode with shared roots: default project dir_a is NOT initially authorized.
+        with tempfile.TemporaryDirectory() as proj_root:
+            root = Path(proj_root).resolve()
+            dir_a = root / "GraphTest"
+            dir_b = root / "Cage"
+            dir_c = root / "GameAutoDev"
+            for d in (dir_a, dir_b, dir_c):
+                d.mkdir()
+            search_status = root / "search.status.json"
+            search_status.write_text(json.dumps({"roots": [str(dir_a), str(dir_b), str(dir_c)]}), encoding="utf8")
+
+            self.start(desktop=True, panel=True, project_dir=str(dir_a), shared_roots=search_status)
+            # Re-point routes to authorize only dir_b (leaving dir_a and dir_c unauthorized).
+            routes_path = self.home / "routes.json"
+            routes = json.loads(routes_path.read_text(encoding="utf8"))
+            routes[0]["workspaces"] = [str(dir_b)]
+            routes.append(dict(routes[0], account={"id": "extra", "home": routes[0]["account"]["home"]}, workspaces=[str(dir_b)]))
+            routes_path.write_text(json.dumps(routes), encoding="utf8")
+            st = routes_path.stat()
+            os.utime(routes_path, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+
+            state = self.call("state")
+            self.assertEqual(state["default_project"], str(dir_a))
+            self.assertEqual(state["shared_projects"], [str(dir_a), str(dir_b), str(dir_c)])
+            by_path = {p["path"]: p for p in state["projects"]}
+            self.assertEqual(by_path[str(dir_a)]["desktop_authorized_count"], 0)
+            self.assertEqual(by_path[str(dir_b)]["desktop_authorized_count"], 2)
+
+            # New session in unauthorized dir_c must still fail.
+            with self.assertRaises(ValueError):
+                self.call("send", client="codex", account="a", new_session=True, project=str(dir_c), text="hi")
+
+            # Missing directory cannot be authorized.
+            with self.assertRaisesRegex(ValueError, "does not exist"):
+                self.call("authorize", action="add", workspace=str(root / "Missing"),
+                          targets=[{"client": "codex", "account": "a"}])
+
+            # Authorize dir_c explicitly ONLY for codex/a; codex/extra must remain unauthorized for dir_c.
+            res = self.call("authorize", action="add", workspace=str(dir_c),
+                            targets=[{"client": "codex", "account": "a"}])
+            self.assertTrue(res["updated"])
+            accts_c = {a["account"]: a for a in self.call("accounts", project=str(dir_c))}
+            self.assertTrue(accts_c["a"]["project_allowed"])
+            self.assertFalse(accts_c["extra"]["project_allowed"])
+
+            sent = self.call("send", client="codex", account="a", new_session=True, project=str(dir_c), text="check")
+            self.assertEqual(sent["peer"]["workspace"], str(dir_c))
+
+            # Revoke dir_c explicitly and verify creation is refused again.
+            self.call("authorize", action="remove", workspace=str(dir_c),
+                      targets=[{"client": "codex", "account": "a"}])
+            with self.assertRaises(ValueError):
+                self.call("send", client="codex", account="a", new_session=True, project=str(dir_c), text="blocked")
+
+    def test_fallback_local_routes_and_configure_add_workspace(self):
+        sys.path.insert(0, str(PLUGINS / "agent-link"))
+        import server as link_server
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir).resolve()
+            dir_a = tmp / "proj-a"
+            dir_b = tmp / "proj-b"
+            acc_home = tmp / "acc-home"
+            for d in (dir_a, dir_b, acc_home):
+                d.mkdir()
+            fallback = tmp / "local-routes.json"
+            primary = tmp / "home" / "routes.json"
+            fallback.write_text(json.dumps([
+                {
+                    "client": "codex",
+                    "account": {"id": "default", "home": str(acc_home)},
+                    "workspaces": [str(dir_a)],
+                    "command": [sys.executable, "-c", FAKE],
+                }
+            ]), encoding="utf8")
+
+            relay = link_server.Relay(primary, str(dir_b), panel=True, fallback=fallback, writable=primary)
+            self.addCleanup(relay.close)
+            st0 = relay.call("link_state", {})
+            self.assertTrue(st0["using_fallback"])
+            self.assertEqual(st0["config_path"], str(fallback))
+            self.assertFalse(relay.call("link_accounts", {})[0]["project_allowed"])
+
+            # Authorizing via panel writes primary routes.json without modifying local-routes.json.
+            relay.call("link_authorize", {"action": "add", "workspace": str(dir_b),
+                                          "targets": [{"client": "codex", "account": "default"}]})
+            self.assertTrue(primary.is_file())
+            self.assertEqual(json.loads(fallback.read_text(encoding="utf8"))[0]["workspaces"], [str(dir_a)])
+            st1 = relay.call("link_state", {})
+            self.assertFalse(st1["using_fallback"])
+            self.assertEqual(st1["config_path"], str(primary))
+            self.assertTrue(relay.call("link_accounts", {})[0]["project_allowed"])
+
+            # configure.py --add-workspace appends cleanly while duplicate without flag errors.
+            cfg_script = PLUGINS / "agent-link" / "configure.py"
+            cfg_home = tmp / "cfg-home"
+            adapter = PLUGINS / "codex-app" / "server.py"
+            subprocess.run([sys.executable, str(cfg_script), "codex", "work", str(dir_a),
+                            "--account-home", str(acc_home), "--adapter", str(adapter), "--home", str(cfg_home)],
+                           check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            dup = subprocess.run([sys.executable, str(cfg_script), "codex", "work", str(dir_b),
+                                  "--home", str(cfg_home)],
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            self.assertNotEqual(dup.returncode, 0)
+            subprocess.run([sys.executable, str(cfg_script), "codex", "work", str(dir_b),
+                            "--add-workspace", "--home", str(cfg_home)],
+                           check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            saved = json.loads((cfg_home / "routes.json").read_text(encoding="utf8"))
+            self.assertEqual(saved[0]["workspaces"], [str(dir_a), str(dir_b)])
+
+    def test_panel_ui_script_behavior(self):
+        app_js = PLUGINS / "agent-link" / "view" / "app.js"
+        harness = r"""
+const fs = require('fs');
+const vm = require('vm');
+const assert = require('assert');
+
+class FakeOption {
+  constructor(text, value) { this.text = text; this.value = value === undefined ? text : value; }
+}
+class FakeElement {
+  constructor(id = '', tag = 'div') {
+    this.id = id;
+    this.tagName = tag.toUpperCase();
+    this.children = [];
+    this.dataset = {};
+    this.style = { setProperty() {} };
+    this.hidden = false;
+    this.disabled = false;
+    this.checked = false;
+    this.indeterminate = false;
+    this.open = false;
+    this.textContent = '';
+    this._value = '';
+    this._selectedIndex = 0;
+  }
+  get value() {
+    if (this.tagName === 'SELECT' && this.children.length) {
+      const opt = this.children[this._selectedIndex];
+      return opt ? opt.value : this._value;
+    }
+    return this._value;
+  }
+  set value(v) {
+    this._value = String(v);
+    if (this.tagName === 'SELECT') {
+      const idx = this.children.findIndex(c => c.value === this._value);
+      this._selectedIndex = idx >= 0 ? idx : 0;
+    }
+  }
+  get selectedIndex() { return this._selectedIndex; }
+  set selectedIndex(i) { this._selectedIndex = i; }
+  get childElementCount() { return this.children.length; }
+  replaceChildren(...nodes) {
+    this.children = nodes.map(n => typeof n === 'string' ? {textContent: n} : n);
+    if (this.tagName === 'SELECT') {
+      this._selectedIndex = this.children.length ? 0 : -1;
+      this._value = this.children[0]?.value ?? '';
+    }
+  }
+  append(...nodes) { this.children.push(...nodes); }
+  setAttribute() {}
+  focus() {}
+  querySelectorAll(sel) {
+    const out = [];
+    const walk = node => {
+      if (!node || !node.children) return;
+      for (const c of node.children) {
+        if (sel === 'input[type=checkbox]' && c.tagName === 'INPUT' && c.type === 'checkbox') out.push(c);
+        else if (sel === 'input[type=checkbox]:checked' && c.tagName === 'INPUT' && c.type === 'checkbox' && c.checked) out.push(c);
+        walk(c);
+      }
+    };
+    walk(this);
+    return out;
+  }
+}
+
+const ids = [
+  'refresh','error','project','custom-project-row','custom-project','apply-custom','project-meta',
+  'account','scope','auth-helper','auth-helper-text','jump-wrap','jump-authorized','quick-auth-wrap',
+  'quick-all','quick-targets','quick-authorize','text','powers','send','auth-details','auth-summary',
+  'config-source','no-routes','routes-list','status','empty','tickets','detail','where','prompt',
+  'progress','answer','request','tool','warning','input','deny','allow','stop'
+];
+const elements = new Map(ids.map(id => [id, new FakeElement(id, id === 'project' || id === 'account' || id === 'tickets' ? 'select' : 'div')]));
+let messageHandler = null;
+let routesAuth = { '/p/cage': true, '/p/graph': false };
+const rpcCalls = [];
+
+const parentWin = {
+  postMessage(msg) {
+    rpcCalls.push(msg);
+    let result = {};
+    if (msg.method === 'ui/initialize') {
+      result = { theme: { scheme: 'light', tokens: {} }, state: null };
+    } else if (msg.method === 'ui/confirm') {
+      result = { confirmed: true };
+    } else if (msg.method === 'tools/call') {
+      const { name, arguments: args } = msg.params;
+      if (name === 'link_state') {
+        const cur = args.project || '/p/graph';
+        const cnt = p => (routesAuth[p] ? 1 : 0);
+        result = { content: [{ type: 'text', text: JSON.stringify({
+          default_project: '/p/graph',
+          selected_project: cur,
+          config_path: '/tmp/routes.json',
+          primary_config: '/tmp/routes.json',
+          using_fallback: false,
+          config_error: '',
+          shared_projects: ['/p/graph', '/p/cage'],
+          projects: [
+            { path: '/p/graph', active: true, shared: true, exists: true, authorized_count: cnt('/p/graph'), desktop_authorized_count: cnt('/p/graph') },
+            { path: '/p/cage', active: false, shared: true, exists: true, authorized_count: cnt('/p/cage'), desktop_authorized_count: cnt('/p/cage') },
+          ],
+          routes: [{ client: 'codex', account: 'default', surfaces: ['desktop'], actions: ['create','send','reply'], workspaces: Object.keys(routesAuth).filter(k => routesAuth[k]), can_create_desktop: true }],
+        }) }] };
+      } else if (name === 'link_accounts') {
+        const proj = args.project || '/p/graph';
+        result = { content: [{ type: 'text', text: JSON.stringify([
+          { client: 'codex', account: 'default', surfaces: ['desktop'], actions: ['create','send','reply'], project: proj, project_allowed: !!routesAuth[proj], workspaces: Object.keys(routesAuth).filter(k => routesAuth[k]) }
+        ]) }] };
+      } else if (name === 'link_activity') {
+        result = { content: [{ type: 'text', text: '[]' }] };
+      } else if (name === 'link_authorize') {
+        routesAuth[args.workspace] = (args.action === 'add');
+        result = { content: [{ type: 'text', text: JSON.stringify({ updated: true }) }] };
+      } else if (name === 'link_send') {
+        result = { content: [{ type: 'text', text: JSON.stringify({ sent: true, created: true, ticket: 't-1', peer: { client: 'codex', account: 'default', id: 'id-1', workspace: args.project } }) }] };
+      } else if (name === 'link_review') {
+        result = { content: [{ type: 'text', text: JSON.stringify({ status: 'completed', prompt: 'hi', text: 'ok' }) }] };
+      }
+    }
+    queueMicrotask(() => messageHandler({ source: parentWin, data: { jsonrpc: '2.0', id: msg.id, result } }));
+  }
+};
+
+const document = {
+  documentElement: new FakeElement('html', 'html'),
+  getElementById: id => elements.get(id),
+  createElement: tag => new FakeElement('', tag),
+  createTextNode: text => ({ textContent: text }),
+  querySelectorAll: () => [...elements.values()],
+};
+const sandbox = {
+  document,
+  window: { addEventListener: (ev, fn) => { if (ev === 'message') messageHandler = fn; } },
+  parent: parentWin,
+  Option: FakeOption,
+  Map,
+  Set,
+  Promise,
+  JSON,
+  Date,
+  Error,
+  setTimeout,
+  clearTimeout,
+};
+vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), sandbox);
+
+const flush = () => new Promise(r => setTimeout(r, 30));
+(async () => {
+  await flush();
+  assert.strictEqual(elements.get('auth-helper').hidden, false, 'helper must show when /p/graph has 0 authorized accounts');
+  assert.strictEqual(elements.get('account').disabled, true, 'account dropdown disabled when unauthorized');
+  assert.strictEqual(elements.get('jump-authorized').children.length, 1, 'jump pill for /p/cage shown');
+
+  // Click jump pill to switch to already-authorized /p/cage.
+  elements.get('jump-authorized').children[0].onclick();
+  await flush();
+  assert.strictEqual(elements.get('project').value, '/p/cage');
+  assert.strictEqual(elements.get('auth-helper').hidden, true);
+  assert.strictEqual(elements.get('account').disabled, false);
+
+  // Switch back to /p/graph, check account checkbox, authorize via ui/confirm -> link_authorize.
+  elements.get('project').value = '/p/graph';
+  elements.get('project').onchange();
+  await flush();
+  const cbs = elements.get('quick-targets').querySelectorAll('input[type=checkbox]');
+  assert.strictEqual(cbs.length, 1);
+  cbs[0].checked = true;
+  elements.get('quick-authorize').onclick();
+  await flush();
+  assert.ok(rpcCalls.some(c => c.method === 'ui/confirm'), 'explicit ui/confirm required');
+  assert.ok(rpcCalls.some(c => c.method === 'tools/call' && c.params.name === 'link_authorize' && c.params.arguments.workspace === '/p/graph'));
+  assert.strictEqual(elements.get('account').disabled, false);
+
+  // Send message and verify project argument is forwarded.
+  elements.get('text').value = 'hello world';
+  elements.get('send').onclick();
+  await flush();
+  const sendCall = rpcCalls.find(c => c.method === 'tools/call' && c.params.name === 'link_send');
+  assert.ok(sendCall && sendCall.params.arguments.project === '/p/graph', 'link_send includes selected project');
+  console.log('ui-ok');
+})().catch(err => { console.error(err); process.exit(1); });
+"""
+        proc = subprocess.run(["node", "-e", harness, str(app_js)], capture_output=True, text=True, check=True)
+        self.assertEqual(proc.stdout.strip(), "ui-ok")
 
 
 if __name__ == '__main__':

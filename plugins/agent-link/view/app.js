@@ -1,7 +1,9 @@
 "use strict";
 const el = id => document.getElementById(id);
 const pending = new Map();
+const CUSTOM_PROJECT = "__custom__";
 let serial = 0, active = false, accounts = [], messages = [], approval = null;
+let panelState = null, selectedProject = "", savedViewState = null, autoExpandedAuth = false;
 const labels = {send:"发送", create:"新建", reply:"查看回复", stop:"停止", review:"审批"};
 const states = {running:"处理中", completed:"已完成", pending:"等待同步", queued:"已排队",
                 failed:"失败", stopped:"已停止", interrupted:"已中断", cancelled:"已取消"};
@@ -40,27 +42,279 @@ async function call(name, args = {}) {
   if (result.isError) throw new Error(text);
   return JSON.parse(text);
 }
+const title = p => p.client + " · " + p.account;
+const routeKey = r => r.client + "\0" + r.account;
+
+function currentProject() {
+  return selectedProject || panelState?.default_project || "";
+}
+
+async function persistSelectedProject() {
+  if (!panelState) return;
+  try {
+    await rpc("ui/setState", {
+      state: {project: currentProject(), defaultProject: panelState.default_project || ""},
+    });
+  } catch { /* Host state persistence is optional. */ }
+}
+
+function projectOptionLabel(entry) {
+  const tags = [];
+  if (entry.active) tags.push("当前项目");
+  else if (entry.shared) tags.push("共享目录");
+  if (entry.desktop_authorized_count > 0) tags.push(`已授权 ${entry.desktop_authorized_count} 个账号`);
+  else if (entry.authorized_count > 0) tags.push("仅可续聊/只读");
+  else tags.push("未授权");
+  if (!entry.exists) tags.push("目录不存在");
+  return `${entry.path}（${tags.join(" · ")}）`;
+}
+
+function renderProjects() {
+  const select = el("project");
+  const projects = panelState?.projects || [];
+  const options = projects.map(p => new Option(projectOptionLabel(p), p.path));
+  options.push(new Option("输入其他目录路径…", CUSTOM_PROJECT));
+  select.replaceChildren(...options);
+
+  const proj = currentProject();
+  if (proj && projects.some(p => p.path === proj)) {
+    select.value = proj;
+    el("custom-project-row").hidden = true;
+  } else if (proj) {
+    select.value = CUSTOM_PROJECT;
+    el("custom-project-row").hidden = false;
+    el("custom-project").value = proj;
+  } else {
+    el("custom-project-row").hidden = true;
+  }
+
+  const info = projects.find(p => p.path === proj);
+  const parts = [];
+  if (proj) parts.push(`当前目标：${proj}`);
+  if (info?.active) parts.push("工作台当前打开目录");
+  if (info && !info.exists) parts.push("提示：该目录当前未挂载或不存在");
+  el("project-meta").textContent = parts.join(" · ");
+}
+
+function syncQuickAllState() {
+  const boxes = [...el("quick-targets").querySelectorAll("input[type=checkbox]")];
+  const all = el("quick-all");
+  all.checked = boxes.length > 0 && boxes.every(b => b.checked);
+  all.indeterminate = boxes.some(b => b.checked) && !all.checked;
+  el("quick-authorize").disabled = active || !boxes.some(b => b.checked) || !currentProject();
+}
+
+function renderAuthHelper() {
+  const helper = el("auth-helper");
+  const routes = panelState?.routes || [];
+  const proj = currentProject();
+  if (accounts.length > 0) {
+    helper.hidden = true;
+    return;
+  }
+  helper.hidden = false;
+  if (panelState?.config_error) {
+    el("auth-helper-text").textContent = "路由配置读取失败：" + panelState.config_error;
+    el("jump-wrap").hidden = true;
+    el("quick-auth-wrap").hidden = true;
+    return;
+  }
+  if (!routes.length) {
+    el("auth-helper-text").textContent = "尚未配置可用账号路由，请先在环境中运行 configure.py 创建 routes.json。";
+    el("jump-wrap").hidden = true;
+    el("quick-auth-wrap").hidden = true;
+    return;
+  }
+
+  const authorizedProjects = (panelState?.projects || []).filter(p => p.desktop_authorized_count > 0 && p.path !== proj);
+  el("auth-helper-text").textContent = proj
+    ? `目录 ${proj} 尚未授权给任何支持新建桌面会话的账号。`
+    : "请先选择一个目标项目目录。";
+
+  const jumpWrap = el("jump-wrap");
+  const jumpList = el("jump-authorized");
+  if (authorizedProjects.length > 0) {
+    jumpWrap.hidden = false;
+    jumpList.replaceChildren(...authorizedProjects.map(item => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "small";
+      btn.textContent = `${item.path} (${item.desktop_authorized_count})`;
+      btn.onclick = () => run(async () => {
+        selectedProject = item.path;
+        await persistSelectedProject();
+        await refresh();
+      });
+      return btn;
+    }));
+  } else {
+    jumpWrap.hidden = true;
+    jumpList.replaceChildren();
+  }
+
+  const creatable = routes.filter(r => r.can_create_desktop && !r.workspaces.includes(proj));
+  const quickWrap = el("quick-auth-wrap");
+  const targetsBox = el("quick-targets");
+  if (proj && creatable.length > 0) {
+    quickWrap.hidden = false;
+    targetsBox.replaceChildren(...creatable.map(r => {
+      const lbl = document.createElement("label");
+      lbl.className = "check";
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.value = routeKey(r);
+      cb.dataset.client = r.client;
+      cb.dataset.account = r.account;
+      cb.onchange = syncQuickAllState;
+      lbl.append(cb, document.createTextNode(title(r)));
+      return lbl;
+    }));
+    el("quick-all").onchange = () => {
+      const checked = el("quick-all").checked;
+      targetsBox.querySelectorAll("input[type=checkbox]").forEach(cb => { cb.checked = checked; });
+      syncQuickAllState();
+    };
+    syncQuickAllState();
+  } else {
+    quickWrap.hidden = true;
+    targetsBox.replaceChildren();
+  }
+}
+
+async function authorizeWorkspaces(action, workspace, targets, label) {
+  const targetNames = targets.map(t => `${t.client} · ${t.account}`).join("、");
+  const verb = action === "add" ? "授权访问目录" : "移除目录授权";
+  const result = await rpc("ui/confirm", {
+    title: label,
+    message: `${verb}：${workspace}\n涉及账号：${targetNames}\n\n确认后将更新用户路由配置 routes.json 并立即生效。`,
+    confirmLabel: label,
+    danger: action === "remove",
+  });
+  if (!result.confirmed) return;
+  await call("authorize", {action, workspace, targets});
+  await refresh();
+  try {
+    await rpc("ui/notify", {message: action === "add" ? `已授权目录 ${workspace}` : `已移除目录 ${workspace}`, tone: "info"});
+  } catch { /* Notifications are optional. */ }
+}
+
+function renderRoutesManager() {
+  const routes = panelState?.routes || [];
+  const proj = currentProject();
+  const authorizedDesktopCount = routes.filter(r => r.can_create_desktop && r.workspaces.includes(proj)).length;
+  el("auth-summary").textContent = routes.length
+    ? `目录授权管理（${routes.length} 个账号 · 当前目录已授权 ${authorizedDesktopCount}/${routes.length}）`
+    : "目录授权管理（未配置路由）";
+
+  if (panelState?.config_path) {
+    el("config-source").textContent = panelState.using_fallback
+      ? `当前读取本地预设：${panelState.config_path}（首次授权修改将保存至 ${panelState.primary_config}）`
+      : `当前配置文件：${panelState.config_path}（修改后自动热重载）`;
+  } else {
+    el("config-source").textContent = `未找到配置文件（期望路径：${panelState?.primary_config || "routes.json"}）`;
+  }
+
+  el("no-routes").hidden = routes.length > 0;
+  const list = el("routes-list");
+  if (!routes.length) {
+    list.replaceChildren();
+    return;
+  }
+
+  const candidateDirs = (panelState?.projects || []).map(p => p.path);
+  list.replaceChildren(...routes.map(r => {
+    const card = document.createElement("div");
+    card.className = "route-card";
+
+    const head = document.createElement("div");
+    head.className = "row";
+    const strong = document.createElement("strong");
+    strong.textContent = title(r);
+    const meta = document.createElement("small");
+    meta.className = "end";
+    meta.textContent = `${r.surfaces.join(" / ")} · ${r.actions.map(x => labels[x] || x).join(" · ")}`;
+    head.append(strong, meta);
+
+    const chips = document.createElement("div");
+    chips.className = "chips";
+    if (!r.workspaces.length) {
+      const empty = document.createElement("small");
+      empty.textContent = "尚未授权任何目录";
+      chips.append(empty);
+    } else {
+      for (const ws of r.workspaces) {
+        const chip = document.createElement("span");
+        chip.className = "chip";
+        const code = document.createElement("code");
+        code.textContent = ws;
+        const rm = document.createElement("button");
+        rm.type = "button";
+        rm.className = "small";
+        rm.textContent = "移除";
+        rm.onclick = () => run(() => authorizeWorkspaces("remove", ws, [{client: r.client, account: r.account}], "移除目录授权"));
+        chip.append(code, rm);
+        chips.append(chip);
+      }
+    }
+
+    card.append(head, chips);
+
+    const addable = candidateDirs.filter(d => !r.workspaces.includes(d));
+    if (addable.length > 0) {
+      const addRow = document.createElement("div");
+      addRow.className = "row";
+      const picker = document.createElement("select");
+      picker.className = "grow";
+      picker.setAttribute("aria-label", `为 ${title(r)} 选择要授权的目录`);
+      picker.replaceChildren(...addable.map(d => new Option(d, d)));
+      if (proj && addable.includes(proj)) picker.value = proj;
+      const addBtn = document.createElement("button");
+      addBtn.type = "button";
+      addBtn.className = "small";
+      addBtn.textContent = "授权添加";
+      addBtn.onclick = () => run(() => authorizeWorkspaces("add", picker.value, [{client: r.client, account: r.account}], "授权目录访问"));
+      addRow.append(picker, addBtn);
+      card.append(addRow);
+    }
+    return card;
+  }));
+
+  if (!autoExpandedAuth && (accounts.length === 0 || panelState?.config_error)) {
+    el("auth-details").open = true;
+    autoExpandedAuth = true;
+  }
+}
+
 function updateAccount() {
   const a = accounts[el("account").selectedIndex];
-  el("scope").textContent = a?.project || "当前目录没有可新建桌面会话的账号";
-  el("powers").textContent = a?.actions.map(x => labels[x] || x).join(" · ") || "";
+  const proj = currentProject();
+  if (a) {
+    el("scope").textContent = `将在 ${a.project} 新建桌面会话`;
+    el("powers").textContent = a.actions.map(x => labels[x] || x).join(" · ");
+  } else {
+    el("scope").textContent = proj ? `目录 ${proj} 暂无已授权的可新建桌面会话账号` : "当前目录没有可新建桌面会话的账号";
+    el("powers").textContent = "";
+  }
   el("send").disabled = active || !a || !el("text").value.trim();
+  if (el("quick-targets").childElementCount > 0) syncQuickAllState();
 }
+
 async function run(action) {
   if (active) return;
   active = true;
   el("error").textContent = "";
-  const controls = document.querySelectorAll("button,select,textarea");
+  const controls = document.querySelectorAll("button,select,textarea,input");
   controls.forEach(c => c.disabled = true);
   try { await action(); }
   catch (error) { el("error").textContent = error.message; }
   finally {
     active = false;
     controls.forEach(c => c.disabled = false);
+    if (!accounts.length) el("account").disabled = true;
     updateAccount();
   }
 }
-const title = p => p.client + " · " + p.account;
+
 async function review() {
   approval = null;
   el("detail").hidden = el("request").hidden = el("stop").hidden = true;
@@ -82,12 +336,45 @@ async function review() {
   el("warning").textContent = approval.preview ? "只显示部分内容，请在原客户端核对完整变更。" : "请核对操作范围后决定。";
   el("input").textContent = JSON.stringify(approval.input, null, 2);
 }
+
 async function refresh(selected = el("tickets").value) {
-  accounts = (await call("accounts")).filter(a => a.project_allowed && a.surfaces.includes("desktop")
-             && a.actions.includes("create") && a.actions.includes("send"));
-  const last = el("account").value;
-  el("account").replaceChildren(...accounts.map(a => new Option(title(a))));
-  if (accounts.some(a => title(a) === last)) el("account").value = last;
+  panelState = await call("state", selectedProject ? {project: selectedProject} : {});
+  if (!selectedProject) {
+    if (savedViewState?.project && savedViewState.defaultProject === panelState.default_project) {
+      selectedProject = savedViewState.project;
+    } else {
+      selectedProject = panelState.default_project || panelState.projects[0]?.path || "";
+    }
+    savedViewState = null;
+    if (selectedProject && selectedProject !== panelState.selected_project) {
+      panelState = await call("state", {project: selectedProject});
+    }
+  }
+
+  const proj = currentProject();
+  if ((panelState.routes || []).length > 0 && !panelState.config_error) {
+    const args = proj ? {project: proj} : {};
+    accounts = (await call("accounts", args)).filter(a => a.project_allowed && a.surfaces.includes("desktop")
+               && a.actions.includes("create") && a.actions.includes("send"));
+  } else {
+    accounts = [];
+  }
+
+  renderProjects();
+  const accountEl = el("account");
+  const last = accountEl.value;
+  if (accounts.length > 0) {
+    accountEl.disabled = false;
+    accountEl.replaceChildren(...accounts.map(a => new Option(title(a), title(a))));
+    if (accounts.some(a => title(a) === last)) accountEl.value = last;
+  } else {
+    accountEl.disabled = true;
+    accountEl.replaceChildren(new Option("当前目录暂无可用账号", ""));
+  }
+
+  renderAuthHelper();
+  renderRoutesManager();
+
   messages = await call("activity");
   el("empty").hidden = !!messages.length;
   el("tickets").hidden = !messages.length;
@@ -96,12 +383,59 @@ async function refresh(selected = el("tickets").value) {
   if (messages.some(m => m.ticket === selected)) el("tickets").value = selected;
   await review();
 }
+
+el("project").onchange = () => {
+  const value = el("project").value;
+  if (value === CUSTOM_PROJECT) {
+    el("custom-project-row").hidden = false;
+    el("custom-project").focus();
+    return;
+  }
+  run(async () => {
+    selectedProject = value;
+    await persistSelectedProject();
+    await refresh();
+  });
+};
+
+el("apply-custom").onclick = () => run(async () => {
+  const value = el("custom-project").value.trim();
+  if (!value || !value.startsWith("/")) throw new Error("请输入以 / 开头的目标项目目录绝对路径。");
+  const prev = selectedProject;
+  selectedProject = value;
+  try {
+    await refresh();
+    await persistSelectedProject();
+  } catch (error) {
+    selectedProject = prev;
+    throw error;
+  }
+});
+
+el("custom-project").onkeydown = event => {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    el("apply-custom").click();
+  }
+};
+
+el("quick-authorize").onclick = () => run(async () => {
+  const targets = [...el("quick-targets").querySelectorAll("input[type=checkbox]:checked")]
+    .map(cb => ({client: cb.dataset.client, account: cb.dataset.account}));
+  if (!targets.length) return;
+  await authorizeWorkspaces("add", currentProject(), targets, "授权目录访问");
+});
+
 el("send").onclick = () => run(async () => {
   const {client, account} = accounts[el("account").selectedIndex];
-  const sent = await call("send", {client, account, new_session:true, surface:"desktop", text:el("text").value});
+  const args = {client, account, new_session:true, surface:"desktop", text:el("text").value};
+  const proj = currentProject();
+  if (proj) args.project = proj;
+  const sent = await call("send", args);
   el("text").value = "";
   await refresh(sent.ticket);
 });
+
 function decide(action, label, danger) {
   return () => run(async () => {
     const ticket = el("tickets").value;
@@ -112,6 +446,7 @@ function decide(action, label, danger) {
     await review();
   });
 }
+
 el("allow").onclick = decide("allow", "批准本次请求", true);
 el("deny").onclick = decide("deny", "拒绝本次请求", false);
 el("stop").onclick = decide("stop", "停止本轮", true);
@@ -119,6 +454,8 @@ el("refresh").onclick = () => run(() => refresh());
 el("tickets").onchange = () => run(review);
 el("account").onchange = el("text").oninput = updateAccount;
 run(async () => {
-  theme((await rpc("ui/initialize", {protocolVersion:1})).theme);
+  const init = await rpc("ui/initialize", {protocolVersion:1});
+  theme(init.theme);
+  savedViewState = init.state || null;
   await refresh();
 });

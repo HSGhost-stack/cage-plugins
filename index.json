@@ -3,7 +3,7 @@
   "plugins": [
     {
       "name": "agent-link",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "description": "Start and continue local agent conversations across accounts, track replies and review supported requests.",
       "permissions": [
         "files",
@@ -112,9 +112,9 @@
       },
       "runtime": "python3",
       "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/agent-link/icon.svg",
-      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/agent-link-0.2.0.tar.gz",
-      "sha256": "dd2b3e1834eca3fefbe585b46d095299e00368aca6aa9fa612fb624c5f9ecf25",
-      "bytes": 15287
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/agent-link-0.2.1.tar.gz",
+      "sha256": "aabb6c3712a5e337f6880e48f8190da55886ff17132b09bb65826d32a460bfd2",
+      "bytes": 22565
     },
     {
       "name": "agent-mesh",

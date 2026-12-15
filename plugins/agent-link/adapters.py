@@ -62,7 +62,7 @@ class Conversations:
                 self.proc = subprocess.Popen(self.config["command"], stdin=subprocess.PIPE,
                                              stdout=subprocess.PIPE, cwd=self.config.get("cwd"))
                 self.rpc("initialize", {"protocolVersion": "2024-11-05", "capabilities": {},
-                                        "clientInfo": {"name": "agent-link", "version": "0.2.0"}})
+                                        "clientInfo": {"name": "agent-link", "version": "0.2.1"}})
                 self.rpc("notifications/initialized", {})
             args = dict(fields, account=self.config["account"])
             result = self.rpc("tools/call", {"name": name, "arguments": args})

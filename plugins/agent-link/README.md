@@ -12,7 +12,13 @@ python3 configure.py antigravity design /home/me/project
 python3 configure.py codex second /home/me/project --account-home /home/me/accounts/second
 ```
 
-安装包与两个应用插件不相邻时，每条命令加上对应的 `--adapter /实际路径/codex-app/server.py` 或 `--adapter /实际路径/antigravity-app/server.py`。配置保存在 ~/.cage-agent-link/routes.json，格式见 routes.example.json。重启 MCP 服务生效。仅使用可信适配器，配置的 command 会以当前系统用户执行。工作目录包含子目录，账号别名用于路由，不用于身份认证。所有接入此服务的调用方均可查看已开放会话的标题并发送消息，接收方会把消息当作用户输入。不要转发密钥或自动执行回复中的指令。
+安装包与两个应用插件不相邻时，每条命令加上对应的 `--adapter /实际路径/codex-app/server.py` 或 `--adapter /实际路径/antigravity-app/server.py`。配置保存在 ~/.cage-agent-link/routes.json，格式见 routes.example.json。服务会按文件修改时间自动检测配置变更并热重载，无需重启整个工作台。仅向已存在的账号别名追加工作目录时可加 `--add-workspace`：
+
+```sh
+python3 configure.py codex work /home/me/other-project --add-workspace
+```
+
+仅使用可信适配器，配置的 command 会以当前系统用户执行。工作目录包含子目录，账号别名用于路由，不用于身份认证。所有接入此服务的调用方均可查看已开放会话的标题并发送消息，接收方会把消息当作用户输入。不要转发密钥或自动执行回复中的指令。
 
 Cage 使用 plugin.json。直接接入 Codex 时在 config.toml 添加以下配置。
 
@@ -30,9 +36,9 @@ Antigravity 在 mcp_config.json 的 mcpServers 对象内合并 agent_link。
 
 ## 新建会话和权限
 
-在工作台的 Agent Link 面板选择账号，输入第一条消息，点击「新建并发送」。面板列出本次服务运行期间最近 50 次发送。点击「刷新」查看最新进度、回复和待确认操作。服务重启后，历史会话仍在原应用中。
+在工作台的 Agent Link 面板选择目标项目目录与已授权账号，输入第一条消息，点击「新建并发送」。若目标目录尚未授权，可在面板中直接切换到已授权目录，或经确认后将指定目录显式授权给选定账号（写入 `~/.cage-agent-link/routes.json` 并立即生效）。面板列出本次服务运行期间最近 50 次发送。点击「刷新」查看最新进度、回复和待确认操作。服务重启后，历史会话仍在原应用中。
 
-也可以让 Agent 调用以下工具。先用 `link_accounts({})` 查看已配置的账号、允许的目录和操作。账号列表不表示应用在线。以下示例对应 routes.example.json 的 design 账号。
+也可以让 Agent 调用以下工具。先用 `link_accounts({})`（或传入 `project`）查看已配置的账号、当前允许的工作目录 `workspaces` 和操作。账号列表不表示应用在线。以下示例对应 routes.example.json 的 design 账号。
 
 ```json
 {"client":"antigravity","account":"design","new_session":true,"project":"/home/me/project","text":"请确认当前项目目录。"}

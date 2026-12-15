@@ -15,19 +15,33 @@ h2{font-size:16px}
 header button,.end{margin-left:auto}
 section{border:1px solid var(--line,#d9e0e4);padding:18px;border-radius:15px;margin-bottom:16px}
 .stack{display:grid;gap:12px;min-width:0}
-button,textarea,select{font:inherit;color:inherit;border:1px solid var(--line,#ccd8df);background:var(--input,#fff);border-radius:9px;padding:8px 12px;max-width:100%}
-select,textarea{width:100%;min-width:0}
+.field{display:grid;gap:6px;min-width:0}
+label{font-size:13px;font-weight:550;color:var(--muted,#536b78)}
+button,textarea,select,input[type=text]{font:inherit;color:inherit;border:1px solid var(--line,#ccd8df);background:var(--input,#fff);border-radius:9px;padding:8px 12px;max-width:100%}
+select,textarea,input[type=text]{width:100%;min-width:0}
+.grow{flex:1 1 200px;min-width:0}
 textarea{resize:vertical;line-height:1.6}
 button{font-weight:550;cursor:pointer;white-space:nowrap}
 button:hover{border-color:currentColor}
 button:disabled{cursor:default;opacity:.55}
+button.small{padding:4px 9px;font-size:12px;border-radius:7px}
 .primary{background:#0b7167;border-color:#0b7167;color:white}
 small,.muted{color:var(--muted,#536b78);font-size:13px}
 pre{max-height:340px;overflow:auto;white-space:pre-wrap;font:inherit}
+.notice{border:1px solid var(--line,#ccd8df);border-radius:10px;padding:12px;background:color-mix(in srgb,var(--paper,#f8fafb) 90%,var(--ink,#1b3041) 4%)}
+.notice.warn{border-color:#d39843}
+.chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line,#ccd8df);background:var(--input,#fff);border-radius:8px;padding:4px 8px;font-size:12px;max-width:100%}
+.chip code{font:12px/1.4 ui-monospace,monospace;word-break:break-all}
+.route-card{border:1px solid var(--line,#d9e0e4);border-radius:10px;padding:12px;display:grid;gap:8px}
+.checks{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.check{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:inherit;font-weight:450;cursor:pointer}
+.check input{margin:0}
+summary{cursor:pointer;font-weight:600}
 #detail{padding-top:12px;border-top:1px solid var(--line,#d9e0e4)}
 #status{font-size:13px;font-weight:600;color:var(--success,#137065)}
 #request{border:1px solid #d39843;border-radius:10px;padding:14px}
-#input{font:13px/1.6 ui-monospace,monospace}
+#input,.mono{font:13px/1.6 ui-monospace,monospace}
 #error,#stop{color:var(--danger,#ae331a)}
 #error:not(:empty){margin-bottom:12px}
 [hidden],pre:empty{display:none}
@@ -40,10 +54,47 @@ pre{max-height:340px;overflow:auto;white-space:pre-wrap;font:inherit}
 <p id="error" role="alert"></p>
 <section class="stack">
 <h2>新建桌面会话</h2>
+<div class="field">
+<label for="project">目标项目目录</label>
+<select aria-label="目标项目目录" id="project"></select>
+<div class="row" id="custom-project-row" hidden>
+<input id="custom-project" class="grow mono" type="text" placeholder="输入项目绝对路径，如 /d/Projects/Unity/GameAutoDev" aria-label="自定义项目目录">
+<button id="apply-custom" type="button">切换</button>
+</div>
+<small id="project-meta"></small>
+</div>
+<div class="field">
+<label for="account">接收账号</label>
 <select aria-label="接收账号" id="account"></select>
 <small id="scope"></small>
+</div>
+<div id="auth-helper" class="notice warn stack" hidden>
+<p id="auth-helper-text"></p>
+<div id="jump-wrap" class="stack" hidden>
+<small>可切换到已有授权的项目目录：</small>
+<div id="jump-authorized" class="chips"></div>
+</div>
+<div id="quick-auth-wrap" class="stack" hidden>
+<div class="row">
+<small>或显式授权账号访问当前所选目录：</small>
+<label class="check end"><input type="checkbox" id="quick-all">全选</label>
+</div>
+<div id="quick-targets" class="checks"></div>
+<div class="row"><button class="primary end" id="quick-authorize" type="button">授权所选账号访问此目录</button></div>
+</div>
+</div>
 <textarea id="text" aria-label="首条消息" maxlength="8000" rows="3" placeholder="输入第一条消息…"></textarea>
 <div class="row"><small id="powers"></small><button class="primary end" id="send" disabled>新建并发送</button></div>
+</section>
+<section class="stack">
+<details id="auth-details">
+<summary id="auth-summary">目录授权管理</summary>
+<div class="stack" style="margin-top:12px">
+<small id="config-source"></small>
+<p id="no-routes" class="muted" hidden>尚未配置可用路由。请先运行配置脚本生成用户路由配置文件 routes.json，然后再点击右上角「刷新」。</p>
+<div id="routes-list" class="stack"></div>
+</div>
+</details>
 </section>
 <section class="stack">
 <div class="row"><h2>消息与审批</h2><span class="end" id="status" role="status"></span></div>
