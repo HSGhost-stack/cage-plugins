@@ -6,6 +6,7 @@ import socket
 import sqlite3
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 
@@ -62,16 +63,18 @@ class LinkTest(unittest.TestCase):
             (home / ".codex").mkdir()
             with socket.socket(socket.AF_UNIX) as sock:
                 sock.bind(str(home / ".codex/mobile.sock"))
-            (home / "server.py").write_bytes((PLUGINS / "codex-app/server.py").read_bytes())
+            app = home / "codex-app"
+            app.mkdir()
+            (app / "server.py").write_bytes((PLUGINS / "codex-app/server.py").read_bytes())
             fake = cx.FAKE_APP_SERVER.replace('originator": "cage_mobile"', 'originator": "Codex Desktop"')
             fake = fake.replace('"userAgent": "fake"', '"userAgent": "fake", "codexHome": home')
             fake = fake.replace('    elif method == "thread/resume":', """
     elif method == "thread/read":
         out({"id": ident, "result": {"thread": {"id": params["threadId"], "status": {"type": "idle"}}}})
     elif method == "thread/resume":""")
-            (home / "desktop-cli.py").write_text(fake)
+            (app / "desktop-cli.py").write_text(fake)
             routes = [routes[0]]
-            routes[0].update(command=[sys.executable, "-u", str(home / "server.py")], workspaces=[tmp.name])
+            routes[0].update(command=[sys.executable, "-u", str(app / "server.py")], workspaces=[tmp.name])
             self.project = tmp.name
         if actions is not None:
             for route in routes:
@@ -148,18 +151,86 @@ class LinkTest(unittest.TestCase):
         ag.FakeLanguageServer.routes[path] = (200, {"conversation": {"id": new}})
         fixture.trajectory([ag.live_user("pending")])
         sent = self.call("send", client="antigravity", account="c", new_session=True,
-                         text="新会话", project=self.project)
+                         text="新会话", project=self.project, model="pro")
         self.assertTrue(sent["created"])
         self.assertEqual(sent["peer"]["id"], new)
         self.assertEqual(sent["peer"]["source"], "desktop")
         self.assertEqual(ag.FakeLanguageServer.calls[0][0], path)
         body = ag.FakeLanguageServer.calls[0][2]
         self.assertEqual(body["projectId"], "proj-1")
+        self.assertEqual(body["model"], "pro")
         prompt = body["prompt"][0]["text"]
         fixture.trajectory([ag.live_user(prompt), ag.live_answer("收到")])
         self.assertEqual(self.call("reply", ticket=sent["ticket"])["text"], "收到")
         with self.assertRaises(ValueError):
             self.call("stop", ticket=sent["ticket"])
+
+    def test_antigravity_model_fallback_and_limits(self):
+        fixture = ag.LiveBase()
+        fixture.setUp()
+        self.addCleanup(fixture.tearDown)
+        self.project = str(fixture.home)
+        self.start(real=True, fixture=fixture.home)
+        sent = self.call("send", client="antigravity", project=self.project,
+                         new_session=True, text="fallback", model="pro")
+        args = (fixture.home / "agentapi-call.txt").read_text().splitlines()
+        self.assertEqual(args[2:4], ["new-conversation", "--model=pro"])
+        self.assertEqual(sent["peer"]["id"], "99999999-8888-4777-8666-555555555555")
+        with self.assertRaises(ValueError):
+            self.call("send", client="antigravity", project=self.project,
+                      new_session=True, text="bad", model="--inject")
+
+    def test_app_schema_is_independent_of_link(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for client, versions, options in [
+                ("codex", ["0.2.2", "0.2.3"], {"model", "effort", "sandbox", "approval_policy"}),
+                ("antigravity", ["0.2.4", "0.2.5"], {"model"}),
+            ]:
+                name = client + "-app"
+                for version in [None, *versions]:
+                    with self.subTest(client=client, version=version):
+                        script = PLUGINS / name / "server.py"
+                        if version:
+                            script = Path(tmp) / name / "server.py"
+                            script.parent.mkdir(exist_ok=True)
+                            archive = PLUGINS.parent / "dist" / f"{name}-{version}.tar.gz"
+                            with tarfile.open(archive) as tar:
+                                script.write_bytes(tar.extractfile(name + "/server.py").read())
+                        for bridged in (False, True):
+                            cmd = [sys.executable, "-u"]
+                            if bridged:
+                                cmd.extend([SERVER.with_name("app_bridge.py"), client])
+                            req = dict(jsonrpc="2.0", id=1, method="tools/list")
+                            result = subprocess.run([*cmd, script], text=True, input=json.dumps(req) + "\n",
+                                                    capture_output=True, check=True, timeout=10)
+                            tools = json.loads(result.stdout)["result"]["tools"]
+                            schema = next(t["inputSchema"] for t in tools if t["name"] == "conversation_send")
+                            expected = options if bridged or version == versions[-1] else set()
+                            self.assertEqual(options.intersection(schema["properties"]), expected)
+
+    def test_codex_link_options(self):
+        self.start(desktop=True, panel=True)
+        sent = self.call("send", client="codex", account="a", new_session=True,
+                         project=self.project, text="check", model="test-model", effort="high",
+                         approval_policy="on-request", sandbox="read-only")
+        messages = self.home / ".codex" / "fake-server.jsonl"
+        def requests(method):
+            return [m["params"] for m in map(json.loads, messages.read_text().splitlines())
+                    if m.get("method") == method]
+        thread, turn = requests("thread/start")[0], requests("turn/start")[0]
+        for params in (thread, turn):
+            self.assertEqual(params["model"], "test-model")
+            self.assertEqual(params["approvalPolicy"], "on-request")
+        self.assertEqual(thread["sandbox"], "read-only")
+        self.assertEqual(turn["effort"], "high")
+        self.assertEqual(turn["sandboxPolicy"], {"type": "readOnly"})
+        ticket = sent["ticket"]
+        approval = cx.wait_for(lambda: self.call("review", ticket=ticket).get("approval"))
+        self.call("decide", ticket=ticket, approval=approval["id"], allow=False)
+        cx.wait_for(lambda: self.call("reply", ticket=ticket).get("status") == "completed")
+        self.call("send", target=sent["peer"]["target"], text="next")
+        self.assertTrue({"model", "effort", "approvalPolicy", "sandboxPolicy"}.isdisjoint(
+            requests("turn/start")[-1]))
 
     def test_codex_approval(self):
         self.start(desktop=True, panel=True)

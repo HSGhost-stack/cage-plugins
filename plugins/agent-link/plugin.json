@@ -1,7 +1,7 @@
 {
   "name": "agent-link",
   "displayName": "Agent Link",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "Start and continue local agent conversations across accounts, track replies and review supported requests.",
   "kind": "guest",
   "engines": {

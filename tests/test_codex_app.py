@@ -625,32 +625,6 @@ class CodexAppTests(unittest.TestCase):
             server.send(self.home, {"workspace": str(self.work), "text": "go"})
         self.assertEqual(self.fake_messages(), [])
 
-    def test_send_passthrough_model_effort_and_policies(self):
-        desktop = self.desktop()
-        answer = server.send(self.home, {
-            "id": "", "source": "desktop", "workspace": str(self.work), "text": "check",
-            "model": "gpt-6.3-astra", "effort": "high",
-            "approval_policy": "on-request", "sandbox": "read-only",
-        })
-        self.assertEqual(answer["id"], NEW)
-        msgs = self.fake_messages()
-        th = next(m["params"] for m in msgs if m.get("method") == "thread/start")
-        tn = next(m["params"] for m in msgs if m.get("method") == "turn/start")
-        self.assertEqual(th["model"], "gpt-6.3-astra")
-        self.assertEqual(th["approvalPolicy"], "on-request")
-        self.assertEqual(th["sandbox"], "read-only")
-        self.assertEqual(tn["model"], "gpt-6.3-astra")
-        self.assertEqual(tn["effort"], "high")
-        self.assertEqual(tn["approvalPolicy"], "on-request")
-        self.assertEqual(tn["sandboxPolicy"], {"type": "readOnly"})
-        with self.assertRaises(server.Refused):
-            server.send(self.home, {"id": "", "source": "desktop", "workspace": str(self.work), "text": "x", "sandbox": "bad"})
-        with self.assertRaises(server.Refused):
-            server.send(self.home, {"id": "", "source": "desktop", "workspace": str(self.work), "text": "x", "approval_policy": "bad"})
-        with self.assertRaises(server.Refused):
-            server.send(self.home, {"id": "", "source": "desktop", "workspace": str(self.work), "text": "x", "model": "-flag"})
-        desktop.stop()
-
     def test_history_byte_limit_keeps_latest_and_counts_multibyte_text(self):
         turns = [{"text": "中文" * 100}, {"text": "reply"}, {"text": "检查进度"}]
         self.addCleanup(setattr, server, "HISTORY_LIMIT", server.HISTORY_LIMIT)

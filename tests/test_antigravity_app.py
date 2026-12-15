@@ -943,28 +943,6 @@ class LiveSendTest(LiveBase):
         self.assertEqual(self.called()[2:], ["new-conversation", "fallback"])
         self.assertEqual(view["id"], "99999999-8888-4777-8666-555555555555")
 
-    def test_new_conversation_with_model_rpc_and_cli(self):
-        new = "88888888-7777-4666-8555-444444444444"
-        FakeLanguageServer.routes["/jetski.product.v1.ConversationService/CreateConversation"] = (200, {"conversation": {"id": new}})
-        self.trajectory([live_user("with model")], status="CASCADE_RUN_STATUS_RUNNING")
-        view = server.send(self.home, {"id": "", "workspace": PROJECT + "/sub", "text": "with model", "model": "pro"})
-        self.assertEqual(FakeLanguageServer.calls[1][2],
-                         {"projectId": "proj-1", "prompt": [{"text": "with model"}], "model": "pro"})
-        self.assertEqual(view["id"], new)
-
-        # CLI fallback passes --model=... safely.
-        FakeLanguageServer.routes.clear()
-        FakeLanguageServer.calls.clear()
-        view2 = server.send(self.home, {"id": "", "workspace": PROJECT, "text": "cli model", "model": "gemini-3.8-flash-high"})
-        self.assertEqual(self.called()[2:], ["new-conversation", "--model=gemini-3.8-flash-high", "cli model"])
-        self.assertEqual(view2["id"], "99999999-8888-4777-8666-555555555555")
-
-        # Continuing existing conversation with model or bad model token is refused.
-        with self.assertRaisesRegex(server.Refused, "新建对话"):
-            server.send(self.home, {"id": CONVERSATION, "text": "follow up", "model": "pro"})
-        with self.assertRaisesRegex(server.Refused, "模型"):
-            server.send(self.home, {"id": "", "workspace": PROJECT, "text": "bad", "model": "--inject"})
-
     def called(self):
         return (self.home / "agentapi-call.txt").read_text().split("\n")[:-1]
 

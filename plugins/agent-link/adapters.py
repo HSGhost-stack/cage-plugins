@@ -1,11 +1,24 @@
 """Driver contract: sessions() -> rows, send(row, text, ticket, options=None), read(row) -> turns."""
 import json
 import os
+from pathlib import Path
 import select
 import subprocess
 import time
 
 PASSTHROUGH_KEYS = ("model", "effort", "approval_policy", "sandbox")
+
+
+def adapter_command(config):
+    """Bridge standard local app scripts only. Leave custom MCP commands intact."""
+    cmd = config["command"]
+    client = config["client"]
+    if (client in ("codex", "antigravity") and len(cmd) >= 2
+            and Path(cmd[0]).name.startswith("python")
+            and cmd[1:-1] in ([], ["-u"]) and Path(cmd[-1]).is_absolute()
+            and Path(cmd[-1]).parts[-2:] == (client + "-app", "server.py")):
+        return [*cmd[:-1], str(Path(__file__).resolve().with_name("app_bridge.py")), client, cmd[-1]]
+    return cmd
 
 
 class Conversations:
@@ -62,10 +75,10 @@ class Conversations:
     def _ensure_started(self):
         if self.proc is not None:
             return
-        self.proc = subprocess.Popen(self.config["command"], stdin=subprocess.PIPE,
+        self.proc = subprocess.Popen(adapter_command(self.config), stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, cwd=self.config.get("cwd"))
         self.rpc("initialize", {"protocolVersion": "2024-11-05", "capabilities": {},
-                                "clientInfo": {"name": "agent-link", "version": "0.2.2"}})
+                                "clientInfo": {"name": "agent-link", "version": "0.2.3"}})
         self.rpc("notifications/initialized", {})
         if self.send_options is None:
             opts = set()
