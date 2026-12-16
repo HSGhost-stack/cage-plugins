@@ -324,6 +324,13 @@ class ReadTest(Base):
         self.assertNotIn("private thoughts", whole)
         self.assertNotIn("[Notice]", whole)
 
+    def test_config_snapshot_does_not_finish_interrupted_turn(self):
+        make_conversation(self.home, CONVERSATION, [
+            user("stop"), step(15, status=12, f20=[(1, "partial")]), step(141, f160=[(1, [])]),
+        ])
+        turn, = self.read()["turns"]
+        self.assertEqual((turn["text"], turn["status"]), ("partial", "stopped"))
+
     def test_items_and_images(self):
         make_conversation(self.home, CONVERSATION, [
             step(14, f19=[(3, [(1, "from ")]), (3, [(1, "items")])]),
@@ -488,7 +495,7 @@ class VersionGuardTest(Base):
         self.assertEqual(view["title"], "Demo")
 
     def test_newer_versions_read(self):
-        for version in ("2.36.0", "3.0.0"):
+        for version in ("2.36.0", "2.41.1", "3.0.0", "3.41.0"):
             write_hub(self.home, version=version, pid=2 ** 22 + 12345)
             make_conversation(self.home, CONVERSATION, [user("hi " + version), answer("there")])
             self.assertEqual(server.app_version(self.home), version)
@@ -829,6 +836,13 @@ class LiveReadTest(LiveBase):
         self.assertNotIn("unchanged", changed)
         self.assertEqual(changed["turns"][0]["text"], "a, and more")
 
+    def test_config_delta_preserves_waiting_status(self):
+        self.trajectory([live_user("question"), live_answer("wait", status="CORTEX_STEP_STATUS_WAITING"),
+                         {"type": "CORTEX_STEP_TYPE_CONFIG", "status": "CORTEX_STEP_STATUS_DONE",
+                          "config": {"delta": {}}}], status="CASCADE_RUN_STATUS_RUNNING")
+        turn, = self.read()["turns"]
+        self.assertEqual(turn["error"], server.WAITING_NOTE)
+
     def test_numbers_for_enums_and_snake_case(self):
         self.trajectory([{"type": 14, "status": 3, "user_input": {"user_response": "numbers"}},
                          {"type": "15", "status": 3, "planner_response": {"modified_response": "fine"}}])
@@ -980,7 +994,7 @@ class ProgramTest(Base):
 
     def test_manifest(self):
         manifest = json.loads((SERVER.parent / "plugin.json").read_text())
-        self.assertEqual(manifest["engines"]["cage"], ">=0.2.13")
+        self.assertEqual(manifest["engines"]["cage"], ">=0.2.15")
         self.assertIn("conversations", manifest["roles"])
         self.assertEqual(manifest["contributes"]["mcpServers"], [{"id": "adapter", "command": ["python3", "server.py"]}])
         source = manifest["contributes"]["conversations"][0]["sources"][0]

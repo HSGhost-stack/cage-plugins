@@ -60,9 +60,9 @@ Antigravity 在 mcp_config.json 的 mcpServers 对象内合并 agent_link。
 
 ## 应用版本兼容
 
-升级时先更新 Agent Link 至 0.2.3，再更新应用插件。已配置的标准路由无需修改。Agent Link 在独立子进程中加载路由指定的本地 `codex-app/server.py` 或 `antigravity-app/server.py`，仅为本次发送转换参数，不修改应用文件、账号默认配置或工作台的会话接口。
+升级时先更新 Agent Link 至 0.2.4，再更新应用插件。已配置的标准路由无需修改。Agent Link 在独立子进程中加载路由指定的本地 `codex-app/server.py` 或 `antigravity-app/server.py`，仅为本次发送转换参数，不修改应用文件、账号默认配置或工作台的会话接口。
 
-- Codex App 0.2.2 和 0.2.4 支持模型、推理强度、审批与沙箱。Antigravity App 0.2.4 和 0.2.6 仅在新建会话时支持指定模型。
+- Codex App 0.2.2 和 0.2.4 支持模型、推理强度、审批与沙箱。Antigravity App 0.2.4、0.2.6 和 0.2.7 仅在新建会话时支持指定模型。
 - Codex App 0.2.3 和 Antigravity App 0.2.5 已自带这些字段，沿用其原有实现。
 - 其他版本和自定义 MCP 命令以实际声明为准。发送时跳过不支持的默认字段并返回 `skipped_options`，显式指定不支持的参数会报错。
 

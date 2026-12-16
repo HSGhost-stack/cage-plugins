@@ -78,7 +78,7 @@ class Conversations:
         self.proc = subprocess.Popen(adapter_command(self.config), stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, cwd=self.config.get("cwd"))
         self.rpc("initialize", {"protocolVersion": "2024-11-05", "capabilities": {},
-                                "clientInfo": {"name": "agent-link", "version": "0.2.3"}})
+                                "clientInfo": {"name": "agent-link", "version": "0.2.4"}})
         self.rpc("notifications/initialized", {})
         if self.send_options is None:
             opts = set()

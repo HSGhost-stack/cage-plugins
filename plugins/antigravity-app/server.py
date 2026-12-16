@@ -12,7 +12,7 @@ under the home, never writing to it:
         one database per conversation; each row of its steps table is one
         step (a message, an answer, a tool call...) as a protocol buffer
         without a schema. The numbered fields read below were matched
-        against the message definitions Antigravity 2.35.2 carries. Any
+        against Antigravity 2.35.2 and 2.41.1 message definitions. Any
         version is read, each step held to what those definitions say: a
         step that does not decode as expected is left out with a short
         note in its place, and when too many do (or the table itself
@@ -67,10 +67,10 @@ SOURCE = "desktop"
 # Antigravity versions whose conversation records this reader was checked
 # against, by major.minor. A record only: every version is read, held to
 # the checks of each step.
-VERIFIED_VERSIONS = ("2.35", "2.36")
+VERIFIED_VERSIONS = ("2.35", "2.36", "2.41")
 # Changes when the reading below changes, so that tokens of an older
 # reading are not taken as current.
-PARSER = "4"
+PARSER = "5"
 UNSUPPORTED_TEXT = "当前 Antigravity 版本暂不支持查看内容，请更新插件"
 STEP_NOTE = "（这里有内容暂不支持查看，请更新插件）"
 # More than this share of the steps that cannot be read, and the whole
@@ -127,18 +127,18 @@ HISTORY_BYTES = 448 << 10
 SEND_SECONDS = 25
 NEW_CONVERSATION_WAIT = 5
 
-# exa.cortex_pb.CortexStep, as Antigravity 2.35 defines it.
+# gemini_coder.Step, as Antigravity 2.41 defines it.
 STEP_TYPE, STEP_STATUS, STEP_METADATA = 1, 4, 5
 STEP_USER_INPUT, STEP_PLANNER_RESPONSE, STEP_ERROR_MESSAGE, STEP_SYSTEM_MESSAGE = 19, 20, 24, 114
 # CortexStepType.
-TYPE_USER_INPUT, TYPE_PLANNER_RESPONSE, TYPE_ERROR_MESSAGE, TYPE_SYSTEM_MESSAGE, TYPE_GENERIC = 14, 15, 17, 101, 132
+TYPE_USER_INPUT, TYPE_PLANNER_RESPONSE, TYPE_ERROR_MESSAGE, TYPE_SYSTEM_MESSAGE, TYPE_GENERIC, TYPE_CONFIG = 14, 15, 17, 101, 132, 141
 # CortexStepStatus.
 STATUS_PENDING, STATUS_RUNNING, STATUS_DONE, STATUS_INVALID, STATUS_CLEARED = 1, 2, 3, 4, 5
 STATUS_CANCELED, STATUS_ERROR, STATUS_GENERATING, STATUS_WAITING, STATUS_QUEUED, STATUS_INTERRUPTED = 6, 7, 8, 9, 11, 12
 STATUS_NAMES = {"UNSPECIFIED": 0, "PENDING": 1, "RUNNING": 2, "DONE": 3, "INVALID": 4, "CLEARED": 5, "CANCELED": 6,
                 "ERROR": 7, "GENERATING": 8, "WAITING": 9, "QUEUED": 11, "INTERRUPTED": 12}
 TYPE_NAMES = {"USER_INPUT": TYPE_USER_INPUT, "PLANNER_RESPONSE": TYPE_PLANNER_RESPONSE, "ERROR_MESSAGE": TYPE_ERROR_MESSAGE,
-              "SYSTEM_MESSAGE": TYPE_SYSTEM_MESSAGE, "GENERIC": TYPE_GENERIC}
+              "SYSTEM_MESSAGE": TYPE_SYSTEM_MESSAGE, "GENERIC": TYPE_GENERIC, "CONFIG": TYPE_CONFIG}
 TOOL_STATUS = {STATUS_PENDING: "pending", STATUS_RUNNING: "running", STATUS_DONE: "completed", STATUS_CLEARED: "completed",
                STATUS_CANCELED: "stopped", STATUS_ERROR: "failed", STATUS_GENERATING: "running", STATUS_WAITING: "pending",
                STATUS_QUEUED: "pending", STATUS_INTERRUPTED: "stopped"}
@@ -614,6 +614,10 @@ def read_step(kind, status, payload, form, mine=frozenset()):
         raise Unsupported("无法解码")
     if number(step, STEP_TYPE) != kind:
         raise Unsupported("类型与记录不一致")
+    # A 2.41 configuration snapshot or delta is not a turn event. Its
+    # DONE status must not overwrite an interrupted or waiting step.
+    if kind == TYPE_CONFIG:
+        return None
     state = number(step, STEP_STATUS) or status
     metadata = inner(step, STEP_METADATA)
     own = tool_call(inner(metadata, META_TOOL_CALL)) if META_TOOL_CALL in metadata else None
@@ -1359,7 +1363,7 @@ def answer(message):
     params = message.get("params") if isinstance(message.get("params"), dict) else {}
     if method == "initialize":
         return {"protocolVersion": params.get("protocolVersion") or "2024-11-05", "capabilities": {"tools": {}},
-                "serverInfo": {"name": "antigravity-app", "version": "0.2.6"}}
+                "serverInfo": {"name": "antigravity-app", "version": "0.2.7"}}
     if method == "tools/list":
         return {"tools": TOOLS}
     if method == "tools/call":

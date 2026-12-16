@@ -13,7 +13,7 @@ import uuid
 
 from adapters import DRIVERS, PASSTHROUGH_KEYS
 
-VERSION = "0.2.3"
+VERSION = "0.2.4"
 STRING = {"type": "string", "minLength": 1, "maxLength": 512}
 APPROVAL_POLICIES = ("untrusted", "on-request", "never")
 SANDBOX_MODES = ("read-only", "workspace-write", "danger-full-access")

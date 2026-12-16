@@ -20,8 +20,9 @@ def main():
     with urllib.request.urlopen(RELEASES, timeout=30) as response:
         releases = json.load(response)
     valid = [r for r in releases if isinstance(r, dict)
-             and re.fullmatch(r"\d+(\.\d+){1,3}", str(r.get("version", "")))
-             and re.fullmatch(r"\d{1,24}", str(r.get("execution_id", "")))]
+             and isinstance(r.get("version"), str)
+             and re.fullmatch(r"[0-9]+(\.[0-9]+){1,3}", r["version"])
+             and re.fullmatch(r"[0-9]{1,24}", str(r.get("execution_id", "")))]
     if not valid:
         sys.exit("no release listed")
     latest = max(valid, key=key)

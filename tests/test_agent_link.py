@@ -184,7 +184,7 @@ class LinkTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             for client, versions, options in [
                 ("codex", ["0.2.2", "0.2.3"], {"model", "effort", "sandbox", "approval_policy"}),
-                ("antigravity", ["0.2.4", "0.2.5"], {"model"}),
+                ("antigravity", ["0.2.4", "0.2.6", "0.2.5"], {"model"}),
             ]:
                 name = client + "-app"
                 for version in [None, *versions]:

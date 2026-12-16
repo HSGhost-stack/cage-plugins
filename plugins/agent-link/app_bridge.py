@@ -68,7 +68,7 @@ def configure(app, client):
     if client == "codex" and info["version"] in ("0.2.2", "0.2.4"):
         adapt_codex(app)
         keys = ("model", "effort", "approval_policy", "sandbox")
-    elif client == "antigravity" and info["version"] in ("0.2.4", "0.2.6"):
+    elif client == "antigravity" and info["version"] in ("0.2.4", "0.2.6", "0.2.7"):
         adapt_antigravity(app)
         keys = ("model",)
     else:

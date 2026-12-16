@@ -40,15 +40,20 @@ def user_status(email="someone@example.com"):
 class FakeLanguageServer(http.server.BaseHTTPRequestHandler):
     answer = {}
     calls = []
+    summaries = {}
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
         FakeLanguageServer.calls.append((self.path, self.headers.get("x-codeium-csrf-token"), body))
-        if self.headers.get("x-codeium-csrf-token") != TOKEN or self.path != "/" + server.STATUS_PATH:
+        if self.headers.get("x-codeium-csrf-token") != TOKEN or self.headers.get("x-antigravity-csrf-token") != TOKEN:
             self.send_response(403)
             self.end_headers()
             return
-        data = json.dumps(FakeLanguageServer.answer).encode()
+        answer = FakeLanguageServer.answer if self.path == "/" + server.STATUS_PATH else self.summaries.get(self.path)
+        if answer is None:
+            self.send_error(404)
+            return
+        data = json.dumps(answer).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
@@ -79,6 +84,7 @@ class AntigravityAccountsTests(unittest.TestCase):
         server.SEEN.clear()
         FakeLanguageServer.answer = user_status()
         FakeLanguageServer.calls = []
+        FakeLanguageServer.summaries = {}
         self.http = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeLanguageServer)
         threading.Thread(target=self.http.serve_forever, daemon=True).start()
         self.addCleanup(self.http.server_close)
@@ -123,6 +129,24 @@ class AntigravityAccountsTests(unittest.TestCase):
         self.assertTrue(before <= windows["MODEL_B"]["observed_at"] <= int(time.time()))
         # The quota summary is asked for too (0.1.2); the status call carries the app's token.
         self.assertIn(("/" + server.STATUS_PATH, TOKEN, b"{}"), FakeLanguageServer.calls)
+
+    def test_quota_summary_new_and_legacy(self):
+        self.write_hub()
+        group = {"displayName": "Shared", "description": "Models within this group: Model B",
+                 "buckets": [{"bucketId": "shared-weekly", "window": "weekly", "remainingFraction": 0.25},
+                             {"bucketId": "shared-5h", "window": "5h", "remainingFraction": 0.7}]}
+        summary = {"response": {"groups": [group]}, "overageInfo": {"enabled": True}}
+        new, old = "/" + server.GET_SUMMARY_PATH, "/" + server.SUMMARY_PATH
+        for routes, expected in [({new: {"summary": summary}}, [new]),
+                                 ({old: summary}, [new, old]),
+                                 ({new: {"summary": {}}, old: summary}, [new, old])]:
+            with self.subTest(expected=expected):
+                FakeLanguageServer.calls = []
+                FakeLanguageServer.summaries = routes
+                result = server.quota(self.home)
+                self.assertEqual([path for path, _, _ in FakeLanguageServer.calls][1:], expected)
+                self.assertEqual(result["scope"], "shared")
+                self.assertEqual(result["windows"][0]["remaining_percent"], 25)
 
     def test_unknown_selected_model_falls_back_to_default(self):
         self.write_hub()

@@ -8,4 +8,4 @@
 
 ## 资源来源
 
-`langpack/` 内的词典、样式、界面脚本和语言定义来自 [CHANPAJN/antigravity-langpack v1.9.0](https://github.com/CHANPAJN/antigravity-langpack/tree/v1.9.0)，随包提供 [MIT 许可证](LICENSE)。运行时直接使用本地资源，无需下载翻译包。
+`langpack/` 内的词典、样式、界面脚本和语言定义来自 [CHANPAJN/antigravity-langpack v1.11.1](https://github.com/CHANPAJN/antigravity-langpack/tree/v1.11.1)，随包提供 [MIT 许可证](LICENSE)。运行时直接使用本地资源，无需下载翻译包。

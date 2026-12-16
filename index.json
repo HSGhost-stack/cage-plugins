@@ -3,7 +3,7 @@
   "plugins": [
     {
       "name": "agent-link",
-      "version": "0.2.3",
+      "version": "0.2.4",
       "description": "Start and continue local agent conversations across accounts, track replies and review supported requests.",
       "permissions": [
         "files",
@@ -112,9 +112,9 @@
       },
       "runtime": "python3",
       "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/agent-link/icon.svg",
-      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/agent-link-0.2.3.tar.gz",
-      "sha256": "74b8f18050005968e924e85dc6d05074d9a4f74d99a67f2d30805041d93f8363",
-      "bytes": 29680
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/agent-link-0.2.4.tar.gz",
+      "sha256": "2e74c4a64a2f6f35200124d4dedb9c957f27fbf29d23bae51b1815b5723c31df",
+      "bytes": 29685
     },
     {
       "name": "agent-mesh",
@@ -342,7 +342,7 @@
     },
     {
       "name": "antigravity-accounts",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "description": "Keeps several Antigravity accounts signed in side by side, each in its own window, and reports who is signed in and how much quota each model has left. Needs the Antigravity plugin. Reads Antigravity's own files and asks a running account's app for its status on 127.0.0.1.",
       "permissions": [],
       "author": {
@@ -490,13 +490,13 @@
       },
       "runtime": "python3",
       "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/antigravity-accounts/icon.png",
-      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/antigravity-accounts-0.2.0.tar.gz",
-      "sha256": "cdbe9217941b0e3116877b2ebb3ab05e4428a307cd96f4310adc03ff06f88330",
-      "bytes": 32780
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/antigravity-accounts-0.2.1.tar.gz",
+      "sha256": "60dc3daf6fea0f253d186196eef88d95290097ee302a9ad5ff4967f12a0a62eb",
+      "bytes": 32918
     },
     {
       "name": "antigravity-app",
-      "version": "0.2.6",
+      "version": "0.2.7",
       "description": "Runs Google's official Antigravity desktop app in the environment. Each update fetches Google's latest Linux release, because the app cannot update itself there. The phone also lists the app's conversations by project, shows them as chats, and passes on messages while the app runs.",
       "permissions": [],
       "author": {
@@ -571,7 +571,7 @@
       ],
       "kind": "guest",
       "engines": {
-        "cage": ">=0.2.13"
+        "cage": ">=0.2.15"
       },
       "contributes": {
         "mcpServers": [
@@ -639,13 +639,13 @@
       },
       "runtime": "python3",
       "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/antigravity-app/icon.png",
-      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/antigravity-app-0.2.6.tar.gz",
-      "sha256": "c674532ff308466336ae1f005a56474f3f2ebee01cb267332327d2d9f0a242c8",
-      "bytes": 43450
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/antigravity-app-0.2.7.tar.gz",
+      "sha256": "f1f0e4f896bdf22910458fb14f45a962c19db7635f7aac658377dca0275b620f",
+      "bytes": 43544
     },
     {
       "name": "antigravity-langpack",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "description": "Localizes open Antigravity desktop windows in real time over local DevTools without modifying application files.",
       "permissions": [
         "files",
@@ -750,14 +750,14 @@
       "runtime": "node",
       "source": {
         "project": "CHANPAJN/antigravity-langpack",
-        "version": "1.9.0",
+        "version": "1.11.1",
         "license": "MIT",
-        "url": "https://github.com/CHANPAJN/antigravity-langpack/tree/v1.9.0"
+        "url": "https://github.com/CHANPAJN/antigravity-langpack/tree/v1.11.1"
       },
       "icon": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/antigravity-langpack/icon.svg",
-      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/antigravity-langpack-0.1.1.tar.gz",
-      "sha256": "de694b2797239dbf6a5d5571922d2824998993207f1df3eddc9dde72c8ff6041",
-      "bytes": 1269067
+      "archive": "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/antigravity-langpack-0.1.2.tar.gz",
+      "sha256": "f894f02bf2a5a9aa343f2baab55ec405142cc6c9c0f2edd3b53093caa8751f03",
+      "bytes": 1418048
     },
     {
       "name": "blender",

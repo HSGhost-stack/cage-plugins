@@ -532,7 +532,7 @@ async function handleRequest(msg) {
     return {
       protocolVersion: params.protocolVersion || "2024-11-05",
       capabilities: { tools: {} },
-      serverInfo: { name: "antigravity-langpack", version: "0.1.1" }
+      serverInfo: { name: "antigravity-langpack", version: "0.1.2" }
     };
   }
   if (msg.method === "tools/list") {

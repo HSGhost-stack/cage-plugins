@@ -129,7 +129,14 @@
     'Decline',
     'Folders',
     'Themes',
-    'Standalone'
+    'Standalone',
+    'No',
+    'Reset',
+    'Relaunch',
+    'Mute',
+    'Unmute',
+    'Reorder',
+    'Rewind'
   ]);
 
   const PROTECTED_ARIA_LABELS = new Set(['Cancel']);
@@ -582,7 +589,7 @@
     if (pat.plusMore && (m = trimmed.match(/^\+(\d+)\s+more$/i))) {
       return fillTpl(pat.plusMore, { 0: m[1] });
     }
-    if (pat.xOfYDone && (m = trimmed.match(/^(\d+)\s+of\s+(\d+)(?:\s+tasks?)?\s+done$/i))) {
+    if (pat.xOfYDone && (m = trimmed.match(/^(\d+)\s+of\s+(\d+)(?:\s+(?:tasks?|steps?))?\s+done$/i))) {
       return fillTpl(pat.xOfYDone, { 0: m[1], 1: m[2] });
     }
     if (pat.waitingOnMember && (m = trimmed.match(/^Waiting on\s+@([A-Za-z0-9_-]+)$/i))) {
@@ -656,6 +663,160 @@
       }
     }
 
+    if (pat.changesTakeEffectRelaunch && (m = trimmed.match(/^Changes take effect after relaunching\s+(.+?)\.?$/i))) {
+      return fillTpl(pat.changesTakeEffectRelaunch, { 0: m[1].trim() });
+    }
+    if (pat.failedToRelaunch && (m = trimmed.match(/^Failed to relaunch\s+(.+?)\.\s*Please relaunch manually\.?$/i))) {
+      return fillTpl(pat.failedToRelaunch, { 0: m[1].trim() });
+    }
+    if (pat.savedApiKeyEndingIn && (m = trimmed.match(/^Saved Gemini API key ending in\s+(.+)$/i))) {
+      return fillTpl(pat.savedApiKeyEndingIn, { 0: m[1].trim() });
+    }
+    if (pat.saveRuleAlwaysAllow && (m = trimmed.match(/^Save rule to always allow\s+(.+?)\?$/i))) {
+      return fillTpl(pat.saveRuleAlwaysAllow, { 0: m[1].trim() });
+    }
+    if (
+      pat.requestingPermTo &&
+      (m = trimmed.match(
+        /^Requesting permission to (read|write|run \(unsandboxed\)|run|use|download from|access|grant administrator access for)\s+(.+)$/i
+      ))
+    ) {
+      const actKey = m[1].toLowerCase();
+      const actLabel = (pat.permActions && pat.permActions[actKey]) || m[1];
+      return fillTpl(pat.requestingPermTo, { action: actLabel, 0: m[2].trim() });
+    }
+    if (pat.fromWorkflow && (m = trimmed.match(/^From workflow:\s*(.+)$/i))) {
+      return fillTpl(pat.fromWorkflow, { 0: m[1].trim() });
+    }
+    if (pat.fromWorkflow && (m = trimmed.match(/^From workflow\s*\((.+)\)$/i))) {
+      return fillTpl(pat.fromWorkflow, { 0: m[1].trim() });
+    }
+    if (pat.yourSurfaceSetting && (m = trimmed.match(/^Your\s+(.+?)\s+setting$/i))) {
+      return fillTpl(pat.yourSurfaceSetting, { 0: lookupTerm(m[1]) });
+    }
+    if (
+      pat.bankedResetRedeemed &&
+      (m = trimmed.match(/^Redeemed\s+(.+?)!\s+(.+?)\s+(?:is|are)\s+back to 100%\.?$/i))
+    ) {
+      return fillTpl(pat.bankedResetRedeemed, { 0: m[1].trim(), 1: lookupTerm(m[2]) });
+    }
+    if (pat.bankedResetExpires && (m = trimmed.match(/^(.+?)\s*·\s*Expires\s+(.+?)\s*\((.+?)\s+left\)$/i))) {
+      return fillTpl(pat.bankedResetExpires, {
+        0: lookupTerm(m[1]),
+        1: m[2].trim(),
+        2: formatDurationLocalized(m[3].trim(), pat)
+      });
+    }
+    if (pat.updateAppOnHost && (m = trimmed.match(/^Update Antigravity on\s+(.+)$/i))) {
+      return fillTpl(pat.updateAppOnHost, { 0: m[1].trim() });
+    }
+    if (pat.skipCount && (m = trimmed.match(/^Skip\s*\((\d+)\)$/i))) {
+      return fillTpl(pat.skipCount, { 0: m[1] });
+    }
+    if (pat.showAllCount && (m = trimmed.match(/^Show all\s*\((\d+)\)$/i))) {
+      return fillTpl(pat.showAllCount, { 0: m[1] });
+    }
+    if (pat.outOfQuotaResetsIn && (m = trimmed.match(/^Out of quota\s*·\s*resets in\s+(.+)$/i))) {
+      return fillTpl(pat.outOfQuotaResetsIn, { 0: formatDurationLocalized(m[1], pat) });
+    }
+    if (pat.modelsForMode && (m = trimmed.match(/^Models for\s+(.+)$/i))) {
+      return fillTpl(pat.modelsForMode, { 0: lookupTerm(m[1]) });
+    }
+    if (pat.chooseModelForMode && (m = trimmed.match(/^Choose model for\s+(.+)$/i))) {
+      return fillTpl(pat.chooseModelForMode, { 0: lookupTerm(m[1]) });
+    }
+    if (pat.backToModesChooseModel && (m = trimmed.match(/^Back to modes,\s*choose model for\s+(.+)$/i))) {
+      return fillTpl(pat.backToModesChooseModel, { 0: lookupTerm(m[1]) });
+    }
+    if (pat.thinkingEffortFor && (m = trimmed.match(/^Thinking effort for\s+(.+)$/i))) {
+      return fillTpl(pat.thinkingEffortFor, { 0: lookupTerm(m[1]) });
+    }
+    if (pat.invitesCount && (m = trimmed.match(/^(\d+)\s+invites?$/i))) {
+      return fillTpl(pat.invitesCount, { 0: m[1] });
+    }
+    if (pat.projectInvitationsCount && (m = trimmed.match(/^(\d+)\s+project\s+invitations?$/i))) {
+      return fillTpl(pat.projectInvitationsCount, { 0: m[1] });
+    }
+    if (pat.invitedByUser && (m = trimmed.match(/^Invited by\s+@([A-Za-z0-9._-]+)$/i))) {
+      return fillTpl(pat.invitedByUser, { 0: m[1] });
+    }
+    if (pat.acceptInvitationTo && (m = trimmed.match(/^Accept invitation to\s+(.+)$/i))) {
+      return fillTpl(pat.acceptInvitationTo, { 0: m[1].trim() });
+    }
+    if (pat.declineInvitationTo && (m = trimmed.match(/^Decline invitation to\s+(.+)$/i))) {
+      return fillTpl(pat.declineInvitationTo, { 0: m[1].trim() });
+    }
+    if (pat.declinedInviteTo && (m = trimmed.match(/^Declined invite to\s+(.+)$/i))) {
+      return fillTpl(pat.declinedInviteTo, { 0: m[1].trim() });
+    }
+    if (pat.addedToSidebar && (m = trimmed.match(/^Added\s+(.+?)\s+to sidebar$/i))) {
+      return fillTpl(pat.addedToSidebar, { 0: m[1].trim() });
+    }
+    if (pat.hiddenFromSidebar && (m = trimmed.match(/^Hidden\s+(.+?)\s+from sidebar$/i))) {
+      return fillTpl(pat.hiddenFromSidebar, { 0: m[1].trim() });
+    }
+    if (pat.hideFromSidebar && (m = trimmed.match(/^Hide\s+(.+?)\s+from sidebar$/i))) {
+      return fillTpl(pat.hideFromSidebar, { 0: m[1].trim() });
+    }
+    if (pat.showInSidebar && (m = trimmed.match(/^Show\s+(.+?)\s+in sidebar$/i))) {
+      return fillTpl(pat.showInSidebar, { 0: m[1].trim() });
+    }
+    if (pat.moveConvToNamed && (m = trimmed.match(/^Move this conversation to\s+[“"](.+?)[”"]\?$/i))) {
+      return fillTpl(pat.moveConvToNamed, { 0: m[1].trim() });
+    }
+    if (pat.whereAgentRunsCurrent && (m = trimmed.match(/^Where the agent runs,\s*current:\s*(.+)$/i))) {
+      return fillTpl(pat.whereAgentRunsCurrent, { 0: lookupTerm(m[1]) });
+    }
+    if (pat.checkedOutIn && (m = trimmed.match(/^Checked out in\s+(.+)$/i))) {
+      return fillTpl(pat.checkedOutIn, { 0: m[1].trim() });
+    }
+    if (pat.sortFilterConvsActive && (m = trimmed.match(/^Sort and filter conversations\s*\((\d+)\s+active\)$/i))) {
+      return fillTpl(pat.sortFilterConvsActive, { 0: m[1] });
+    }
+    if (pat.controlsPermsForSurface && (m = trimmed.match(/^Controls permissions for\s+(.+?)\s+conversations\.?$/i))) {
+      return fillTpl(pat.controlsPermsForSurface, { 0: lookupTerm(m[1]) });
+    }
+    if (
+      pat.configureAgentLocalAndSurface &&
+      (m = trimmed.match(/^Configure what the agent can do in local and\s+(.+?)\s+conversations\.?$/i))
+    ) {
+      return fillTpl(pat.configureAgentLocalAndSurface, { 0: lookupTerm(m[1]) });
+    }
+    if (pat.blockedSlowEmbedOpenIn && (m = trimmed.match(/^Blocked or slow to embed\.\s*Open it in\s+(.+?)\s+instead\.?$/i))) {
+      return fillTpl(pat.blockedSlowEmbedOpenIn, { 0: lookupTerm(m[1]) });
+    }
+    if (
+      pat.sharedControlCalloutBody &&
+      (m = trimmed.match(
+        /^Pages load without iframe restrictions\.\s*Take control at any time to pause the agent,\s*or open a\s+(.+?)\s+tab when a site needs your personal sign-in or security key\.?$/i
+      ))
+    ) {
+      return fillTpl(pat.sharedControlCalloutBody, { 0: lookupTerm(m[1]) });
+    }
+    if (
+      pat.cantAccessMacPrivacy &&
+      (m = trimmed.match(
+        /^Can't access\s+"(.+?)"\.\s*macOS privacy settings are blocking Antigravity from this location\.\s*Allow Antigravity in System Settings > Privacy & Security > Files and Folders \(or Full Disk Access\)\.?$/i
+      ))
+    ) {
+      return fillTpl(pat.cantAccessMacPrivacy, { 0: m[1] });
+    }
+    if (pat.subagentsCount && (m = trimmed.match(/^(\d+)\s+subagents?$/i))) {
+      return fillTpl(pat.subagentsCount, { 0: m[1] });
+    }
+    if (pat.startedSubagents && (m = trimmed.match(/^Started\s+(\d+)\s+subagents?$/i))) {
+      return fillTpl(pat.startedSubagents, { 0: m[1] });
+    }
+    if (pat.startingSubagents && (m = trimmed.match(/^Starting\s+(\d+)\s+subagents?$/i))) {
+      return fillTpl(pat.startingSubagents, { 0: m[1] });
+    }
+    if (pat.waitingOnYouCount && (m = trimmed.match(/^(\d+)\s+waiting on you$/i))) {
+      return fillTpl(pat.waitingOnYouCount, { 0: m[1] });
+    }
+    if (pat.modelsSelectedCount && (m = trimmed.match(/^(\d+)\s+models?\s+selected$/i))) {
+      return fillTpl(pat.modelsSelectedCount, { 0: m[1] });
+    }
+
     if (/^(?:Explored|Edited|Ran)\b/i.test(trimmed)) {
       const parts = trimmed.split(/,\s*/);
       const mapped = [];
@@ -672,7 +833,7 @@
     return null;
   }
 
-  function resolveContextOverride(trimmed, el, dictVal, ctxCfg) {
+  function resolveContextOverride(trimmed, el, dictVal, ctxCfg, pat, origParentText) {
     if (!el || typeof el.closest !== 'function' || !ctxCfg) return dictVal;
     if (trimmed === 'Plan' && el.closest('[role="dialog"]') && ctxCfg.dialogPlan) {
       return ctxCfg.dialogPlan;
@@ -705,9 +866,47 @@
       return ctxCfg.contextFree;
     }
     if (trimmed === 'Add' && ctxCfg.aiStudioLeadAdd !== undefined && el.childElementCount > 0) {
-      if (/Google AI Studio/i.test(el.textContent || '')) {
+      if (/Google AI Studio/i.test(origParentText || el.textContent || '')) {
         return ctxCfg.aiStudioLeadAdd;
       }
+    }
+    if (trimmed === 'available' && pat && pat.bankedResetAvailable && el.closest('[data-testid="banked-resets-count"]')) {
+      return pat.bankedResetAvailable;
+    }
+    if (
+      pat &&
+      pat.permSplit &&
+      el.childElementCount > 0 &&
+      el.closest('[data-testid="ask-question-option-text"], [data-testid="ask-question-option-hover-card"]')
+    ) {
+      const fullOrig = origParentText || el.textContent || '';
+      const ps = pat.permSplit;
+      if (trimmed === 'Yes, allow downloads from') {
+        if (/in this conversation$/i.test(fullOrig.trim()) && ps.allowDownloadsConvPrefix) return ps.allowDownloadsConvPrefix;
+        if (ps.allowDownloadsRunPrefix) return ps.allowDownloadsRunPrefix;
+      }
+      if (trimmed === 'Yes, always allow downloads from' && ps.alwaysAllowDownloadsPrefix) {
+        return ps.alwaysAllowDownloadsPrefix;
+      }
+      if (trimmed === 'Yes, allow' && /in this conversation$/i.test(fullOrig.trim()) && ps.allowConvPrefix) {
+        return ps.allowConvPrefix;
+      }
+      if (trimmed === 'Yes, always allow' && ps.alwaysAllowPrefix) {
+        return ps.alwaysAllowPrefix;
+      }
+      if (trimmed === "Yes, and always allow '") {
+        if (/in this conversation$/i.test(fullOrig.trim()) && ps.andAlwaysAllowConvPrefix) return ps.andAlwaysAllowConvPrefix;
+        if (ps.andAlwaysAllowPrefix) return ps.andAlwaysAllowPrefix;
+      }
+      if (trimmed === "Yes, save rule for '") {
+        if (/globally$/i.test(fullOrig.trim()) && ps.saveRuleGlobalPrefix) return ps.saveRuleGlobalPrefix;
+        if (ps.saveRuleConvPrefix) return ps.saveRuleConvPrefix;
+      }
+      if (trimmed === "' in this conversation" && ps.quoteConvSuffix !== undefined) return ps.quoteConvSuffix;
+      if (trimmed === "' globally" && ps.quoteGlobalSuffix !== undefined) return ps.quoteGlobalSuffix;
+      if (trimmed === "'" && ps.quoteEndSuffix !== undefined) return ps.quoteEndSuffix;
+      if (trimmed === 'for this run' && ps.forThisRunSuffix !== undefined) return ps.forThisRunSuffix;
+      if (trimmed === 'in this conversation' && ps.inThisConvSuffix !== undefined) return ps.inThisConvSuffix;
     }
     return dictVal;
   }
@@ -1225,6 +1424,21 @@
       return res;
     }
 
+    function readElementOriginalText(el) {
+      if (!el || !el.childNodes) return '';
+      let out = '';
+      for (let i = 0; i < el.childNodes.length; i++) {
+        const c = el.childNodes[i];
+        if (c.nodeType === 3) {
+          const rec = textOrigMap.get(c);
+          out += rec && rec.translated === c.nodeValue ? rec.original : c.nodeValue || '';
+        } else {
+          out += c.textContent || '';
+        }
+      }
+      return out;
+    }
+
     function translateRawString(raw, contextEl) {
       if (!raw) return null;
       const trimmed = raw.trim();
@@ -1246,7 +1460,9 @@
       if (typeof baseLookup !== 'string' && trimmed.includes(' ') && trimmed.length >= 4 && trimmed.length <= 80) {
         baseLookup = lowerMultiWordDict[trimmed.toLowerCase()];
       }
-      let hit = resolveContextOverride(trimmed, contextEl, baseLookup, ctxOverrides);
+      const origParentText =
+        contextEl && contextEl.childElementCount > 0 ? readElementOriginalText(contextEl) : '';
+      let hit = resolveContextOverride(trimmed, contextEl, baseLookup, ctxOverrides, patterns, origParentText);
       if (typeof hit !== 'string' && trimmed.endsWith('.')) {
         const withoutDot = trimmed.slice(0, -1);
         const base = dict[withoutDot] || (withoutDot.includes(' ') ? lowerMultiWordDict[withoutDot.toLowerCase()] : undefined);
@@ -1278,8 +1494,8 @@
 
     function processTextNode(node) {
       const cur = node.nodeValue;
-      if (!cur) return;
       const rec = textOrigMap.get(node);
+      if (!cur && !rec) return;
       if (rec && rec.translated === cur && rec.buildId === buildId) return;
 
       const sourceRaw = rec && rec.translated === cur ? rec.original : cur;
@@ -1565,6 +1781,26 @@
       menuHookTimerId = setTimeout(disarmNativeMenuHook, 160);
     }
 
+    function countSubtreeNodesUpTo(node, limit = 24) {
+      if (!node) return 0;
+      if (node.nodeType === 3) return 1;
+      if (node.nodeType !== 1) return 0;
+      let count = 0;
+      const stack = [node];
+      while (stack.length > 0) {
+        const cur = stack.pop();
+        if (++count > limit) return -1;
+        const kids = cur.childNodes;
+        if (kids && kids.length) {
+          for (let i = 0; i < kids.length; i++) {
+            const c = kids[i];
+            if (c && (c.nodeType === 1 || c.nodeType === 3)) stack.push(c);
+          }
+        }
+      }
+      return count;
+    }
+
     function bindObserverCallback(mutations) {
       let sawElementAdd = false;
       for (const m of mutations) {
@@ -1584,6 +1820,31 @@
           }
         }
       }
+
+      // Synchronously localize small incremental updates inside the MutationObserver microtask
+      // (before browser paint) to eliminate 1-frame English-to-localized flicker on timers & live cards.
+      if (enabled && !document.hidden && dirtyNodes.size > 0 && dirtyNodes.size <= 40) {
+        let syncBudget = 80;
+        let flushedSync = false;
+        for (const n of Array.from(dirtyNodes)) {
+          if (!n || !n.isConnected) {
+            dirtyNodes.delete(n);
+            continue;
+          }
+          const subCount = countSubtreeNodesUpTo(n, 24);
+          if (subCount > 0 && subCount <= syncBudget) {
+            dirtyNodes.delete(n);
+            walkAndLocalize(n);
+            syncBudget -= subCount;
+            flushedSync = true;
+          }
+        }
+        if (flushedSync) {
+          if (observer && typeof observer.takeRecords === 'function') observer.takeRecords();
+          if (subObserver && typeof subObserver.takeRecords === 'function') subObserver.takeRecords();
+        }
+      }
+
       if (dirtyNodes.size > 0 || sawElementAdd) scheduleFlush();
     }
 

@@ -43,6 +43,7 @@ from pathlib import Path
 
 STATUS_PATH = "exa.language_server_pb.LanguageServerService/GetUserStatus"
 SUMMARY_PATH = "exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary"
+GET_SUMMARY_PATH = "exa.language_server_pb.LanguageServerService/GetUserQuotaSummary"
 MODELS_IN_GROUP = re.compile(r"models within this group:\s*(.+)$", re.I | re.S)
 LAST_LOGIN_KEY = "agy.onboarding.lastLoginUsername"
 SELECTED_MODEL = re.compile(r'^\s*last_selected_agent_model:\s*"?([^"\s]+)"?\s*$', re.M)
@@ -144,7 +145,7 @@ def ask_app(home, method):
         request = urllib.request.Request(
             "http://127.0.0.1:%d/%s" % (port, method), data=b"{}", method="POST",
             headers={"Content-Type": "application/json", "Connect-Protocol-Version": "1",
-                     "x-codeium-csrf-token": token})
+                     "x-codeium-csrf-token": token, "x-antigravity-csrf-token": token})
         try:
             with OPENER.open(request, timeout=REQUEST_TIMEOUT) as response:
                 data = json.loads(response.read(8 << 20))
@@ -322,19 +323,26 @@ def quota(home):
     # The summary is the quota Antigravity shows. The status's per-model
     # figure follows only one of a group's limits, so it is the fallback
     # for an app too old to give a summary.
-    try:
-        summary = ask_app(home, SUMMARY_PATH)
-    except Unreachable:
-        summary = None
-    groups, members = group_windows(summary, now)
-    if groups:
-        # The model in use counts against its group: the one whose models
-        # its label starts with. Unknown, every group counts.
-        label = model_label(status, scope).lower()
-        scope = next((key for key, names in members.items()
-                      if label and any(label.startswith(n.lower()) for n in names)), "")
-        return {"status": "reported", "scope": scope, "windows": groups}
-    return {"status": "reported" if windows else "unavailable", "scope": scope, "windows": windows}
+    # 2.41 adds a backend-aware method which wraps the previous reply
+    # in "summary". Older servers only implement RetrieveUserQuotaSummary.
+    for method in (GET_SUMMARY_PATH, SUMMARY_PATH):
+        try:
+            reply = ask_app(home, method)
+        except Unreachable:
+            continue
+        if not reply:
+            continue
+        groups, members = group_windows(reply.get("summary") if method == GET_SUMMARY_PATH else reply, now)
+        if groups:
+            break
+    else:
+        return {"status": "reported" if windows else "unavailable", "scope": scope, "windows": windows}
+    # The model in use counts against its group: the one whose models
+    # its label starts with. Unknown, every group counts.
+    label = model_label(status, scope).lower()
+    scope = next((key for key, names in members.items()
+                  if label and any(label.startswith(n.lower()) for n in names)), "")
+    return {"status": "reported", "scope": scope, "windows": groups}
 
 
 def fields(data):
@@ -581,7 +589,7 @@ def answer(message):
     params = message.get("params") if isinstance(message.get("params"), dict) else {}
     if method == "initialize":
         return {"protocolVersion": params.get("protocolVersion") or "2024-11-05", "capabilities": {"tools": {}},
-                "serverInfo": {"name": "antigravity-accounts", "version": "0.2.0"}}
+                "serverInfo": {"name": "antigravity-accounts", "version": "0.2.1"}}
     if method == "tools/list":
         return {"tools": TOOLS}
     if method == "tools/call":
